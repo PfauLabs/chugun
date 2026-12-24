@@ -15,6 +15,7 @@ kiln-rustc = { path = "../kiln-rustc" }
 kiln-spec = { path = "../kiln-spec" }
 kiln-sweep = { path = "../kiln-sweep" }
 kiln-test = { path = "../kiln-test" }
+toml_edit = "0.22"
 
 [dev-dependencies]
 kiln-store = { path = "../kiln-store" }

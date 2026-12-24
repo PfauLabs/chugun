@@ -1,5 +1,7 @@
 mod cargo_cmd;
+mod cargo_config;
 mod mcrs_lint;
+mod setup;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -10,6 +12,8 @@ kiln: build cache for Cargo workspaces
 Usage: kiln <command>
 
 Commands:
+  init       Make each Cargo build of this user go through kiln
+  doctor     Test that kiln works here
   status     Print hit and miss counts, slot use and waits
   check      Run cargo check with kiln as the rustc wrapper
   clippy     Run cargo clippy with kiln as the rustc wrapper
@@ -47,6 +51,8 @@ fn main() -> ExitCode {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
+        Some("init") => setup::init(rest),
+        Some("doctor") => setup::doctor(rest),
         Some("status") => kiln_action::coord::status::main(),
         Some(sub @ ("check" | "clippy")) => cargo_cmd::run(sub, rest),
         Some("explain") => kiln_rustc::explain_main(rest),

@@ -7,8 +7,9 @@ Status: early development.
 ## Use
 
 ```
-export RUSTC_WRAPPER=<path>/kiln
-cargo build
+cargo install --path crates/kiln
+kiln init              # each Cargo build uses kiln from now on, `kiln init --remove` undoes it
+kiln doctor            # builds a small package twice and tells whether the cache works here
 kiln status
 kiln explain <crate>   # why a crate was compiled
 ```

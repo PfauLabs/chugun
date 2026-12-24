@@ -191,6 +191,7 @@ dependencies = [
  "kiln-test",
  "serde_json",
  "tempfile",
+ "toml_edit",
 ]
 
 [[package]]

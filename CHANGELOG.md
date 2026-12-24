@@ -8,6 +8,7 @@ All notable changes to `kiln` are documented here. The format follows
 
 ### Added
 
+- `kiln init` sets kiln as the rustc wrapper in the Cargo configuration of the user, and `kiln init --remove` takes it out. `kiln doctor` names the wrapper that a build uses and tests the cache with a small package.
 - On macOS, kiln compresses the store and the target directories in the background after builds, with the compression of APFS. Files keep their bytes and times, so Cargo builds nothing again. `kiln compact` does it at once, and `compress = false` in `config.toml` stops it.
 - On macOS, kiln watches what each proc macro reads during a compile and keys the unit on it. Macros need no list entry any more, and a macro that reads files or variables no longer stops the cache for every crate above it. `KILN_WATCH=off` turns this off.
 - Units with `-l static` are cached.
