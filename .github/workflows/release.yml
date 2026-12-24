@@ -1,0 +1,81 @@
+name: Release
+
+# Start it by hand with the version. It commits the changelog and the version, tags the commit,
+# publishes the archive and updates the Homebrew tap. Nothing is pushed before the archive passes `kiln doctor`.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the leading v, for example 0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+env:
+  CARGO_TERM_COLOR: always
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  release:
+    name: Build, tag and publish
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Set the version and cut the changelog
+        run: |
+          .github/scripts/prepare-release.py "$VERSION" "$(date -u +%Y-%m-%d)" > "$RUNNER_TEMP/notes.md"
+          cargo metadata --format-version 1 > /dev/null
+          cargo metadata --format-version 1 --manifest-path crates/kiln-rx/Cargo.toml > /dev/null
+          git diff --stat
+
+      - name: Build the archive
+        run: |
+          cargo build --release --locked -p kiln
+          name="kiln-$VERSION-aarch64-apple-darwin"
+          mkdir -p "dist/$name"
+          cp target/release/kiln README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cd dist
+          tar -czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" | tee "$name.tar.gz.sha256"
+
+      # Homebrew also puts a link to the program on PATH.
+      - name: Test the archive
+        run: |
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "dist/kiln-$VERSION-aarch64-apple-darwin.tar.gz" -C "$RUNNER_TEMP"
+          ln -s "$RUNNER_TEMP/kiln-$VERSION-aarch64-apple-darwin/kiln" "$RUNNER_TEMP/bin/kiln"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          test "$(kiln --version)" = "kiln $VERSION"
+          kiln init
+          kiln doctor
+          kiln init --remove
+
+      - name: Commit and tag
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "Release $VERSION"
+          git tag -a "v$VERSION" -m "$VERSION"
+          git push --atomic origin HEAD:main "v$VERSION"
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" dist/*.tar.gz dist/*.sha256 --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: Update the Homebrew tap
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: .github/scripts/update-tap.sh "$VERSION" "$(cut -d' ' -f1 dist/*.sha256)"

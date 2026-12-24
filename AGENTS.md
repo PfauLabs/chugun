@@ -58,3 +58,10 @@ The gate needs these tools:
 ## Changelog
 
 Record every user-facing change in `CHANGELOG.md` under `## [Unreleased]`, in the form of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) (`Added`, `Changed`, `Fixed`, `Removed`).
+
+## Releases
+
+1. Run `just verify-full` on `main`.
+2. Start the workflow `Release` with the version: `gh workflow run release.yml -f version=0.2.0`.
+
+The workflow dates the changelog, sets the version, tags the commit, publishes the archive for macOS and writes `Formula/kiln.rb` in `PfauLabs/homebrew-tap`. The secret `HOMEBREW_TAP_DEPLOY_KEY` is a deploy key of the tap. If only the last step fails, run it again with `.github/scripts/update-tap.sh`.

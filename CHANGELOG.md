@@ -8,6 +8,7 @@ All notable changes to `kiln` are documented here. The format follows
 
 ### Added
 
+- `brew install PfauLabs/tap/kiln` installs kiln on a Mac with Apple silicon.
 - `kiln init` sets kiln as the rustc wrapper in the Cargo configuration of the user, and `kiln init --remove` takes it out. `kiln doctor` names the wrapper that a build uses and tests the cache with a small package.
 - On macOS, kiln compresses the store and the target directories in the background after builds, with the compression of APFS. Files keep their bytes and times, so Cargo builds nothing again. `kiln compact` does it at once, and `compress = false` in `config.toml` stops it.
 - The first edit in a new worktree starts from the incremental state that another worktree has for the crate, and takes as long as an edit there. This needs a nightly toolchain, version 1.98 or later, and a file system with clones. `KILN_SEED=off` turns it off.
