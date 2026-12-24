@@ -123,7 +123,7 @@ If you only ever work in one checkout, you'll notice kiln after `cargo clean` or
 
 `kiln help` lists everything. Two that are easy to miss:
 
-- `kiln test` runs nextest and can replay results of tests whose inputs didn't change. The replay is off by default, see [`docs/TEST_CACHE.md`](docs/TEST_CACHE.md).
+- `kiln test` runs nextest and can replay results of tests whose inputs didn't change. The replay is off by default and needs macOS 27, see [`docs/TEST_CACHE.md`](docs/TEST_CACHE.md).
 - `kiln q def src/lib.rs:10:5` and `kiln q refs` answer "where is this defined" and "who uses it" from the compiler's own data. Both need the extra `kiln-rx` binary, see [`docs/KILN_RX.md`](docs/KILN_RX.md).
 
 ## Working on kiln

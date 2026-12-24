@@ -144,6 +144,18 @@ impl Fx {
     }
 }
 
+/// The cache keeps nothing on a macOS release whose fence is open (`kiln_fence::host`).
+fn fence_is_closed() -> bool {
+    if cfg!(target_os = "linux") {
+        return true;
+    }
+    let mut sysctl = Command::new("/usr/sbin/sysctl");
+    let out = sysctl.args(["-n", "kern.osproductversion"]).output();
+    let release = text(&out.unwrap().stdout);
+    let major = release.split('.').next().unwrap();
+    major.trim().parse::<u32>().unwrap() >= 27
+}
+
 fn code(o: &Output) -> i32 {
     o.status.code().unwrap_or(-1)
 }
@@ -154,6 +166,9 @@ fn text(b: &[u8]) -> String {
 
 #[test]
 fn a_kept_result_replays_without_running_and_a_failure_carries_a_banner() {
+    if !fence_is_closed() {
+        return;
+    }
     let fx = fixture();
     let exe = fx.build()["suite::it"].clone();
     let slow = fx.test("suite", &exe, "sleeps", &[]);
@@ -200,6 +215,9 @@ fn publication_is_off_unless_the_switch_is_set() {
 
 #[test]
 fn a_hidden_part_that_changes_never_replays_the_old_result() {
+    if !fence_is_closed() {
+        return;
+    }
     let fx = fixture();
     let kinds = [
         "kind_vtable",
@@ -251,6 +269,9 @@ fn a_hidden_part_that_changes_never_replays_the_old_result() {
 
 #[test]
 fn a_killed_test_runs_plain_and_keeps_no_record() {
+    if !fence_is_closed() {
+        return;
+    }
     let fx = fixture();
     let exe = fx.build()["suite::it"].clone();
     let killed = [
@@ -292,6 +313,9 @@ fn a_killed_test_runs_plain_and_keeps_no_record() {
 
 #[test]
 fn an_absent_path_inside_a_root_is_kept_and_its_appearance_moves_the_key() {
+    if !fence_is_closed() {
+        return;
+    }
     let fx = fixture();
     let exe = fx.build()["suite::it"].clone();
     let first = fx.test("suite", &exe, "o9_absent_inside_the_root", &[]);
@@ -310,6 +334,9 @@ fn an_absent_path_inside_a_root_is_kept_and_its_appearance_moves_the_key() {
 
 #[test]
 fn a_failure_that_needs_the_original_path_is_confirmed_and_a_false_clean_is_audited() {
+    if !fence_is_closed() {
+        return;
+    }
     let fx = fixture();
     let exe = fx.build()["suite::it"].clone();
     let contract = fx.test("suite", &exe, "contract_current_exe_path", &[]);
@@ -343,6 +370,9 @@ fn a_failure_that_needs_the_original_path_is_confirmed_and_a_false_clean_is_audi
 
 #[test]
 fn the_list_is_answered_from_a_record_that_holds_the_full_key() {
+    if !fence_is_closed() {
+        return;
+    }
     let fx = fixture();
     let exe = fx.build()["other::it"].clone();
     let args = ["--list", "--format", "terse"];
@@ -364,6 +394,9 @@ fn the_list_is_answered_from_a_record_that_holds_the_full_key() {
 
 #[test]
 fn a_workspace_run_skips_a_binary_that_the_cache_answers_and_runs_one_that_moved() {
+    if !fence_is_closed() {
+        return;
+    }
     let fx = fixture();
     let kiln = env!("CARGO_BIN_EXE_kiln");
     let run = |fx: &Fx| {
@@ -403,6 +436,9 @@ fn a_workspace_run_skips_a_binary_that_the_cache_answers_and_runs_one_that_moved
 
 #[test]
 fn a_touched_granted_file_with_equal_content_still_hits() {
+    if !fence_is_closed() {
+        return;
+    }
     let fx = fixture();
     let exe = fx.build()["suite::it"].clone();
     let first = fx.test("suite", &exe, "kind_fixture_file", &[]);

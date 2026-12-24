@@ -17,6 +17,7 @@ concurrency:
   group: release
 
 env:
+  RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
   CARGO_TERM_COLOR: never
   VERSION: ${{ inputs.version }}
 
@@ -30,11 +31,12 @@ jobs:
         with:
           ref: main
 
-      # The runner has the `cargo` script of Homebrew, which the test fence kills (docs/FENCE.md).
+      # The `cargo` of the runner is a script of Homebrew, which the test fence kills (docs/FENCE.md).
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install
-          dirname "$(rustup which cargo)" >> "$GITHUB_PATH"
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
 
       - uses: Swatinem/rust-cache@v2
 

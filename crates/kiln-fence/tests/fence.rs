@@ -111,6 +111,9 @@ fn the_first_exec_of_a_fresh_clone_runs_and_lists() {
 
 #[test]
 fn what_a_test_needs_runs_and_each_other_denial_kills() {
+    if kiln_fence::host::values().is_none() {
+        return;
+    }
     let f = fixture();
     let clone = f.clone();
     for ok in [
