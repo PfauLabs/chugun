@@ -246,6 +246,15 @@ version = "1.7.3"
 class = "located"
 with = ["alloy-sol-macro-input-1.7.3", "alloy-sol-macro-expander-1.7.3"]
 
+# `embed_migrations!` joins CARGO_MANIFEST_DIR with its argument, resolves the links of the
+# result, walks the directory in the order of the file names and emits `include_str!` of each
+# migration. Apart from those paths, the expansion holds only file names and file contents.
+[[macro]]
+name = "refinery-macros"
+version = "0.10.0"
+class = "located"
+with = ["refinery-core-0.10.2"]
+
 # Base libraries. The source check of a macro skips these reviewed versions. Their only
 # APIs that name a file (`Span::file`, `Span::local_file`, `Span::source_file`) need a call
 # by name, and the check of the caller rejects that name.

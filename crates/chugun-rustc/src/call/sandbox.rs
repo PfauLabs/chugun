@@ -8,11 +8,13 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::Path;
 
+use chugun_action::run::Env;
 use chugun_fence::{SANDBOX_EXEC, fork_guard};
 
 /// `sandbox-exec` is a restricted binary, so the system removes the `DYLD_` variables from
 /// the environment that it passes on. The script puts the values back before the exec.
-const RESTORED: [&str; 4] = [
+const RESTORED: [&str; 5] = [
+    "DYLD_INSERT_LIBRARIES",
     "DYLD_LIBRARY_PATH",
     "DYLD_FALLBACK_LIBRARY_PATH",
     "DYLD_FRAMEWORK_PATH",
@@ -34,29 +36,47 @@ fn script(env: impl Fn(&str) -> Option<OsString>) -> String {
     text
 }
 
-/// The program and arguments that run `program` under the profile. `None` when the platform
-/// has no `sandbox-exec`.
+/// False when the platform has no `sandbox-exec`.
 #[must_use]
-pub fn wrap(program: &OsString, args: &[OsString]) -> Option<(OsString, Vec<OsString>)> {
-    if !Path::new(SANDBOX_EXEC).exists() {
-        return None;
-    }
+pub fn is_available() -> bool {
+    Path::new(SANDBOX_EXEC).exists()
+}
+
+/// The program and arguments that run `program` under the profile. The program gets the
+/// variables of `env` in addition to ours.
+#[must_use]
+pub fn wrap(program: &OsString, args: &[OsString], env: &Env) -> (OsString, Vec<OsString>) {
+    let value = |name: &str| {
+        let added = env.iter().rev().find(|(n, _)| n == name);
+        added
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var_os(name))
+    };
     let mut wrapped: Vec<OsString> = vec![
         "-p".into(),
         fork_guard().into(),
         "/bin/sh".into(),
         "-c".into(),
-        script(|n| std::env::var_os(n)).into(),
+        script(value).into(),
         "sh".into(),
         program.clone(),
     ];
     wrapped.extend_from_slice(args);
-    Some((SANDBOX_EXEC.into(), wrapped))
+    (SANDBOX_EXEC.into(), wrapped)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_variable_of_the_call_goes_through_the_fence() {
+        let env = [("DYLD_INSERT_LIBRARIES".into(), "/store/watch.dylib".into())];
+        let (_, args) = wrap(&"driver".into(), &[], &env);
+        let restored = "export DYLD_INSERT_LIBRARIES='/store/watch.dylib'; ";
+        let has = |arg: &OsString| arg.to_str().is_some_and(|text| text.contains(restored));
+        assert!(args.iter().any(has), "{args:?}");
+    }
 
     #[test]
     fn the_script_restores_the_library_paths_with_quoting() {

@@ -6,6 +6,12 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A crate that calls `embed_migrations!` of refinery 0.10 is shared between worktrees. Such a crate, and each crate that depends on it, compiled again in every new worktree.
+- On macOS, `cargo clippy` caches crates whose macros read files, such as `sol!` of alloy. clippy checked them again on every run.
+- `cargo clippy` in a worktree at another directory depth uses the cache. The search for `clippy.toml` counted the directories above the worktree.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

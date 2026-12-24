@@ -751,24 +751,25 @@ fn run_and_publish(
     let run_start = Nanos::now();
     let program = p.driver.unwrap_or(rustc);
     let clippy = p.driver.filter(|_| !p.workspace_driver);
-    let fence = clippy
-        .filter(|_| !s.unit.is_linked())
-        .and_then(|d| sandbox::wrap(d, &run_args));
+    let fenced = clippy.filter(|_| !s.unit.is_linked() && sandbox::is_available());
     let mut unpublished =
-        (clippy.is_some() && fence.is_none()).then_some(Unpublished::ClippyUnfenced);
+        (clippy.is_some() && fenced.is_none()).then_some(Unpublished::ClippyUnfenced);
     let before_line = |line: &[u8]| keep_dependencies(s, line, &p.gathered.dependencies);
     let tool = |env: &run::Env| -> Result<run::Run> {
         let (stdin, slot) = (stdin_of(p)?, p.slot.handover()?);
         run::tee(program, &run_args, env, stdin, slot, &before_line).context("start rustc")
     };
-    let watch = watch(s, fence.is_none())?;
+    let watch = watch(s)?;
     let is_first = s.incremental.as_ref().is_none_or(State::is_first);
     let run = run_with_state(s, p.audited.is_none(), &mut |env| {
-        let Some((program, args)) = &fence else {
+        let Some(driver) = fenced else {
             return run_watched(watch.as_ref(), env, tool);
         };
-        let run = run::capture(program, args, env, stdin_of(p)?, p.slot.handover()?)
-            .context("start clippy-driver")?;
+        let run = run_watched(watch.as_ref(), env, |env| {
+            let (program, args) = sandbox::wrap(driver, &run_args, env);
+            run::capture(&program, &args, env, stdin_of(p)?, p.slot.handover()?)
+                .context("start clippy-driver")
+        })?;
         if run.code.is_none() {
             unpublished = Some(Unpublished::ClippyForked);
             return tool(env);
@@ -851,11 +852,10 @@ fn run_watched(
     Ok(run)
 }
 
-/// Watches the macros of a unit that can load one. The fence of clippy starts the driver through
-/// a system program, which drops the variables that load the library.
-fn watch(s: &Session<'_>, unfenced: bool) -> Result<Option<Watch>> {
+/// Watches the macros of a unit that can load one.
+fn watch(s: &Session<'_>) -> Result<Option<Watch>> {
     let off = std::env::var_os("CHUGUN_WATCH").is_some_and(|v| v == "off");
-    if off || !unfenced || s.unit.externs.iter().all(|e| e.path.is_none()) {
+    if off || s.unit.externs.iter().all(|e| e.path.is_none()) {
         return Ok(None);
     }
     let root = &s.services.root;

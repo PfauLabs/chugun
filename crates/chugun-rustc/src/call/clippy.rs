@@ -13,7 +13,7 @@ use chugun_action::snapshot::{Answer, DigestCache};
 use crate::args::Opt;
 use crate::toolchain::Toolchain;
 
-pub const CONF_SPEC: &str = "clippy-conf/v1";
+pub const CONF_SPEC: &str = "clippy-conf/v2";
 
 pub const ENV: &[&str] = &[
     "CLIPPY_ARGS",
@@ -128,13 +128,14 @@ pub fn start_dir(cwd: &Path) -> PathBuf {
 }
 
 /// The answers for `.clippy.toml` and `clippy.toml` in the start directory and in each
-/// ancestor, by the lexical path and by the resolved path. The digest holds no path, so a
-/// record serves another worktree whose directories answer the same way. `None` when a
-/// candidate exists but cannot be read.
+/// ancestor, by the lexical path and by the resolved path. The digest holds each file and the
+/// number of directories below it, so a record serves another worktree whose directories answer
+/// the same way. Directories above the last file do not count: a worktree at another depth looks
+/// into more of them and finds as little. `None` when a candidate exists but cannot be read.
 #[must_use]
 pub fn conf_digest(start: &Path, cache: &DigestCache) -> Option<Digest> {
     let start = start.to_path_buf();
-    let mut h = KeyHasher::new("clippy-conf/v1");
+    let mut h = KeyHasher::new(CONF_SPEC);
     let mut walks = vec![("lexical", start.clone())];
     if let Ok(resolved) = fs::canonicalize(&start)
         && resolved != start
@@ -143,15 +144,17 @@ pub fn conf_digest(start: &Path, cache: &DigestCache) -> Option<Digest> {
     }
     for (label, from) in walks {
         h.str("walk", label);
-        for dir in from.ancestors() {
+        for (depth, dir) in (0_u64..).zip(from.ancestors()) {
             for name in CONF_NAMES {
                 match cache.answer(&dir.join(name)) {
-                    Answer::Have(d) => h.digest(name, &d),
-                    Answer::Absent => h.str(name, "ABSENT"),
+                    Answer::Have(d) => {
+                        h.bytes("depth", &depth.to_le_bytes());
+                        h.digest(name, &d);
+                    }
+                    Answer::Absent => {}
                     Answer::Refused(_) => return None,
                 }
             }
-            h.str("up", "");
         }
     }
     Some(h.finish())
@@ -202,15 +205,26 @@ mod tests {
     fn the_configuration_digest_follows_the_answers_and_not_the_paths() {
         let base = tempfile::tempdir().unwrap();
         let (one, two) = (base.path().join("x/ws"), base.path().join("y/ws"));
-        for dir in [&one, &two] {
+        let deep = base.path().join("x/more/dirs/ws");
+        for dir in [&one, &two, &deep] {
             fs::create_dir_all(dir).unwrap();
         }
         let plain = digest_at(&one).unwrap();
         assert_eq!(Some(plain), digest_at(&two));
+        assert_eq!(Some(plain), digest_at(&deep), "another depth");
         fs::write(base.path().join("x/clippy.toml"), "msrv = \"1.70\"\n").unwrap();
-        assert_ne!(Some(plain), digest_at(&one));
+        let above = digest_at(&one).unwrap();
+        assert_ne!(plain, above);
         assert_eq!(Some(plain), digest_at(&two));
+        assert_ne!(Some(plain), digest_at(&deep));
         fs::remove_file(base.path().join("x/clippy.toml")).unwrap();
+        fs::write(one.join("clippy.toml"), "msrv = \"1.70\"\n").unwrap();
+        assert_ne!(
+            Some(above),
+            digest_at(&one),
+            "the same file at another place"
+        );
+        fs::remove_file(one.join("clippy.toml")).unwrap();
         fs::write(one.join(".clippy.toml"), "").unwrap();
         assert_ne!(Some(plain), digest_at(&one));
         fs::remove_file(one.join(".clippy.toml")).unwrap();

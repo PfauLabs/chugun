@@ -128,6 +128,67 @@ fn replayed_clippy_answer_equals_a_real_run_in_another_worktree() {
 }
 
 #[test]
+fn a_worktree_at_another_depth_replays_clippy() {
+    let (_dir, base, store) = fixture();
+    for tree in ["one", "some/more/dirs/two"] {
+        let root = base.join(tree);
+        workspace(&root, NEEDLESS_RETURN);
+        let run = cargo(&root, Some(&store), &["clippy"]);
+        assert!(run.stderr.contains("needless_return"), "{}", run.stderr);
+    }
+    let events = events(&store);
+    assert!(events.contains(&"hit a".to_owned()), "{events:?}");
+}
+
+/// The fence of clippy starts the driver through system programs, which drop the variables of the
+/// loader. Without the watch, a unit with such a macro has no record.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_a_macro_reads_under_clippy_is_a_read_of_the_record() {
+    let (_dir, base, store) = fixture();
+    for tree in ["one", "two"] {
+        let root = base.join(tree);
+        workspace(&root, "pub fn a() -> usize { pm::size!() }\n");
+        write(
+            &root,
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"a\"]\nexclude = [\"pm\"]\nresolver = \"3\"\n",
+        );
+        write(
+            &root,
+            "a/Cargo.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\npm = { path = \"../pm\" }\n",
+        );
+        write(
+            &root,
+            "pm/Cargo.toml",
+            "[package]\nname = \"pm\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n",
+        );
+        write(
+            &root,
+            "pm/src/lib.rs",
+            "#[proc_macro]\npub fn size(_: proc_macro::TokenStream) -> proc_macro::TokenStream {\n\
+             let size = std::fs::read(\"data.txt\").unwrap().len();\n\
+             if size > 3 { \"{ return 9; }\" } else { \"1\" }.parse().unwrap()\n}\n",
+        );
+        write(&root, "data.txt", "one");
+    }
+    let clippy = |tree: &str| {
+        let root = base.join(tree);
+        let before = events(&store).len();
+        let run = cargo(&root, Some(&store), &["clippy", "-p", "a"]);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        fs::remove_dir_all(root.join("target")).unwrap();
+        let new = events(&store)[before..].to_vec();
+        new.into_iter().find(|e| e.ends_with(" a")).unwrap()
+    };
+    assert_eq!(clippy("one"), "miss-published a");
+    assert_eq!(clippy("two"), "hit a");
+    write(&base, "two/data.txt", "changed");
+    assert_eq!(clippy("two"), "miss-published a", "the file changed");
+}
+
+#[test]
 fn a_clippy_configuration_in_an_ancestor_directory_stops_the_replay() {
     let (_dir, base, store) = fixture();
     let root = base.join("outer/ws");

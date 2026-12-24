@@ -1210,6 +1210,78 @@ fn a_file_below_the_manifest_directory_is_read_in_each_worktree() {
     }
 }
 
+/// `embed_migrations!` of refinery works like this macro: it walks a directory below
+/// `CARGO_MANIFEST_DIR` and names each file to rustc by its full path.
+#[test]
+fn a_directory_below_the_manifest_directory_is_listed_in_each_worktree() {
+    for lab in watched_labs() {
+        let pm = lab.registry_package("pm", "1.0.0");
+        fs::create_dir_all(pm.join("src")).unwrap();
+        fs::write(
+            pm.join("src/lib.rs"),
+            "extern crate proc_macro;\nuse proc_macro::TokenStream;\n#[proc_macro]\n\
+             pub fn embed(_: TokenStream) -> TokenStream {\n\
+             let dir = std::path::PathBuf::from(std::env::var_os(\"CARGO_MANIFEST_DIR\").unwrap());\n\
+             let dir = dir.join(\"migrations\").canonicalize().unwrap();\n\
+             let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();\n\
+             files.sort();\n\
+             let texts: String = files.iter().filter(|f| !f.is_dir())\n\
+             .map(|f| format!(\"({:?}, include_str!({f:?})),\", f.file_name().unwrap())).collect();\n\
+             format!(\"&[{texts}]\").parse().unwrap() }\n",
+        )
+        .unwrap();
+        lab.unit("pm")
+            .proc_macro()
+            .source(&pm.join("src/lib.rs"))
+            .run();
+        let list = lab.home().join("allow.toml");
+        fs::write(
+            &list,
+            "[[macro]]\nname = \"pm\"\nversion = \"1.0.0\"\nclass = \"located\"\n",
+        )
+        .unwrap();
+        let build = |tree: &str| {
+            let root = lab.work().join(tree);
+            let out = root.join("target/debug/deps");
+            let ran = lab
+                .unit("app")
+                .externs("pm", "pm", "dylib")
+                .source(Path::new("src/lib.rs"))
+                .cwd(&root)
+                .out(&out)
+                .env("CARGO_MANIFEST_DIR", root.to_str().unwrap())
+                .env("CHUGUN_ALLOWLIST", list.to_str().unwrap())
+                .run();
+            assert!(ran.ok, "{}", ran.stderr);
+            let outputs = ["libapp-app.rlib", "libapp-app.rmeta"].map(|f| fs::read(out.join(f)));
+            (ran.event, outputs.map(Result::ok))
+        };
+        for tree in ["one", "two", "linked"] {
+            lab.write(
+                &format!("{tree}/src/lib.rs"),
+                "pub static ALL: &[(&str, &str)] = pm::embed!();\n",
+            );
+        }
+        for tree in ["one", "two"] {
+            lab.write(&format!("{tree}/migrations/V1__a.sql"), "create a;");
+            lab.write(&format!("{tree}/migrations/V2__b.sql"), "create b;");
+        }
+        let link = lab.work().join("linked/migrations");
+        std::os::unix::fs::symlink(lab.work().join("one/migrations"), link).unwrap();
+
+        let (event, first) = build("one");
+        assert_eq!(event, "miss-published");
+        assert_eq!(build("two"), ("hit".to_owned(), first), "equal files");
+        assert_ne!(build("linked").0, "hit", "the files of another worktree");
+        lab.write("two/migrations/V3__c.sql", "create c;");
+        assert_ne!(build("two").0, "hit", "a new file");
+        lab.remove("two/migrations/V3__c.sql");
+        assert_eq!(build("two").0, "hit", "the new file is gone");
+        lab.write("two/migrations/V2__b.sql", "create bb;");
+        assert_ne!(build("two").0, "hit", "an edited file");
+    }
+}
+
 #[test]
 fn a_file_that_rustc_cannot_load_stays_out_of_the_key_on_stable() {
     let lab = stable_lab();

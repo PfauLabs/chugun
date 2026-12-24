@@ -52,9 +52,9 @@ enum Class {
     /// The macro reads `CARGO_MANIFEST_DIR` joined with its string literal argument, and
     /// nothing else.
     Package,
-    /// The macro joins `CARGO_MANIFEST_DIR` with an argument, reads the file at that path, and
-    /// names the path to rustc with `include_bytes!`. Nothing else of the value reaches the
-    /// output. Only a watch can attest a run of such a macro.
+    /// The macro joins `CARGO_MANIFEST_DIR` with an argument, reads the file or the directory at
+    /// that path, and names each file to rustc with `include_bytes!` or `include_str!`. Nothing
+    /// else of the value reaches the output. Only a watch can attest a run of such a macro.
     Located,
 }
 

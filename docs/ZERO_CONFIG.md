@@ -8,7 +8,7 @@ A record is sound when its key covers every input that can change the outputs. A
 
 ## Proc macro on macOS
 
-Answer: yes, with no list and no source check. chugun watches the calls of the macro while rustc runs, and each read becomes a read of the record. See `docs/WRAPPER.md`, "Watch". The next section applies where no watch runs: on Linux, and for a call under the clippy fence.
+Answer: yes, with no list and no source check. chugun watches the calls of the macro while rustc runs, and each read becomes a read of the record. See `docs/WRAPPER.md`, "Watch". The next section applies where no watch runs, which is on Linux.
 
 ## Workspace proc macro and registry macro that the list does not name
 

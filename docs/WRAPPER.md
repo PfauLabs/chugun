@@ -272,7 +272,7 @@ The wrapper starts rustc with the environment that Cargo gave. It does not clear
 
 ## Proc macros
 
-A proc-macro dynamic library can reach a unit by `--extern` or by a `-L` directory. chugun has two ways to bound what such a macro reads. On macOS it watches the macro. Elsewhere, and for a call under the clippy fence, it judges the code of the macro.
+A proc-macro dynamic library can reach a unit by `--extern` or by a `-L` directory. chugun has two ways to bound what such a macro reads. On macOS it watches the macro. Elsewhere it judges the code of the macro.
 
 ### Watch
 
@@ -291,10 +291,13 @@ On a miss, chugun puts a small library into the rustc process with `DYLD_INSERT_
 - A unit that loads a macro and never calls its reading part has no such read. It is cached, whatever the code of the macro could do.
 - The lines are complete, because a dylib reaches the world only through functions that it imports. chugun reads the symbol table of each loaded macro. Each import must be watched or be on the list of harmless functions (`crates/chugun-watch/src/imports.rs`). For another import, a stripped table or a direct system call, the macro must pass the allowlist.
 - The library removes its own variables at the start, so the linker does not load it. When the loader refuses the library, rustc runs again without it.
+- The fence of a clippy call starts the driver through `sandbox-exec` and `/bin/sh`. macOS removes the `DYLD_` variables from the environment of such programs, so the script of the fence sets them again before it starts the driver.
 - `CHUGUN_WATCH=off` turns the watch off.
 - A watch adds about 10 ms to a rustc run on a miss. A hit needs no watch.
 
-A macro that reads `CARGO_MANIFEST_DIR` pins a workspace unit to its worktree, because the value could reach the output in a form that no check finds. A list entry of class `located` states that the macro uses the value only to find a file, and that it names the file to rustc by its full path, as `sol!` of alloy does. `with` lists the reviewed packages that the macro links. For such a unit, a full path below the working directory is a path of each worktree, so the record serves a worktree whose own file is equal. This does not apply when a source of the unit holds the path of the working directory as text.
+A macro that reads `CARGO_MANIFEST_DIR` pins a workspace unit to its worktree, because the value could reach the output in a form that no check finds. A list entry of class `located` states that the macro uses the value only to find a file, and that it names the file to rustc by its full path, as `sol!` of alloy and `embed_migrations!` of refinery do. A directory that the macro walks gives `macro-list/1` reads, so a new file is a miss. `with` lists the reviewed packages that the macro links. For such a unit, a full path below the working directory is a path of each worktree, so the record serves a worktree whose own file is equal. This does not apply when a source of the unit holds the path of the working directory as text.
+
+The derive macro of `rust-embed` cannot have this class. With `debug_assertions`, its expansion holds the full path of the folder, and the program reads the files from there when it runs. A shared record would make the program of one worktree serve the files of another one. Without `debug_assertions`, the expansion holds the times of the files.
 
 ### Allowlist
 
@@ -348,7 +351,7 @@ An audit can also report an `.rmeta` that differs in one short range at the same
 - A check of a library, a binary or a test harness is a unit with the outputs `rmeta` and dep-info. The record holds the stdout and the stderr of the run, so a hit prints the same diagnostics, rendered text and JSON, as a real run. A run with a non-zero exit status stores nothing, so a failing check always runs again.
 - Cargo calls `chugun clippy-driver rustc ...` for a workspace unit. The wrapper accepts this call only when the driver is the `bin/clippy-driver` of the probed sysroot. A workspace wrapper that `chugun.toml` declares is a known driver, see "Workspace wrapper". Any other workspace wrapper, and any call with `__CARGO_FIX_PLZ` in the environment, passes through.
 - The key of a clippy unit adds the digest of the driver binary and every variable that starts with `CLIPPY_`, and `SYSROOT`. A call passes through when `SYSROOT` names another directory than the probed sysroot, or when `CLIPPY_CONF_DIR` is set and empty. `CARGO_PRIMARY_PACKAGE` is a key variable through the `CARGO_` rule. A crate that is not primary gets no lints from the driver, so its record never answers a primary request.
-- The record holds one derived read for the configuration lookup. It answers `File` or `Absent` for `.clippy.toml` and `clippy.toml` in the start directory and in each ancestor, by the lexical path and by the resolved path. The digest holds no path, so a record serves a worktree whose directories answer the same way. A candidate that cannot be read stops the publish.
+- The record holds one derived read for the configuration lookup. It answers `File` or `Absent` for `.clippy.toml` and `clippy.toml` in the start directory and in each ancestor, by the lexical path and by the resolved path. The digest holds each file that exists and the number of directories below it. It holds no path and nothing about the directories above the last file, so a record serves a worktree at another depth whose directories answer the same way. A candidate that cannot be read stops the publish.
 - A lint of the `clippy::cargo` group runs `cargo metadata`, whose answer no read covers. A call whose flags or `CLIPPY_ARGS` name such a lint passes through. The check splits `CLIPPY_ARGS` at `__CLIPPY_HACKERY__`, strips `-W`, `-A`, `-D` and `-F`, and compares whole names. The scan of a source ignores blanks around `::`. A source file that names one stops the publish. The list of names is checked against `clippy-driver -W help`. The name check is only a fast path. A call of a clippy-driver that will be recorded runs under a Seatbelt profile that kills a process that forks. The `cargo` lints start `cargo metadata`, so such a run is killed, runs again without the profile, and publishes nothing. Without `sandbox-exec`, a clippy call publishes nothing. The profile also holds back the output of the first run until it ends.
 - A diagnostic that names a `.long-type-` file under the target directory stops the publish.
 - Before the publish, each rule-derived `Absent` read is read again. A file that appeared stops the publish with `raced`.
