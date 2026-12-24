@@ -43,8 +43,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The runner has the `cargo` script of Homebrew, which the test fence kills (docs/FENCE.md).
       - name: Install Rust toolchain
-        run: rustup toolchain install
+        run: |
+          rustup toolchain install
+          dirname "$(rustup which cargo)" >> "$GITHUB_PATH"
 
       - uses: Swatinem/rust-cache@v2
 

@@ -16,7 +16,7 @@ kiln is a rustc wrapper that keeps the result of each compile in a store on your
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/story-dark.png">
-    <img src="assets/story-light.png" width="860" alt="Without kiln, three worktrees need three compiles and three copies on disk. With kiln, rustc runs once, the result is saved in the kiln store, compressed to about 40% of its size, and each worktree gets a clone of it.">
+    <img src="assets/story-light.png" width="860" alt="Without kiln, three worktrees of helix need three compiles and 9.8 GB on disk. With kiln they need one compile and 1.1 GB: rustc runs once, the result is saved in the kiln store, compressed to about 40% of its size, and each worktree gets a clone of it.">
   </picture>
 </p>
 

@@ -59,8 +59,8 @@ impl Fixture {
             .env("KILN_CONFIG", self.path("config.toml"))
             .env("KILN_STORE_FLOOR_GB", "0")
             .env("KILN_SPECULATE", "off")
+            .env("CARGO_INCREMENTAL", "1")
             .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_INCREMENTAL")
             .env_remove("RUSTFLAGS");
         command
     }
