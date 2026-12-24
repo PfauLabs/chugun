@@ -52,8 +52,11 @@ jobs:
         with:
           tool: cargo-nextest
 
+      # The tests read the output of Cargo.
       - name: Tests
-        run: cargo test --workspace --locked
+        env:
+          CARGO_TERM_COLOR: never
+        run: cargo test --workspace --locked --no-fail-fast
 
   korsai:
     name: korsai

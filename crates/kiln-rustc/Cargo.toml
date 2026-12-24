@@ -14,7 +14,8 @@ kiln-watch = { path = "../kiln-watch" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 memchr = "2"
-ra-ap-rustc_lexer = "=0.192.0"
+# Later versions build only with a compiler that has the same Unicode version.
+ra-ap-rustc_lexer = "=0.186.0"
 serde_json = "1"
 
 [build-dependencies]

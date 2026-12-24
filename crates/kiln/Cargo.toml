@@ -3,6 +3,7 @@ name = "kiln"
 description = "Build cache wrapper and CLI for Cargo workspaces"
 version.workspace = true
 edition.workspace = true
+rust-version = "1.100"
 license.workspace = true
 publish.workspace = true
 

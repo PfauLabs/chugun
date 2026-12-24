@@ -43,7 +43,7 @@ brew install PfauLabs/tap/kiln
 kiln init
 ```
 
-Anywhere else, build it with Cargo and then run `kiln init`:
+Anywhere else, build it with Rust 1.100 or later and then run `kiln init`:
 
 ```bash
 cargo install --locked --git https://github.com/PfauLabs/kiln kiln

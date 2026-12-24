@@ -17,7 +17,7 @@ concurrency:
   group: release
 
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
   VERSION: ${{ inputs.version }}
 
 jobs:
@@ -60,7 +60,7 @@ jobs:
           git diff --stat
 
       - name: Tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Build the archive
         run: |
