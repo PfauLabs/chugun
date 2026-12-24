@@ -107,7 +107,7 @@ fn linux_fenced(spawn: &Spawn<'_>) -> Outcome {
         .stdin(std::process::Stdio::null());
     let out = match kiln_seccomp::run(&mut cmd, rules.clone()) {
         Ok(out) => out,
-        Err(why) => return Outcome::Unavailable(why),
+        Err(why) => return Outcome::Unavailable(why.to_string()),
     };
     match out.status.signal() {
         Some(SIGKILL | SIGSYS) => Outcome::Killed,

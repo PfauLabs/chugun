@@ -4,6 +4,7 @@
 //! group of the test before the call returns.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -17,7 +18,7 @@ use std::sync::mpsc;
 use std::thread;
 
 use crate::Rules;
-use crate::access::Access;
+use crate::rules::Access;
 
 const PATH_MAX: usize = 4096;
 const POLL_MS: i32 = 50;
@@ -297,13 +298,44 @@ fn recv_fd(socket: &UnixStream) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// Why the fence did not start.
+#[derive(Debug)]
+pub enum FenceError {
+    /// The channel for the descriptor of the filter.
+    Channel(io::Error),
+    /// The descriptor of the filter did not arrive.
+    Listener(io::Error),
+    Spawn(io::Error),
+    Panicked,
+}
+
+impl fmt::Display for FenceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Channel(e) => write!(f, "socketpair: {e}"),
+            Self::Listener(e) => write!(f, "seccomp listener: {e}"),
+            Self::Spawn(e) => write!(f, "spawn: {e}"),
+            Self::Panicked => f.write_str("the fence supervisor panicked"),
+        }
+    }
+}
+
+impl std::error::Error for FenceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Channel(e) | Self::Listener(e) | Self::Spawn(e) => Some(e),
+            Self::Panicked => None,
+        }
+    }
+}
+
 /// Runs `command` under the fence and waits for it. The command runs in its own process
 /// group, so a denial kills the test and each process that it started.
 ///
 /// # Errors
 /// Returns why the fence could not start. The program then did not run.
-pub fn run(command: &mut Command, rules: Rules) -> Result<Output, String> {
-    let (parent, child) = UnixStream::pair().map_err(|e| format!("socketpair: {e}"))?;
+pub fn run(command: &mut Command, rules: Rules) -> Result<Output, FenceError> {
+    let (parent, child) = UnixStream::pair().map_err(FenceError::Channel)?;
     let child_fd = child.as_raw_fd();
     let program = program(rules.deny_fork);
     // SAFETY: the closure runs in the forked child before exec. It calls only umask,
@@ -320,18 +352,16 @@ pub fn run(command: &mut Command, rules: Rules) -> Result<Output, String> {
     }
     command.process_group(0);
     let (done_tx, done_rx) = mpsc::channel::<()>();
-    let supervisor = thread::spawn(move || -> Result<(), String> {
-        let listener = recv_fd(&parent).map_err(|e| format!("seccomp listener: {e}"))?;
+    let supervisor = thread::spawn(move || -> Result<(), FenceError> {
+        let listener = recv_fd(&parent).map_err(FenceError::Listener)?;
         serve(&listener, &rules, &done_rx);
         Ok(())
     });
     let out = command.output();
     drop(child);
     let _ = done_tx.send(());
-    let served = supervisor
-        .join()
-        .map_err(|_| "the fence supervisor panicked".to_owned())?;
-    let out = out.map_err(|e| format!("spawn: {e}"))?;
+    let served = supervisor.join().map_err(|_| FenceError::Panicked)?;
+    let out = out.map_err(FenceError::Spawn)?;
     served?;
     Ok(out)
 }
