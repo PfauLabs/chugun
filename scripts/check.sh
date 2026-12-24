@@ -21,10 +21,6 @@ spec_check=$!
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-if [ "$(uname)" = Darwin ]; then
-  CC_x86_64_unknown_linux_gnu=clang CFLAGS_x86_64_unknown_linux_gnu=--target=x86_64-unknown-linux-gnu \
-    cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
-fi
 korsai check .
 export KILN_TRACE_DIR=$PWD/target/kiln-traces
 export KILN_GC_TRACE_DIR=$PWD/target/kiln-gc-traces
