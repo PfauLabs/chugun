@@ -42,10 +42,19 @@ pub fn is_available() -> bool {
     Path::new(SANDBOX_EXEC).exists()
 }
 
-/// The program and arguments that run `program` under the profile. The program gets the
-/// variables of `env` in addition to ours.
+/// How to run a program under the profile.
+pub struct Fenced {
+    pub program: OsString,
+    pub args: Vec<OsString>,
+    /// The variables that `sandbox-exec` gets in addition to ours.
+    pub env: Vec<(OsString, OsString)>,
+}
+
+/// The program gets the variables of `env` in addition to ours. The variables of the loader go
+/// only through the script: with System Integrity Protection off, `sandbox-exec` keeps them, and
+/// it stops when it cannot load a library that is made for the program.
 #[must_use]
-pub fn wrap(program: &OsString, args: &[OsString], env: &Env) -> (OsString, Vec<OsString>) {
+pub fn wrap(program: &OsString, args: &[OsString], env: &Env) -> Fenced {
     let value = |name: &str| {
         let added = env.iter().rev().find(|(n, _)| n == name);
         added
@@ -62,7 +71,16 @@ pub fn wrap(program: &OsString, args: &[OsString], env: &Env) -> (OsString, Vec<
         program.clone(),
     ];
     wrapped.extend_from_slice(args);
-    (SANDBOX_EXEC.into(), wrapped)
+    let for_the_script = |name: &OsString| RESTORED.iter().any(|r| name == r);
+    Fenced {
+        program: SANDBOX_EXEC.into(),
+        args: wrapped,
+        env: env
+            .iter()
+            .filter(|(name, _)| !for_the_script(name))
+            .cloned()
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -70,12 +88,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_variable_of_the_call_goes_through_the_fence() {
-        let env = [("DYLD_INSERT_LIBRARIES".into(), "/store/watch.dylib".into())];
-        let (_, args) = wrap(&"driver".into(), &[], &env);
+    fn a_loader_variable_reaches_the_program_and_not_the_fence() {
+        let log = ("CHUGUN_WATCH_LOG".into(), "/store/log".into());
+        let insert = ("DYLD_INSERT_LIBRARIES".into(), "/store/watch.dylib".into());
+        let fenced = wrap(&"driver".into(), &[], &[insert, log.clone()]);
         let restored = "export DYLD_INSERT_LIBRARIES='/store/watch.dylib'; ";
         let has = |arg: &OsString| arg.to_str().is_some_and(|text| text.contains(restored));
-        assert!(args.iter().any(has), "{args:?}");
+        assert!(fenced.args.iter().any(has), "{:?}", fenced.args);
+        assert_eq!(fenced.env, [log]);
     }
 
     #[test]

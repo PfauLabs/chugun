@@ -766,8 +766,9 @@ fn run_and_publish(
             return run_watched(watch.as_ref(), env, tool);
         };
         let run = run_watched(watch.as_ref(), env, |env| {
-            let (program, args) = sandbox::wrap(driver, &run_args, env);
-            run::capture(&program, &args, env, stdin_of(p)?, p.slot.handover()?)
+            let fenced = sandbox::wrap(driver, &run_args, env);
+            let (stdin, slot) = (stdin_of(p)?, p.slot.handover()?);
+            run::capture(&fenced.program, &fenced.args, &fenced.env, stdin, slot)
                 .context("start clippy-driver")
         })?;
         if run.code.is_none() {

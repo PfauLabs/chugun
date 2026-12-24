@@ -291,7 +291,7 @@ On a miss, chugun puts a small library into the rustc process with `DYLD_INSERT_
 - A unit that loads a macro and never calls its reading part has no such read. It is cached, whatever the code of the macro could do.
 - The lines are complete, because a dylib reaches the world only through functions that it imports. chugun reads the symbol table of each loaded macro. Each import must be watched or be on the list of harmless functions (`crates/chugun-watch/src/imports.rs`). For another import, a stripped table or a direct system call, the macro must pass the allowlist.
 - The library removes its own variables at the start, so the linker does not load it. When the loader refuses the library, rustc runs again without it.
-- The fence of a clippy call starts the driver through `sandbox-exec` and `/bin/sh`. macOS removes the `DYLD_` variables from the environment of such programs, so the script of the fence sets them again before it starts the driver.
+- The fence of a clippy call starts the driver through `sandbox-exec` and `/bin/sh`. macOS removes the `DYLD_` variables from the environment of such programs, so the script of the fence sets them again before it starts the driver. The fence itself never gets `DYLD_INSERT_LIBRARIES`: with System Integrity Protection off, as on the runners of GitHub, macOS keeps the variable, and `sandbox-exec` stops because it cannot load the library.
 - `CHUGUN_WATCH=off` turns the watch off.
 - A watch adds about 10 ms to a rustc run on a miss. A hit needs no watch.
 
