@@ -79,3 +79,8 @@ jobs:
         env:
           TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: .github/scripts/update-tap.sh "$VERSION" "$(cut -d' ' -f1 dist/*.sha256)"
+
+      - name: Install from the tap
+        run: |
+          brew install PfauLabs/tap/kiln
+          brew test PfauLabs/tap/kiln
