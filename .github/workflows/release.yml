@@ -1,7 +1,7 @@
 name: Release
 
 # Start it by hand with the version. It commits the changelog and the version, tags the commit,
-# publishes the archive and updates the Homebrew tap. Nothing is pushed before the archive passes `kiln doctor`.
+# publishes the archive and updates the Homebrew tap. Nothing is pushed before the tests and `kiln doctor` pass.
 on:
   workflow_dispatch:
     inputs:
@@ -33,12 +33,34 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install
 
-      - name: Set the version and cut the changelog
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Cut the changelog
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: .github/scripts/cut-changelog.sh "$VERSION" "$(date -u +%Y-%m-%d)"
+
+      - name: Check that the version is free
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          .github/scripts/prepare-release.py "$VERSION" "$(date -u +%Y-%m-%d)" > "$RUNNER_TEMP/notes.md"
-          cargo metadata --format-version 1 > /dev/null
-          cargo metadata --format-version 1 --manifest-path crates/kiln-rx/Cargo.toml > /dev/null
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
+            echo "Tag v$VERSION already exists." >&2
+            exit 1
+          fi
+
+      - name: Set the version
+        run: |
+          .github/scripts/set-version.sh "$VERSION"
+          .github/scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
           git diff --stat
+
+      - name: Tests
+        run: cargo test --workspace --locked
 
       - name: Build the archive
         run: |
@@ -48,7 +70,7 @@ jobs:
           cp target/release/kiln README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           cd dist
           tar -czf "$name.tar.gz" "$name"
-          shasum -a 256 "$name.tar.gz" | tee "$name.tar.gz.sha256"
+          shasum -a 256 "$name.tar.gz" | tee SHA256SUMS.txt
 
       # Homebrew also puts a link to the program on PATH.
       - name: Test the archive
@@ -73,12 +95,12 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" dist/*.tar.gz dist/*.sha256 --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+        run: gh release create "v$VERSION" dist/*.tar.gz dist/SHA256SUMS.txt --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
       - name: Update the Homebrew tap
         env:
           TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-        run: .github/scripts/update-tap.sh "$VERSION" "$(cut -d' ' -f1 dist/*.sha256)"
+        run: .github/scripts/update-tap.sh "$VERSION" "$(cut -d' ' -f1 dist/SHA256SUMS.txt)"
 
       - name: Install from the tap
         run: |

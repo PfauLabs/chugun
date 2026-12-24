@@ -61,7 +61,9 @@ Record every user-facing change in `CHANGELOG.md` under `## [Unreleased]`, in th
 
 ## Releases
 
-1. Run `just verify-full` on `main`.
-2. Start the workflow `Release` with the version: `gh workflow run release.yml -f version=0.2.0`.
+Do not change a version, cut a changelog heading or push a tag by hand. Only the workflow `Release` does this.
 
-The workflow dates the changelog, sets the version, tags the commit, publishes the archive for macOS and writes `Formula/kiln.rb` in `PfauLabs/homebrew-tap`. The secret `HOMEBREW_TAP_DEPLOY_KEY` is a deploy key of the tap. If only the last step fails, run it again with `.github/scripts/update-tap.sh`.
+1. Run `just verify-full` on `main`.
+2. Start the workflow with the version: `gh workflow run release.yml -f version=0.2.0`.
+
+The workflow cuts the changelog, sets the version, runs the tests on macOS, builds the archive and tests it. Only then it commits, tags, publishes the GitHub release and writes `Formula/kiln.rb` in `PfauLabs/homebrew-tap`. The secret `HOMEBREW_TAP_DEPLOY_KEY` is a deploy key of the tap. If only the tap step fails, run `.github/scripts/update-tap.sh` by hand.

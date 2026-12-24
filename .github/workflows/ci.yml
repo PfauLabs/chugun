@@ -12,7 +12,7 @@ env:
   CARGO_TERM_COLOR: always
 
 # The integration tests need macOS (ld64, Seatbelt, APFS clones). The local gate, `just check`,
-# runs them together with Kani and TLC. CI runs the parts that hold on Linux.
+# runs them together with Kani and TLC.
 jobs:
   check:
     name: fmt, clippy, unit tests
@@ -36,6 +36,24 @@ jobs:
 
       - name: Structural checks
         run: verification/structure.sh
+
+  macos:
+    name: tests on macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Tests
+        run: cargo test --workspace --locked
 
   korsai:
     name: korsai
