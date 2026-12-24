@@ -12,7 +12,7 @@ The report shows apparent and physical bytes of the store before and after, and 
 
 ## Collection by itself
 
-After a publish, the wrapper reads the time of `<store>/coord/gc.stamp`. When it is one hour old, the wrapper sets it to now and starts `kiln gc --auto` in the background. A new store waits one hour. The collection writes one line `collected label=gc blobs=<n> bytes=<n>` to the log of the store, or the reason why it failed.
+After a compile, the wrapper reads the time of `<store>/coord/gc.stamp`. When it is one hour old, the wrapper sets it to now and starts `kiln gc --auto` in the background. A new store waits one hour. The collection writes one line `collected label=gc blobs=<n> bytes=<n>` to the log of the store, or the reason why it failed.
 
 A collection holds the store lock, so a build waits for it. The collection of a store with 288 records takes 0.05 s.
 
@@ -22,7 +22,8 @@ The file is `$XDG_CONFIG_HOME/kiln/config.toml`, or `~/.config/kiln/config.toml`
 
 | Field | Default | Meaning |
 |---|---|---|
-| `auto` | `true` | Collect in the background after builds. |
+| `auto` | `true` | Work in the background after builds. `false` stops the collection and the compression. |
+| `compress` | `true` | Compress the store and the target directories in the background, see `docs/COMPACT.md`. |
 | `keep_days` | `3` | Days that a record stays after its last use, or after an edit replaced it. |
 | `cap_gb` | `100` | The size limit of the store in GiB. `KILN_STORE_CAP_GB` replaces it. |
 | `floor_gb` | `20` | The free space of the volume in GiB. `KILN_STORE_FLOOR_GB` replaces it. |

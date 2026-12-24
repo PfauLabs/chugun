@@ -1,0 +1,19 @@
+[package]
+name = "kiln-compact"
+description = "Compresses the store and the target directories with the file system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kiln-action = { path = "../kiln-action" }
+kiln-store = { path = "../kiln-store" }
+kiln-sweep = { path = "../kiln-sweep" }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

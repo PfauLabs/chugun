@@ -50,3 +50,4 @@ crates/kiln-rustc/src/lineage.rs crates/kiln/tests/wrapper.rs docs/VERIFICATION.
 crates/kiln-rustc/src/macros/scan.rs crates/kiln-rustc/src/loader.rs crates/kiln/tests/wrapper.rs docs/ZERO_CONFIG.md
 crates/kiln-watch/src/ crates/kiln/tests/wrapper.rs crates/kiln-watch/src/imports.rs
 crates/kiln-rustc/src/macros/observe.rs crates/kiln/tests/wrapper.rs docs/VERIFICATION.md
+crates/kiln-compact/src/ crates/kiln/tests/compact.rs docs/VERIFICATION.md

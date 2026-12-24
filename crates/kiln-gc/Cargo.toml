@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 kiln-action = { path = "../kiln-action" }
+kiln-compact = { path = "../kiln-compact" }
 kiln-store = { path = "../kiln-store" }
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 serde = { version = "1", features = ["derive"] }

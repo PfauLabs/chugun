@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 kiln-action = { path = "../kiln-action" }
 kiln-facts = { path = "../kiln-facts" }
+kiln-compact = { path = "../kiln-compact" }
 kiln-gc = { path = "../kiln-gc" }
 kiln-rustc = { path = "../kiln-rustc" }
 kiln-spec = { path = "../kiln-spec" }

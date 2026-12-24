@@ -8,6 +8,7 @@ All notable changes to `kiln` are documented here. The format follows
 
 ### Added
 
+- On macOS, kiln compresses the store and the target directories in the background after builds, with the compression of APFS. Files keep their bytes and times, so Cargo sees no change. `kiln compact` does it at once, and `compress = false` in `config.toml` stops it.
 - On macOS, kiln watches what each proc macro reads during a compile and keys the unit on it. Macros need no list entry any more, and a macro that reads files or variables no longer stops the cache for every crate above it. `KILN_WATCH=off` turns this off.
 - Units with `-l static` are cached.
 - kiln collects its store by itself, at most once per hour after a build. A record stays while a target directory has a unit that came from it, and 3 days after its last use. `~/.config/kiln/config.toml` sets `auto`, `keep_days`, `cap_gb` and `floor_gb`.

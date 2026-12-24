@@ -18,6 +18,8 @@ const DAY: Duration = Duration::from_hours(24);
 pub(crate) struct Config {
     /// Collect in the background after builds.
     pub auto: bool,
+    /// Compress the store and the target directories in the background too.
+    pub compress: bool,
     /// Days that a record stays after its last use, or after an edit replaced it.
     pub keep_days: u32,
     /// The size limit of the store.
@@ -30,6 +32,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             auto: true,
+            compress: true,
             keep_days: 3,
             cap_gb: 100,
             floor_gb: 20,

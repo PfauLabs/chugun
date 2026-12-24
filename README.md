@@ -13,7 +13,7 @@ kiln status
 kiln explain <crate>   # why a crate was compiled
 ```
 
-The store collects itself after builds. Optional settings are in `~/.config/kiln/config.toml`, see `docs/STORE_GC.md`:
+The store collects itself after builds, and on macOS kiln compresses the store and the target directories (`docs/COMPACT.md`). Optional settings are in `~/.config/kiln/config.toml`, see `docs/STORE_GC.md`:
 
 ```toml
 keep_days = 3    # days that an unused or replaced record stays
@@ -33,6 +33,7 @@ floor_gb = 20    # free space that the disk keeps
 | `kiln-store` | The content-addressed blob store |
 | `kiln-watch` | The library that observes the proc macros inside rustc on macOS |
 | `kiln-gc` | The collector of the store |
+| `kiln-compact` | The compression of the store and the target directories |
 | `kiln-sweep` | The collector of superseded Cargo build units |
 | `kiln-spec` | Speculative pre-runs of the next Cargo command |
 | `kiln-test` | The test result cache and the test runner |

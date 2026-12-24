@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use kiln_action::coord::slot_count;
 use kiln_action::log::{Event, Log};
+use kiln_action::run::in_background;
 use kiln_action::services::store_root;
 
 use crate::load;
@@ -56,7 +57,7 @@ pub fn run(kinds: &[Kind], user: &[OsString]) -> ExitCode {
     // Best effort: the time only orders the eviction of private directories.
     let _ = lock.set_modified(std::time::SystemTime::now());
     evict(&store, &dir.path, disk_cap_bytes());
-    if let Err(e) = lower_priority() {
+    if let Err(e) = in_background() {
         return skip(&format!("priority: {e}"));
     }
     for kind in kinds {
@@ -103,26 +104,6 @@ fn stop(child: &mut Child) {
     crate::cancel::kill_group(i32::try_from(child.id()).unwrap_or(0));
     // Harmless: the child has ended, and the call only reaps it.
     let _ = child.wait();
-}
-
-/// The runner lowers its own priority, and Cargo with the compilers inherits it. A wrapper
-/// binary such as `taskpolicy -b cargo` would strip the `DYLD_*` variables from the environment of
-/// Cargo, so the key of its compiles would differ from the key of the agent's own calls.
-fn lower_priority() -> io::Result<()> {
-    rustix::process::nice(19)?;
-    #[cfg(target_os = "macos")]
-    {
-        let pid = std::process::id().to_string();
-        let status = Command::new("/usr/sbin/taskpolicy")
-            .args(["-b", "-p", &pid])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?;
-        if !status.success() {
-            return Err(io::Error::other(format!("taskpolicy: {status}")));
-        }
-    }
-    Ok(())
 }
 
 fn wait(child: &mut Child, limit: f64) -> String {

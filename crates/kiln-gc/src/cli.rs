@@ -1,11 +1,18 @@
 use std::path::Path;
 use std::process::ExitCode;
+use std::thread;
+use std::time::Duration;
 
 use kiln_action::log::{Event, Log};
+use kiln_action::run::in_background;
 use kiln_action::services::store_root;
 
 use crate::collect::{Options, collect};
 use crate::config::Config;
+
+/// How often the compression looks at a directory that a build uses.
+const TRIES: u32 = 30;
+const PAUSE: Duration = Duration::from_secs(60);
 
 const HELP: &str = "\
 Usage: kiln gc [--delete --yes] [--json]
@@ -20,7 +27,8 @@ kiln does this by itself after a build, at most once per hour.
 
 Settings, in ~/.config/kiln/config.toml (or the file that KILN_CONFIG names):
 
-  auto = true      Collect in the background after builds
+  auto = true      Work in the background after builds: collect, then compress
+  compress = true  Compress the store and the target directories in that work
   keep_days = 3    Days that an unused or replaced record stays
   cap_gb = 100     Size limit of the store in GiB
   floor_gb = 20    Free space that the volume of the store keeps, in GiB
@@ -82,28 +90,38 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
-/// The collection that a build starts in the background. The log of the store gets its result.
+/// The work that a build starts in the background: the collection, then the compression. The log of the store gets the results.
 fn auto() -> ExitCode {
     let Ok(root) = store_root() else {
         return ExitCode::FAILURE;
     };
-    let result = Config::load().and_then(|config| {
-        if config.auto {
-            run_logged(&root, &config)
-        } else {
-            Ok(())
-        }
-    });
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
+    let log = Log::new(Some(&root));
+    let config = match Config::load() {
+        Ok(config) => config,
         Err(e) => {
-            Log::new(Some(&root)).event(Event::Collected, "gc", &format_args!("failed: {e}"));
-            ExitCode::FAILURE
+            log.event(Event::Collected, "gc", &format_args!("failed: {e}"));
+            return ExitCode::FAILURE;
         }
+    };
+    if !config.auto {
+        return ExitCode::SUCCESS;
     }
+    let mut done = ExitCode::SUCCESS;
+    let mut report = |event, label, result: Result<String, String>| {
+        let detail = result.unwrap_or_else(|e| {
+            done = ExitCode::FAILURE;
+            format!("failed: {e}")
+        });
+        log.event(event, label, &detail);
+    };
+    report(Event::Collected, "gc", collected(&root, &config));
+    if config.compress && cfg!(target_os = "macos") {
+        report(Event::Compacted, "compact", compacted(&root));
+    }
+    done
 }
 
-fn run_logged(root: &Path, config: &Config) -> Result<(), String> {
+fn collected(root: &Path, config: &Config) -> Result<String, String> {
     let options = Options {
         apply: true,
         keep: config.keep(),
@@ -111,7 +129,26 @@ fn run_logged(root: &Path, config: &Config) -> Result<(), String> {
     };
     let report = collect(root, options).map_err(|e| e.to_string())?;
     let blobs = report.reclaimed_total();
-    let detail = format!("blobs={} bytes={}", blobs.count, blobs.size.physical);
-    Log::new(Some(root)).event(Event::Collected, "gc", &detail);
-    Ok(())
+    let (count, bytes) = (blobs.count, blobs.size.physical);
+    Ok(format!("blobs={count} bytes={bytes}"))
+}
+
+/// Works at low priority, and not before the collection, whose lock a build can wait for. The
+/// build that started this process often still runs, so its directory gets more than one try.
+fn compacted(root: &Path) -> Result<String, String> {
+    in_background().map_err(|e| e.to_string())?;
+    let (mut files, mut before, mut after) = (0, 0, 0);
+    for tries in 1.. {
+        let report = kiln_compact::run(root).map_err(|e| e.to_string())?;
+        for saved in [report.store, report.targets] {
+            files += saved.files;
+            before += saved.before;
+            after += saved.after;
+        }
+        if report.busy == 0 || tries == TRIES {
+            break;
+        }
+        thread::sleep(PAUSE);
+    }
+    Ok(format!("files={files} bytes={before} now={after}"))
 }

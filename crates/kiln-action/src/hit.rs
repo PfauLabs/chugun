@@ -208,11 +208,9 @@ fn mark_executable(dest: &Path) -> Result<()> {
 }
 
 /// Build tools compare mtimes of outputs with their own stamps, so a delivered file gets the current time.
+/// An open for writing would unpack a file that the file system keeps compressed.
 fn touch(dest: &Path) -> Result<()> {
-    let file = File::options()
-        .write(true)
-        .open(dest)
-        .context(dest.display())?;
+    let file = File::open(dest).context(dest.display())?;
     file.set_modified(SystemTime::now()).context(dest.display())
 }
 

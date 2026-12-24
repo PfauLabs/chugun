@@ -20,6 +20,7 @@ Commands:
   test       Run tests with nextest and the test result cache
   test-runner  Target runner for nextest: <binary> <libtest args>
   gc         Delete unreferenced records and blobs of the store
+  compact    Compress the store and the target directories in place
   q          Definitions, references, types and symbols from rustc facts
   mcrs-lint  Install the stable-path wrapper of the mcrs ECS lint driver
   help       Print this help
@@ -55,6 +56,7 @@ fn main() -> ExitCode {
         Some("test") => kiln_test::workspace::main(os_rest),
         Some("test-runner") => kiln_test::runner::main(os_rest),
         Some("gc") => kiln_gc::main(rest),
+        Some("compact") => kiln_compact::main(rest),
         Some("q") => kiln_facts::cli::main(rest),
         Some("mcrs-lint") => mcrs_lint::main(rest),
         Some("--version" | "-V") => {

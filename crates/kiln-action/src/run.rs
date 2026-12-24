@@ -122,6 +122,29 @@ fn forward<W: Write>(
     }
 }
 
+/// Lowers the priority of this process, and each program that it starts inherits it. A program
+/// such as `taskpolicy -b cargo` would strip the `DYLD_*` variables from the environment of
+/// Cargo, so the key of its compiles would differ from the key of the calls of the user.
+///
+/// # Errors
+/// Returns an error when the system refuses the change.
+pub fn in_background() -> io::Result<()> {
+    rustix::process::nice(19)?;
+    #[cfg(target_os = "macos")]
+    {
+        let pid = std::process::id().to_string();
+        let status = Command::new("/usr/sbin/taskpolicy")
+            .args(["-b", "-p", &pid])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::other(format!("taskpolicy: {status}")));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{self, Read, Write};

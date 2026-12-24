@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::time::{Duration, SystemTime};
 
@@ -38,6 +38,19 @@ impl Coord {
                 false
             }
             Err(_) => false,
+        }
+    }
+
+    /// The lock of the compression. `None` while another run holds it.
+    ///
+    /// # Errors
+    /// Returns an error when the lock file cannot be opened or locked.
+    pub fn compact_lock(&self) -> Result<Option<File>> {
+        let file = open_lock_file(&self.root.join("compact.lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(e).context("compact lock"),
         }
     }
 

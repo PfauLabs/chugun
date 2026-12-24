@@ -8,7 +8,8 @@ enum Attempt {
     Held(File),
 }
 
-pub(crate) enum ProfileLock {
+pub enum ProfileLock {
+    /// No Cargo uses the profile while the files are open.
     Acquired(Vec<File>),
     Held,
     NoLockFile,
@@ -22,7 +23,10 @@ pub(crate) enum UnitLock {
 /// Cargo holds `.cargo-build-lock` (exclusive, or shared with fine-grain locking)
 /// and `.cargo-lock` (shared) for a whole build. An exclusive `flock` on either
 /// file fails while any Cargo process uses the profile.
-pub(crate) fn lock_profile(profile: &Path) -> io::Result<ProfileLock> {
+///
+/// # Errors
+/// Returns an error when a lock file cannot be opened.
+pub fn lock_profile(profile: &Path) -> io::Result<ProfileLock> {
     let mut held = Vec::new();
     for name in [".cargo-build-lock", ".cargo-lock"] {
         match attempt(&profile.join(name))? {

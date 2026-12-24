@@ -29,9 +29,8 @@ pub fn adopt(store: &Store, key: &ContentKey, dest: &Path) -> Result<()> {
         .clone_into(key, &tmp)
         .map_err(Error::from)
         .and_then(|()| {
-            File::options()
-                .write(true)
-                .open(&tmp)
+            // An open for writing would unpack a compressed clone.
+            File::open(&tmp)
                 .and_then(|f| f.set_modified(meta.modified()?))
                 .and_then(|()| fs::set_permissions(&tmp, meta.permissions()))
                 .and_then(|()| fs::rename(&tmp, dest))

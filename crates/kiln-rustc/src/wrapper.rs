@@ -303,8 +303,8 @@ fn root_unit(s: &Session<'_>, coord: &Coord, record: Option<&K2>) {
     s.note("hold the record for this target directory", written);
 }
 
-/// Starts a collection in the background when the last one is old. Only a publish makes the
-/// store larger, so only a publish asks.
+/// Starts the collection and the compression in the background when the last ones are old. A
+/// compile makes the store or the target directory larger, so each compile asks.
 fn start_collection(coord: &Coord, log: &Log) {
     if !coord.claim_collection() {
         return;
@@ -784,12 +784,12 @@ fn keep_dependencies(s: &Session<'_>, line: &[u8], found: &[Dependency]) {
 
 fn publish_miss(s: &Session<'_>, p: &Prepared<'_>, miss: &Miss<'_>, status: Status) -> Outcome {
     let log = s.services.log();
+    start_collection(p.coord, &log);
     let label = s.unit.crate_name.to_string();
     let result = panic::catch_unwind(AssertUnwindSafe(|| publish::publish(s, &p.k1, miss)));
     match result {
         Ok(Ok(Published::Yes(record))) => {
             root_unit(s, p.coord, Some(&record));
-            start_collection(p.coord, &log);
             coord::trace::event(format_args!("publish"));
             log.event(Event::MissPublished, &label, &"");
             Outcome::Done(status)

@@ -18,3 +18,4 @@ mod report;
 mod scan;
 
 pub use cli::{main, run_in};
+pub use lock::{ProfileLock, lock_profile};

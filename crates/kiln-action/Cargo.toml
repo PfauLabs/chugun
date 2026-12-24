@@ -11,7 +11,7 @@ kiln-store = { path = "../kiln-store" }
 sha2 = "0.10"
 hmac = "0.12"
 memchr = "2"
-rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kiln", "crates/kiln-gc", "crates/kiln-store", "crates/kiln-action", "crates/kiln-rustc", "crates/kiln-sweep", "crates/kiln-spec", "crates/kiln-fence", "crates/kiln-seccomp", "crates/kiln-test", "crates/kiln-facts", "crates/kiln-watch"]
+members = ["crates/kiln", "crates/kiln-gc", "crates/kiln-compact", "crates/kiln-store", "crates/kiln-action", "crates/kiln-rustc", "crates/kiln-sweep", "crates/kiln-spec", "crates/kiln-fence", "crates/kiln-seccomp", "crates/kiln-test", "crates/kiln-facts", "crates/kiln-watch"]
 exclude = ["crates/kiln-rx"]
 
 [workspace.package]
