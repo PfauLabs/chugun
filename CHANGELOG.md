@@ -30,6 +30,8 @@ All notable changes to `kiln` are documented here. The format follows
 
 ### Fixed
 
+- A build with `RUSTC_BOOTSTRAP` set to a list of crate names, or to `-1` on a nightly toolchain, no longer fails. kiln passed an unstable flag to each crate.
+- Each build script has its own incremental state directory. With Cargo 1.100, all build scripts of a workspace shared one.
 - Speculative pre-runs run at background priority on macOS. Before, kiln called `taskpolicy` by a wrong path and hid the error, so they competed with the user's own builds.
 - kiln reports errors that it hid before: `kiln status` for unreadable counters, `kiln gc` and `kiln sweep` for files that they cannot examine, and `kiln spec` for a pre-run that does not start. A damaged input gives an error, not a panic.
 - `kiln spool` prints the entries in the order of the calls. Before, it sorted them by process id.

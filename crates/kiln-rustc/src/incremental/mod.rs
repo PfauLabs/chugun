@@ -20,6 +20,11 @@ const DELIVERED: &str = "delivered";
 /// option. rustc drops any other state in another worktree.
 const PORTABLE: &str = "portable";
 
+/// A file in a state directory that started from the state of another worktree. It goes when a
+/// compile there succeeds. A unit takes such a state once, so a state that breaks rustc cannot
+/// come back.
+const BORROWED: &str = "borrowed";
+
 /// What the target directory had of the unit before this call.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum History {
@@ -41,7 +46,7 @@ impl State {
     #[must_use]
     pub fn of(unit: &Unit, cwd: &Path) -> Option<Self> {
         // `cargo clean -p` removes each directory here that starts with the crate name.
-        let dir = absolute(cwd, unit.incremental_dir()?).join(unit.executable_name());
+        let dir = absolute(cwd, unit.incremental_dir()?).join(unit.state_name());
         let history = if has_sessions(&dir) {
             History::Compiled
         } else if dir.join(DELIVERED).exists() {
@@ -53,10 +58,11 @@ impl State {
     }
 
     /// The unit was never compiled or delivered here, so a compile reuses nothing. Its result
-    /// depends only on the inputs that the key and the record hold.
+    /// depends only on the inputs that the key and the record hold. Looks for state once more:
+    /// call it just before the compile.
     #[must_use]
     pub fn is_first(&self) -> bool {
-        self.history == History::Nothing
+        self.history == History::Nothing && !self.has_sessions()
     }
 
     /// Goes after the arguments of the caller: rustc takes the last value.
@@ -93,22 +99,57 @@ impl State {
     /// compile there is never published, so it can start from the state of another worktree.
     #[must_use]
     pub fn unseeded(&self) -> Option<&Path> {
-        (self.history == History::Delivered).then_some(&self.dir)
+        let ready = self.history == History::Delivered && !self.dir.join(BORROWED).exists();
+        ready.then_some(&self.dir)
     }
 
     /// Starts the unit from the newest state in `others`, the same directory of other target
-    /// directories. Returns the one that gave the state.
-    ///
-    /// # Errors
-    /// Returns an error when a state cannot be read or copied.
-    pub fn seed(&self, others: Vec<PathBuf>) -> io::Result<Option<PathBuf>> {
-        let usable = |other: &PathBuf| other.join(PORTABLE).exists();
+    /// directories. Returns the one that gave the state. `report` gets each error.
+    pub fn seed(&self, others: Vec<PathBuf>, report: &dyn Fn(io::Error)) -> Option<PathBuf> {
+        let usable =
+            |other: &PathBuf| other.join(PORTABLE).exists() && !other.join(BORROWED).exists();
         let donors: Vec<PathBuf> = others.into_iter().filter(usable).collect();
-        seed::seed(&self.dir, &donors)
+        if donors.is_empty() {
+            return None;
+        }
+        let mark = self.dir.join(BORROWED);
+        // The mark comes first, so that a kill leaves no state of another worktree without it.
+        if let Err(e) = fs::write(&mark, "") {
+            report(e);
+            return None;
+        }
+        let from = seed::seed(&self.dir, &donors, report);
+        if !self.has_sessions()
+            && let Err(e) = fs::remove_file(&mark)
+        {
+            report(e);
+        }
+        from
     }
 
+    /// The state came from another worktree, and no compile succeeded with it yet.
     #[must_use]
-    pub fn has_sessions(&self) -> bool {
+    pub fn is_borrowed(&self) -> bool {
+        self.dir.join(BORROWED).exists() && self.has_sessions()
+    }
+
+    /// The unit compiled, so the state is its own now.
+    ///
+    /// # Errors
+    /// Returns an error when the mark cannot be removed.
+    pub fn mark_own(&self) -> io::Result<()> {
+        present(fs::remove_file(self.dir.join(BORROWED))).map(|_| ())
+    }
+
+    /// Removes what a killed call left behind.
+    ///
+    /// # Errors
+    /// Returns an error when the files cannot be removed.
+    pub fn clean(&self) -> io::Result<()> {
+        seed::clean(&self.dir)
+    }
+
+    fn has_sessions(&self) -> bool {
         has_sessions(&self.dir)
     }
 

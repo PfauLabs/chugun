@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use kiln_action::worktree::target_dir;
 
@@ -85,14 +85,21 @@ impl CwdRemap {
         }
         let mut flags = vec![OsString::from(format!("-Zremap-cwd-prefix={CWD_TOKEN}"))];
         flags.extend(alias.map(|dir| remap_flag(dir, CWD_TOKEN)));
-        let token = if let Ok(inside) = target.strip_prefix(cwd) {
-            format!("{CWD_TOKEN}/{}", inside.to_str()?)
-        } else {
-            let inside = target.strip_prefix(target_dir(target)?).ok()?;
-            let token = format!("{CWD_TOKEN}/target/{}", inside.to_str()?);
-            flags.push(remap_flag(target, &token));
-            token
+        let below = |root: &Path| {
+            let inside = target.strip_prefix(root).ok()?;
+            let plain = inside
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)));
+            inside.to_str().filter(|_| plain)
         };
+        let from_cwd = below(cwd).map(|inside| format!("{CWD_TOKEN}/{inside}"));
+        let shared = target_dir(target)
+            .and_then(below)
+            .map(|inside| format!("{CWD_TOKEN}/target/{inside}"));
+        let token = shared.or_else(|| from_cwd.clone())?;
+        if from_cwd.as_ref() != Some(&token) {
+            flags.push(remap_flag(target, &token));
+        }
         let marker = format!("remap-cwd/v1 {CWD_TOKEN} {token}");
         Some(Self { flags, marker })
     }

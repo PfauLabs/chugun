@@ -52,40 +52,53 @@ pub fn finished(state: &Path) -> io::Result<Vec<Finished>> {
 }
 
 /// Clones the newest session of each crate id from `donors` into `state`, which has none. Returns
-/// the donor of the newest one. A donor that is gone, busy or incomplete is left out.
-///
-/// # Errors
-/// Returns an error when a donor or `state` cannot be read or written. `state` then has whole
-/// sessions only.
-pub fn seed(state: &Path, donors: &[PathBuf]) -> io::Result<Option<PathBuf>> {
+/// the donor of the newest one. A donor that is gone, busy or incomplete is left out, and so is
+/// one with an error, which `report` gets. `state` has whole sessions only.
+pub fn seed(state: &Path, donors: &[PathBuf], report: &dyn Fn(io::Error)) -> Option<PathBuf> {
     let mut sessions = Vec::new();
     for donor in donors {
-        sessions.extend(finished(donor)?.into_iter().map(|s| (s, donor)));
+        match finished(donor) {
+            Ok(found) => sessions.extend(found.into_iter().map(|s| (s, donor))),
+            Err(e) => report(e),
+        }
     }
     // The time in the name has a fixed length, so the order of the text is the order of time.
     sessions.sort_by(|(a, _), (b, _)| b.name.cmp(&a.name));
-    let staging = state.join(STAGING);
     let mut seeded = BTreeSet::new();
     let mut newest = None;
     for (session, donor) in sessions {
         if seeded.contains(&session.crate_id) {
             continue;
         }
-        present(fs::remove_dir_all(&staging))?;
-        if adopt(&session, &staging, &state.join(&session.crate_id))? {
-            seeded.insert(session.crate_id);
-            newest.get_or_insert_with(|| donor.clone());
+        match clean(state).and_then(|()| adopt(&session, state)) {
+            Ok(true) => {
+                seeded.insert(session.crate_id);
+                newest.get_or_insert_with(|| donor.clone());
+            }
+            Ok(false) => {}
+            Err(e) => report(e),
         }
     }
-    present(fs::remove_dir_all(&staging))?;
-    Ok(newest)
+    if let Err(e) = clean(state) {
+        report(e);
+    }
+    newest
+}
+
+/// Removes a copy that is not complete, such as the one of a killed call.
+///
+/// # Errors
+/// Returns an error when the copy cannot be removed.
+pub fn clean(state: &Path) -> io::Result<()> {
+    present(fs::remove_dir_all(state.join(STAGING))).map(|_| ())
 }
 
 /// Makes the copy under another name and renames it, so a session with a final name is whole.
 /// The shared lock is the one that rustc takes to read a session: no rustc removes the session
 /// while kiln holds it. Another process can still delete the files, so the list of the files
 /// has to be the same after the copy.
-fn adopt(session: &Finished, staging: &Path, crate_dir: &Path) -> io::Result<bool> {
+fn adopt(session: &Finished, state: &Path) -> io::Result<bool> {
+    let (staging, crate_dir) = (state.join(STAGING), state.join(&session.crate_id));
     let Some((stem, _)) = session.name.rsplit_once('-') else {
         return Ok(false);
     };
@@ -104,7 +117,7 @@ fn adopt(session: &Finished, staging: &Path, crate_dir: &Path) -> io::Result<boo
     if !NEEDED.iter().all(|n| names.contains(&OsString::from(n))) {
         return Ok(false);
     }
-    fs::create_dir_all(staging)?;
+    fs::create_dir_all(&staging)?;
     for name in &names {
         match clone_extents(&session.path.join(name), &staging.join(name)) {
             Ok(()) => {}
@@ -115,7 +128,7 @@ fn adopt(session: &Finished, staging: &Path, crate_dir: &Path) -> io::Result<boo
     if plain_files(&session.path)? != Some(names) {
         return Ok(false);
     }
-    fs::create_dir_all(crate_dir)?;
+    fs::create_dir_all(&crate_dir)?;
     // rustc deletes a session without a lock file.
     File::create(crate_dir.join(&lock_name))?;
     fs::rename(staging, crate_dir.join(&session.name))?;

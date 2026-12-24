@@ -527,6 +527,20 @@ impl Unit {
         format!("{}{}", self.crate_name, self.extra_filename)
     }
 
+    /// A name that no other unit of the target directory has. Since the layout with one directory
+    /// for each unit, Cargo gives a build script or a program no extra file name.
+    #[must_use]
+    pub fn state_name(&self) -> String {
+        let mut above = self.out_dir.iter().rev();
+        let unit = match (above.next(), above.next()) {
+            _ if !self.extra_filename.is_empty() => None,
+            (Some(out), Some(hash)) if out == "out" => hash.to_str(),
+            _ => None,
+        };
+        let name = self.executable_name();
+        unit.map_or_else(|| name.clone(), |hash| format!("{name}-{hash}"))
+    }
+
     /// The file name that the linker writes for a proc macro.
     #[must_use]
     pub fn link_name(&self) -> String {
@@ -566,6 +580,28 @@ mod tests {
 
     fn argv(parts: &[&str]) -> Vec<OsString> {
         parts.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn two_build_scripts_of_one_target_directory_have_other_state_names() {
+        let name = |out_dir: &str, extra: &str| {
+            let args = argv(&[
+                "--crate-name=build_script_build",
+                "--crate-type=bin",
+                "--emit=dep-info,link",
+                "--out-dir",
+                out_dir,
+                "-C",
+                &format!("extra-filename={extra}"),
+                "build.rs",
+            ]);
+            classify(&args).unwrap().state_name()
+        };
+        let script = "build_script_build";
+        let new_layout = "/w/target/debug/build/a/0b99771055956acf/out";
+        assert_eq!(name(new_layout, ""), format!("{script}-0b99771055956acf"));
+        assert_eq!(name(new_layout, "-1f"), format!("{script}-1f"));
+        assert_eq!(name("/w/target/debug/deps", ""), script);
     }
 
     #[test]

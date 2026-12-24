@@ -5,6 +5,9 @@ use std::thread;
 
 use crate::coord::SlotHandover;
 
+/// Variables that a tool gets in addition to ours.
+pub type Env = [(OsString, OsString)];
+
 pub struct Run {
     pub code: Option<i32>,
     pub stdout: Option<Vec<u8>>,
@@ -21,7 +24,7 @@ pub struct Run {
 pub fn tee(
     program: &OsString,
     args: &[OsString],
-    env: &[(OsString, OsString)],
+    env: &Env,
     stdin: Stdio,
     handover: SlotHandover,
     before_line: &(dyn Fn(&[u8]) + Sync),
@@ -43,10 +46,11 @@ pub fn tee(
 pub fn capture(
     program: &OsString,
     args: &[OsString],
+    env: &Env,
     stdin: Stdio,
     handover: SlotHandover,
 ) -> io::Result<Run> {
-    run(program, args, &[], stdin, handover, Forward::Held)
+    run(program, args, env, stdin, handover, Forward::Held)
 }
 
 /// Whether the output of the tool reaches the caller while the tool runs.
@@ -59,7 +63,7 @@ enum Forward<'a> {
 fn run(
     program: &OsString,
     args: &[OsString],
-    env: &[(OsString, OsString)],
+    env: &Env,
     stdin: Stdio,
     handover: SlotHandover,
     forwarding: Forward<'_>,

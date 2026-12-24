@@ -238,15 +238,8 @@ fn records_never_hold_environment_values() {
 }
 
 fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    for entry in fs::read_dir(dir).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            out.extend(walk(&path));
-        } else if path.extension().is_some_and(|e| e == "json") {
-            out.push(path);
-        }
-    }
+    let mut out = files_below(dir);
+    out.retain(|path| path.extension().is_some_and(|e| e == "json"));
     out
 }
 
@@ -424,16 +417,20 @@ impl Trees {
         self.0.write(&format!("{tree}/p/src/m{module}.rs"), &body);
     }
 
-    /// The pinned toolchain takes a `-Z` flag when the caller sets `RUSTC_BOOTSTRAP`.
     fn unit(&self, tree: &str) -> Unit<'_> {
-        let target = self.dir(tree).join("target/debug");
-        let incremental = format!("incremental={}", target.join("incremental").display());
+        self.unit_in(tree, &self.dir(tree).join("target"))
+    }
+
+    /// The pinned toolchain takes a `-Z` flag when the caller sets `RUSTC_BOOTSTRAP`.
+    fn unit_in(&self, tree: &str, target: &Path) -> Unit<'_> {
+        let incremental = format!("incremental={}", target.join("debug/incremental").display());
         self.0
             .unit("p")
             .cwd(&self.dir(tree))
             .env("RUSTC_BOOTSTRAP", "1")
+            .env("KILN_T_DIR", self.dir(tree).to_str().unwrap())
             .args(&["-C", &incremental, "-C", "debuginfo=2"])
-            .out(&target.join("deps"))
+            .out(&target.join("debug/deps"))
     }
 
     fn event(&self, tree: &str) -> String {
@@ -462,6 +459,20 @@ impl Trees {
         found.pop().expect("a finished session")
     }
 
+    fn break_graph(&self, tree: &str) {
+        let graph = self.session(tree).join("dep-graph.bin");
+        let mut bytes = fs::read(&graph).unwrap();
+        let (start, end) = (64, bytes.len() - 64);
+        bytes[start..end].fill(0xff);
+        fs::write(&graph, bytes).unwrap();
+    }
+
+    /// Compiles worktree `two` with an error in its source.
+    fn fails(&self, text: &str) {
+        self.0.write("two/p/src/m3.rs", text);
+        assert!(!self.unit("two").run().ok);
+    }
+
     /// The object files and the metadata, which hold everything that rustc made from the source.
     fn result(&self, tree: &str) -> BTreeMap<OsString, Vec<u8>> {
         let mut files = files_below(&self.session(tree));
@@ -483,6 +494,11 @@ impl Trees {
         let result = self.result(tree);
         fs::remove_dir_all(store).unwrap();
         result
+    }
+
+    fn records(&self) -> usize {
+        let objects = self.0.store().join("objects/sha256");
+        fs::read_dir(objects).unwrap().count()
     }
 
     /// How often a compile started from the state of another worktree.
@@ -525,9 +541,7 @@ fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
             .collect()
     };
     let donor = facts("one");
-    let stored = fs::read_dir(trees.0.store().join("objects/sha256"))
-        .unwrap()
-        .count();
+    let stored = trees.records();
 
     trees.edit("two", 3, "two");
     assert_eq!(trees.event("two"), "miss-unpublished");
@@ -548,10 +562,7 @@ fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
     trees.edit("two", 1, "three");
     assert_eq!(trees.event("two"), "miss-unpublished");
     assert_eq!(trees.seeded(), 1);
-    let now = fs::read_dir(trees.0.store().join("objects/sha256"))
-        .unwrap()
-        .count();
-    assert_eq!(now, stored, "an edit adds nothing to the store");
+    assert_eq!(trees.records(), stored, "an edit adds nothing to the store");
 }
 
 /// Both worktrees have the same source, which gives another value in each one. The state of the
@@ -560,7 +571,6 @@ fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
 fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
     let trees = Trees::with_donor();
     let dir = |tree: &str| trees.dir(tree).to_str().unwrap().to_owned();
-    let run = |tree: &str| trees.unit(tree).env("KILN_T_DIR", &dir(tree)).run();
     for tree in ["one", "two"] {
         let body = "pub fn dir() -> &'static str { env!(\"KILN_T_DIR\") }\n\
             pub fn note() -> &'static str { include_str!(concat!(env!(\"KILN_T_DIR\"), \"/note\")) }\n\
@@ -569,8 +579,7 @@ fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
         trees
             .0
             .write(&format!("{tree}/note"), &format!("note-of-{tree}"));
-        let ran = run(tree);
-        assert_eq!(ran.event, "miss-unpublished", "{}", ran.stderr);
+        assert_eq!(trees.event(tree), "miss-unpublished");
     }
     assert_eq!(trees.seeded(), 1);
     let seeded = trees.result("two");
@@ -582,14 +591,7 @@ fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
     };
     assert_eq!((holds("note-of-two"), holds("note-of-one")), (true, false));
     assert_eq!((holds(&dir("two")), holds(&dir("one"))), (true, false));
-    fs::remove_dir_all(trees.state("two")).unwrap();
-    let store = trees.0.home().join("clean-store");
-    let clean = trees
-        .unit("two")
-        .env("KILN_T_DIR", &dir("two"))
-        .store(&store);
-    assert_eq!(clean.run().event, "miss-published");
-    assert_eq!(seeded, trees.result("two"));
+    assert_eq!(seeded, trees.clean_result("two"));
 }
 
 #[test]
@@ -600,13 +602,9 @@ fn a_donor_that_cannot_serve_gives_a_full_compile() {
         let bytes = fs::read(&file).unwrap();
         fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
     };
-    let rename = |session: &Path, name: &str| {
-        let lock = session.file_name().unwrap().to_str().unwrap();
-        let lock = lock.rsplit_once('-').unwrap().0.to_owned();
-        (
-            session.with_file_name(format!("{lock}.lock")),
-            session.with_file_name(format!("{lock}-{name}")),
-        )
+    let sibling = |session: &Path, end: &str| {
+        let name = session.file_name().unwrap().to_str().unwrap();
+        session.with_file_name(format!("{}{end}", name.rsplit_once('-').unwrap().0))
     };
     let cases: [(&str, bool, Damage<'_>); 7] = [
         ("half a graph", true, &truncate),
@@ -620,10 +618,10 @@ fn a_donor_that_cannot_serve_gives_a_full_compile() {
             fs::create_dir(s.join("more")).unwrap();
         }),
         ("no lock file", false, &|s| {
-            fs::remove_file(rename(s, "").0).unwrap();
+            fs::remove_file(sibling(s, ".lock")).unwrap();
         }),
         ("not finished", false, &|s| {
-            fs::rename(s, rename(s, "working").1).unwrap();
+            fs::rename(s, sibling(s, "-working")).unwrap();
         }),
         ("gone", false, &|s| fs::remove_dir_all(s).unwrap()),
     ];
@@ -634,6 +632,21 @@ fn a_donor_that_cannot_serve_gives_a_full_compile() {
         assert_eq!(trees.event("two"), "miss-unpublished", "{name}");
         assert_eq!(trees.seeded(), usize::from(copied), "{name}");
         assert_eq!(trees.result("two"), trees.clean_result("two"), "{name}");
+    }
+}
+
+#[test]
+fn the_dep_info_names_the_full_output_directory_whatever_the_caller_asks_for() {
+    let trees = Trees::new();
+    for (tree, flag) in [
+        ("one", "-Zbinary-dep-depinfo"),
+        ("two", "-Zunstable-options"),
+    ] {
+        trees.add(tree);
+        assert!(trees.unit(tree).args(&[flag]).run().ok);
+        let deps = trees.dir(tree).join("target/debug/deps");
+        let text = fs::read_to_string(deps.join("p-p.d")).unwrap();
+        assert!(text.starts_with(deps.to_str().unwrap()), "{text}");
     }
 }
 
@@ -655,11 +668,7 @@ fn a_donor_that_rustc_deletes_now_is_left_alone() {
 #[test]
 fn a_donor_that_breaks_rustc_gives_a_full_compile() {
     let trees = Trees::with_donor();
-    let graph = trees.session("one").join("dep-graph.bin");
-    let mut bytes = fs::read(&graph).unwrap();
-    let (start, end) = (64, bytes.len() - 64);
-    bytes[start..end].fill(0xff);
-    fs::write(&graph, bytes).unwrap();
+    trees.break_graph("one");
     trees.edit("two", 3, "two");
     assert_eq!(trees.event("two"), "miss-unpublished");
     let log = fs::read_to_string(trees.0.log_path()).unwrap();
@@ -667,6 +676,64 @@ fn a_donor_that_breaks_rustc_gives_a_full_compile() {
     let broke = " degraded label=p cannot use the state of another worktree: rustc ended with ";
     assert!(log.contains(broke), "the damage has an effect: {log}");
     assert_eq!(trees.result("two"), trees.clean_result("two"));
+}
+
+/// The user can have a type error in the first compile with a state. The state can break rustc
+/// only in a later one.
+#[test]
+fn a_borrowed_state_that_breaks_a_later_compile_goes_and_does_not_come_back() {
+    let trees = Trees::with_donor();
+    let unfinished = trees.state("two").join("seeding");
+    fs::create_dir(&unfinished).unwrap();
+    trees.fails("pub fn f() -> u8 { \"no number\" }\n");
+    assert_eq!(trees.seeded(), 1);
+    assert!(!unfinished.exists());
+
+    trees.break_graph("two");
+    trees.edit("two", 3, "two");
+    assert_eq!(trees.event("two"), "miss-unpublished");
+    let log = fs::read_to_string(trees.0.log_path()).unwrap();
+    assert!(
+        log.contains("rustc ended with "),
+        "the damage has an effect: {log}"
+    );
+    let reports = fs::read_dir(trees.dir("two")).unwrap().flatten();
+    let reports = reports.filter(|e| e.file_name().to_string_lossy().contains("rustc-ice"));
+    assert_eq!(reports.count(), 0);
+    assert_eq!(trees.result("two"), trees.clean_result("two"));
+
+    // A break after the notice of the metadata leaves the unit without a session.
+    let trees = Trees::with_donor();
+    trees.fails("pub fn f() -> u8 { \"\" }\n");
+    fs::remove_dir_all(trees.session("two")).unwrap();
+    trees.edit("two", 3, "two");
+    assert_eq!(trees.event("two"), "miss-unpublished");
+    assert_eq!(trees.seeded(), 1, "a unit takes one state");
+}
+
+#[test]
+fn a_donor_that_cannot_be_read_does_not_hide_another_one() {
+    let trees = Trees::with_donor();
+    trees.add("three");
+    fs::remove_dir_all(trees.0.store()).unwrap();
+    for (tree, event) in [
+        ("one", "miss-unpublished"),
+        ("three", "miss-published"),
+        ("two", "hit"),
+    ] {
+        assert_eq!(trees.event(tree), event, "{tree}");
+    }
+    let closed = trees.session("three").parent().unwrap().to_path_buf();
+    fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    trees.edit("two", 3, "two");
+    let event = trees.event("two");
+    fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!(event, "miss-unpublished");
+    let log = fs::read_to_string(trees.0.log_path()).unwrap();
+    assert!(
+        log.contains(" seeded label=p from ") && log.contains(" degraded "),
+        "{log}"
+    );
 }
 
 #[test]
@@ -713,15 +780,9 @@ fn a_target_directory_outside_the_worktree_shares_the_records() {
             "pub fn g() -> &'static str { file!() }\n",
         )
         .unwrap();
-        let incremental = format!("incremental={}", target.join("debug/incremental").display());
         let ran = trees
-            .0
-            .unit("p")
-            .cwd(&trees.dir(tree))
-            .env("RUSTC_BOOTSTRAP", "1")
+            .unit_in(tree, target)
             .env("OUT_DIR", out_dir.to_str().unwrap())
-            .args(&["-C", &incremental, "-C", "debuginfo=2"])
-            .out(&target.join("debug/deps"))
             .store(store)
             .run();
         assert!(ran.ok, "{}", ran.stderr);
@@ -735,6 +796,12 @@ fn a_target_directory_outside_the_worktree_shares_the_records() {
     let inside = trees.dir("one").join("target");
     let store = trees.0.store();
     assert_eq!(build("one", &inside, &store).event, "miss-published");
+    let below = trees.dir("one").join("target/ra");
+    assert_eq!(
+        build("one", &below, &store).event,
+        "hit",
+        "as rust-analyzer builds"
+    );
     let hit = build("two", &outside, &store);
     assert_eq!(hit.event, "hit");
     let notice = outside.join("debug/deps/libp-p.rmeta");

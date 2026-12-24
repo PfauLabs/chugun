@@ -144,7 +144,7 @@ fn file_name_starts_with(path: &OsString, prefix: &str) -> bool {
 fn proc_macro_args(rustc: &OsString, rest: &[OsString]) -> Option<Vec<OsString>> {
     let call = args::proc_macro_call(rest)?;
     let services = Services::open().ok()?;
-    let toolchain = Toolchain::probe(rustc, &services.probe_dir()).ok()?;
+    let toolchain = Toolchain::probe(rustc, &crate_label(rest), &services.probe_dir()).ok()?;
     let cwd = std::env::current_dir().ok()?;
     let cargo_home = cargo_home();
     let mode = PathMode::choose(&call.opts, &call.input, &cwd, cargo_home.as_deref());
@@ -182,8 +182,8 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     refuse_call(call)?;
     let unit = args::classify(rest)?;
     let services = Services::open().map_err(internal(Stage::Setup))?;
-    let toolchain =
-        Toolchain::probe(rustc, &services.probe_dir()).map_err(internal(Stage::Setup))?;
+    let toolchain = Toolchain::probe(rustc, &unit.crate_name.to_string(), &services.probe_dir())
+        .map_err(internal(Stage::Setup))?;
     let cwd = std::env::current_dir()
         .context("current directory")
         .map_err(internal(Stage::Setup))?;
@@ -394,34 +394,25 @@ fn compile_args(s: &Session<'_>, rest: &[OsString], scratch: Option<&Scratch>) -
 
 /// Starts an edited unit from the state of another worktree. Without one, the compile starts from
 /// nothing, as it would without this step.
-fn seed_state(s: &Session<'_>) -> bool {
-    let Some(state) = s.incremental.as_ref() else {
-        return false;
-    };
+fn seed_state(s: &Session<'_>, state: &State) {
     let portable = s.portable_out_dir().is_some();
     if !portable {
         s.note("mark the incremental state", state.mark_portable(false));
     }
     let off = std::env::var_os("KILN_SEED").is_some_and(|v| v == "off");
     let Some(dir) = state.unseeded().filter(|_| portable && !off) else {
-        return false;
+        return;
     };
-    let seeded = Manifests::new(&s.services.root)
-        .counterparts(dir)
-        .and_then(|others| state.seed(others).context(dir.display()));
-    let from = match seeded {
-        Ok(from) => from,
-        Err(e) => {
-            s.note("start from the state of another worktree", Err(e));
-            return state.has_sessions();
-        }
+    let step = "start from the state of another worktree";
+    let others = match Manifests::new(&s.services.root).counterparts(dir) {
+        Ok(others) => others,
+        Err(e) => return s.note(step, Err(e)),
     };
-    if let Some(from) = &from {
+    if let Some(from) = state.seed(others, &|e| s.note(step, Err(e))) {
         let label = s.unit.crate_name.to_string();
         let detail = format_args!("from {}", from.display());
         s.services.log().event(Event::Seeded, &label, &detail);
     }
-    from.is_some()
 }
 
 /// Runs a compile with the state of the unit. rustc ends with 0 or 1 unless it broke. After a
@@ -430,22 +421,31 @@ fn seed_state(s: &Session<'_>) -> bool {
 fn run_with_state(
     s: &Session<'_>,
     may_seed: bool,
-    compile: &mut dyn FnMut() -> Result<run::Run>,
+    compile: &mut dyn FnMut(&run::Env) -> Result<run::Run>,
 ) -> Result<run::Run> {
-    let seeded = may_seed && seed_state(s);
-    let mut run = compile()?;
     let Some(state) = s.incremental.as_ref() else {
-        return Ok(run);
+        return compile(&[]);
     };
-    if seeded && !matches!(run.code, Some(0 | 1)) {
+    s.note("remove an unfinished copy of a state", state.clean());
+    if may_seed {
+        seed_state(s, state);
+    }
+    let borrowed = state.is_borrowed();
+    // A break here is no bug of rustc, so it writes no report into the worktree.
+    let no_report = [("RUSTC_ICE".into(), "0".into())];
+    let mut run = compile(if borrowed { &no_report } else { &[] })?;
+    if borrowed && !matches!(run.code, Some(0 | 1)) {
         let code = run.code.map_or("a signal".to_owned(), |c| c.to_string());
         let broke = format!("rustc ended with {code}");
         s.note("use the state of another worktree", Err(broke));
         s.note("drop the incremental state", state.drop_sessions());
         let text = run.stderr.as_deref().unwrap_or_default();
         if !text.split(|b| *b == b'\n').any(is_metadata_notice) {
-            run = compile()?;
+            run = compile(&[])?;
         }
+    }
+    if run.code == Some(0) {
+        s.note("mark the incremental state", state.mark_own());
     }
     if let Some(dir) = s.portable_out_dir() {
         let full = |text: Vec<u8>| depinfo::with_full_out_dir(&text, dir, &s.out_dir);
@@ -757,20 +757,21 @@ fn run_and_publish(
     let mut unpublished =
         (clippy.is_some() && fence.is_none()).then_some(Unpublished::ClippyUnfenced);
     let before_line = |line: &[u8]| keep_dependencies(s, line, &p.gathered.dependencies);
-    let tool = |env: &[(OsString, OsString)]| -> Result<run::Run> {
+    let tool = |env: &run::Env| -> Result<run::Run> {
         let (stdin, slot) = (stdin_of(p)?, p.slot.handover()?);
         run::tee(program, &run_args, env, stdin, slot, &before_line).context("start rustc")
     };
     let watch = watch(s, fence.is_none())?;
-    let run = run_with_state(s, p.audited.is_none(), &mut || {
+    let is_first = s.incremental.as_ref().is_none_or(State::is_first);
+    let run = run_with_state(s, p.audited.is_none(), &mut |env| {
         let Some((program, args)) = &fence else {
-            return run_watched(watch.as_ref(), tool);
+            return run_watched(watch.as_ref(), env, tool);
         };
-        let run = run::capture(program, args, stdin_of(p)?, p.slot.handover()?)
+        let run = run::capture(program, args, env, stdin_of(p)?, p.slot.handover()?)
             .context("start clippy-driver")?;
         if run.code.is_none() {
             unpublished = Some(Unpublished::ClippyForked);
-            return tool(&[]);
+            return tool(env);
         }
         forward_captured(&run);
         Ok(run)
@@ -822,6 +823,7 @@ fn run_and_publish(
         stamps: &p.gathered.stamps,
         run: &run,
         run_start,
+        is_first,
         dependencies: &p.gathered.dependencies,
         dylibs: &p.gathered.dylibs,
         watched: watch.as_ref().and_then(Watch::events),
@@ -836,14 +838,15 @@ fn run_and_publish(
 /// runs again without the library.
 fn run_watched(
     watch: Option<&Watch>,
-    tool: impl Fn(&[(OsString, OsString)]) -> Result<run::Run>,
+    env: &run::Env,
+    tool: impl Fn(&run::Env) -> Result<run::Run>,
 ) -> Result<run::Run> {
     let Some(watch) = watch else {
-        return tool(&[]);
+        return tool(env);
     };
-    let run = tool(&watch.env())?;
+    let run = tool(&[&watch.env(), env].concat())?;
     if run.code != Some(0) && watch.events().is_none() {
-        return tool(&[]);
+        return tool(env);
     }
     Ok(run)
 }
@@ -928,10 +931,11 @@ fn audit(s: &Session<'_>, record: &Record, code: i32, status: Status) -> Result<
 }
 
 fn rustc_dep_info(s: &Session<'_>, code: i32) -> Result<Option<Vec<u8>>> {
-    if code != 0 || added_binary_dep_flag(s).is_none() {
+    let added = added_binary_dep_flag(s).is_some();
+    if code != 0 || !added && s.portable_out_dir().is_none() {
         return Ok(None);
     }
-    publish::hide_added_libraries(s)
+    publish::show_dep_info(s, added)
 }
 
 fn added_binary_dep_flag(s: &Session<'_>) -> Option<OsString> {

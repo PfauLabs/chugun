@@ -43,6 +43,8 @@ pub struct Miss<'a> {
     pub stamps: &'a Stamps,
     pub run: &'a Run,
     pub run_start: Nanos,
+    /// False when rustc could read incremental state.
+    pub is_first: bool,
     /// The libraries that Cargo passed with `--extern`.
     pub dependencies: &'a [Dependency],
     /// The dynamic libraries that rustc could load. Only the stable gate uses them.
@@ -53,7 +55,7 @@ pub struct Miss<'a> {
     pub link_report: Option<&'a Path>,
     /// The answer of the clippy configuration lookup before the run. Set for clippy calls.
     pub clippy_conf: Option<Digest>,
-    /// The dep-info that rustc wrote, when `hide_added_libraries` replaced the file.
+    /// The dep-info that rustc wrote, when `show_dep_info` replaced the file.
     pub rustc_dep_info: Option<&'a [u8]>,
 }
 
@@ -255,10 +257,7 @@ fn build_record(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Gate<Record> {
     let dep_info = rustc_dep_info.as_ref().unwrap_or(&shown);
     let (mut reads, read_digests) = file_reads(s, m, dep_info)?;
     record_lineage(s, m, dep_info, &read_digests)?;
-    if s.incremental
-        .as_ref()
-        .is_some_and(|state| !state.is_first())
-    {
+    if !m.is_first {
         return Err(Unpublished::Edited.into());
     }
     link_reads(s, m, &mut reads)?;
@@ -351,21 +350,22 @@ fn blob_of(s: &Session<'_>, text: &[u8]) -> Result<Option<BlobKey>> {
     Ok(Some(BlobKey(s.services.publish_bytes(text)?)))
 }
 
-/// Removes from the dep-info file the libraries that `-Zbinary-dep-depinfo` added, and returns
-/// the text that rustc wrote. Cargo checks each listed path on every later call, so the added
+/// Gives the dep-info file the text of a plain rustc call, and returns the text that rustc wrote.
+/// The full path of the output directory comes back. With `added`, kiln passed
+/// `-Zbinary-dep-depinfo`, and the libraries that the flag names go. Cargo checks each listed path on every later call, so the added
 /// entries make each call slower. A plain rustc call lists none of them. Each removed path is
 /// a library in the sysroot, an `--extern` file or a library in a `-L dependency` directory.
 /// Cargo rebuilds a unit after a change of one of these, without the entry.
-/// `None` when the text has no such entry.
+/// `None` when the text is already the plain one.
 ///
 /// # Errors
 /// Returns an error when the file cannot be read or replaced. The file then holds the text
 /// of rustc or the new text, never a part of one.
-pub fn hide_added_libraries(s: &Session<'_>) -> Result<Option<Vec<u8>>> {
+pub fn show_dep_info(s: &Session<'_>, added: bool) -> Result<Option<Vec<u8>>> {
     let path = s.out_dir.join(dep_info_name(s));
     let text = fs::read(&path).context(path.display())?;
-    let added = AddedLibraries::of(s);
-    let mut shown = depinfo::without_files(&text, |file| added.holds(file));
+    let libraries = AddedLibraries::of(s);
+    let mut shown = depinfo::without_files(&text, |file| added && libraries.holds(file));
     if let Some(dir) = s.portable_out_dir() {
         shown = depinfo::with_full_out_dir(&shown, dir, &s.out_dir);
     }

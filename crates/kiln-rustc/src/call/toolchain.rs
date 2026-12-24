@@ -16,24 +16,40 @@ pub struct Toolchain {
     pub channel: Channel,
 }
 
-/// Whether the toolchain accepts `-Z` flags.
+/// Whether rustc accepts `-Z` flags for the crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
     Stable,
     Unstable,
 }
 
+impl Channel {
+    /// rustc reads `RUSTC_BOOTSTRAP` in the same way: `1` is for each crate, `-1` makes a
+    /// nightly toolchain stable, and any other value is a list of crate names.
+    fn of(release: &str, bootstrap: Option<&str>, crate_name: &str) -> Self {
+        let nightly = release.contains("nightly") || release.contains("-dev");
+        match bootstrap {
+            Some("1") => Self::Unstable,
+            Some(names) if names.split(',').any(|name| name == crate_name) => Self::Unstable,
+            Some("-1") => Self::Stable,
+            _ if nightly => Self::Unstable,
+            _ => Self::Stable,
+        }
+    }
+}
+
 impl Toolchain {
     /// Runs `rustc -vV` and `rustc --print sysroot`, or reads the result of an earlier run
-    /// for the same binary. The cache entry is valid only for an unchanged binary.
+    /// for the same binary. The cache entry is valid only for an unchanged binary. The channel
+    /// depends on `crate_name`, because `RUSTC_BOOTSTRAP` can name crates.
     ///
     /// # Errors
     /// Returns an error when rustc cannot be run or prints unexpected text.
-    pub fn probe(rustc: &OsStr, cache_dir: &Path) -> Result<Self> {
+    pub fn probe(rustc: &OsStr, crate_name: &str, cache_dir: &Path) -> Result<Self> {
         let entry = cache_entry(rustc, cache_dir);
         let cached = entry.as_ref().and_then(|e| fs::read_to_string(e).ok());
         if let Some((sysroot, version)) = cached.as_deref().and_then(|t| t.split_once('\n')) {
-            return Self::from_parts(version.to_owned(), PathBuf::from(sysroot));
+            return Self::from_parts(version.to_owned(), PathBuf::from(sysroot), crate_name);
         }
         let version = run_text(rustc, &["-vV"])?;
         let sysroot = run_text(rustc, &["--print", "sysroot"])?;
@@ -48,10 +64,10 @@ impl Toolchain {
                 let _ = fs::remove_file(&tmp);
             }
         }
-        Self::from_parts(version, PathBuf::from(sysroot))
+        Self::from_parts(version, PathBuf::from(sysroot), crate_name)
     }
 
-    fn from_parts(version_text: String, sysroot: PathBuf) -> Result<Self> {
+    fn from_parts(version_text: String, sysroot: PathBuf, crate_name: &str) -> Result<Self> {
         let field = |name: &str| {
             version_text
                 .lines()
@@ -60,15 +76,9 @@ impl Toolchain {
         };
         let host = field("host:").ok_or_else(|| Error::new("rustc -vV has no host"))?;
         let release = field("release:").ok_or_else(|| Error::new("rustc -vV has no release"))?;
-        let bootstrap =
-            std::env::var_os("RUSTC_BOOTSTRAP").is_some_and(|v| !v.is_empty() && v != "0");
-        let unstable = bootstrap || release.contains("nightly") || release.contains("-dev");
+        let bootstrap = std::env::var("RUSTC_BOOTSTRAP").ok();
         Ok(Self {
-            channel: if unstable {
-                Channel::Unstable
-            } else {
-                Channel::Stable
-            },
+            channel: Channel::of(&release, bootstrap.as_deref(), crate_name),
             version_text,
             sysroot,
             host,
@@ -220,6 +230,23 @@ mod tests {
     use kiln_action::snapshot::DigestCache;
 
     use super::{Channel, Toolchain};
+
+    #[test]
+    fn a_crate_takes_unstable_flags_when_rustc_does() {
+        use Channel::{Stable, Unstable};
+        for (value, on_stable, on_nightly) in [
+            (None, Stable, Unstable),
+            (Some("1"), Unstable, Unstable),
+            (Some("-1"), Stable, Stable),
+            (Some("0"), Stable, Unstable),
+            (Some("other"), Stable, Unstable),
+            (Some("other,app"), Unstable, Unstable),
+        ] {
+            assert_eq!(Channel::of("1.100.1", value, "app"), on_stable, "{value:?}");
+            let nightly = Channel::of("1.102.0-nightly", value, "app");
+            assert_eq!(nightly, on_nightly, "{value:?}");
+        }
+    }
 
     /// The memo of the toolchain identity answers only while the fingerprint of every file
     /// holds. The memo is forged with a wrong digest, so the real identity after a write
