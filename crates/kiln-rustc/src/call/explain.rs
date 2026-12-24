@@ -59,7 +59,12 @@ fn report(name: &str) -> Result<String> {
     let lineage = Lineage::new(&services);
     for (unit, records) in &mut units {
         records.sort_by_key(|r| std::cmp::Reverse(r.created_ns));
-        let _ = writeln!(out, "\n{unit}: {} records", records.len());
+        let noun = if records.len() == 1 {
+            "record"
+        } else {
+            "records"
+        };
+        let _ = writeln!(out, "\n{unit}: {} {noun}", records.len());
         for [new, old] in records.array_windows() {
             let _ = writeln!(
                 out,

@@ -1,64 +1,135 @@
-# kiln
+<p align="center">
+  <img src="assets/banner.jpg" alt="kiln: compile once, every worktree gets a copy" width="900">
+</p>
 
-kiln caches Cargo build actions across git worktrees. It is a `RUSTC_WRAPPER`, a linker wrapper, and a CLI.
+<p align="center">
+  <a href="https://github.com/PfauLabs/kiln/actions/workflows/ci.yml"><img src="https://github.com/PfauLabs/kiln/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20silicon-b9492b?style=flat-square" alt="macOS on Apple silicon">
+  <img src="https://img.shields.io/badge/rustc-stable%20and%20nightly-1f45a5?style=flat-square" alt="rustc stable and nightly">
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-2a1b15?style=flat-square" alt="MIT or Apache-2.0"></a>
+</p>
 
-Status: early development.
+Cargo gives every git worktree its own `target/`. Open a second worktree of helix and Cargo compiles the same crates again, then writes another 3 GB to your disk.
 
-## Use
+kiln is a rustc wrapper that keeps the result of each compile in a store on your machine. The next worktree gets copy-on-write clones of those files. They take no extra space, and changing one never touches the other.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/story-dark.png">
+    <img src="assets/story-light.png" width="860" alt="Plain Cargo runs rustc in each worktree. With kiln, rustc runs once, the result goes to the store, and each worktree gets a clone.">
+  </picture>
+</p>
+
+## How much it saves
+
+Two fresh worktrees of one commit, `cargo test --no-run` in the first and then in the second:
+
+| Repository | Second build, Cargo | Second build, kiln | Disk, Cargo | Disk, kiln |
+|---|---:|---:|---:|---:|
+| `BurntSushi/ripgrep` | 4.2 s | **1.0 s** | 774 MB | **166 MB** |
+| `helix-editor/helix` | 32 s | **4.1 s** | 6.5 GB | **1.1 GB** |
+| `astral-sh/uv` | 74 s | **54 s** | 18.8 GB | **5.4 GB** |
+
+Times are the median of three runs on an 18-core Apple M5 Pro with Rust 1.100.1, and a single run can be off by half. Disk is what both `target/` directories take together. For kiln it includes the store, after the background compression has run.
+
+The first build is slower with kiln, because it hashes and stores everything it compiles. helix took 33 s where plain Cargo took 27 s, and uv took 95 s against 75 s.
+
+## Install
+
+kiln has no releases yet, so build it from a checkout:
+
+```bash
+git clone https://github.com/PfauLabs/kiln && cd kiln
+cargo install --locked --path crates/kiln
+kiln init
 ```
-cargo install --path crates/kiln
-kiln init              # each Cargo build uses kiln from now on, `kiln init --remove` undoes it
-kiln doctor            # builds a small package twice and tells whether the cache works here
-kiln status
-kiln explain <crate>   # why a crate was compiled
+
+`kiln init` sets `build.rustc-wrapper` in your Cargo config. It stops if another wrapper such as sccache is already there. `kiln init --remove` takes the setting out again.
+
+To see whether it works on your machine, let it build a small test project in two directories:
+
+```console
+$ kiln doctor
+wrapper: /Users/you/.cargo/bin/kiln, from /Users/you/.cargo/config.toml
+store: /Users/you/Library/Caches/kiln
+test build: the second directory got every unit from the store
 ```
 
-The store collects itself after builds, and on macOS kiln compresses the store and the target directories (`docs/COMPACT.md`). Optional settings are in `~/.config/kiln/config.toml`, see `docs/STORE_GC.md`:
+Your `cargo` commands stay the same.
+
+## Edits stay incremental
+
+You don't have to turn incremental compilation off. The first compile of a crate goes to the store. Once you edit the crate, rustc works incrementally inside your worktree and the store doesn't grow with every save.
+
+The first edit in a new worktree is the slow one, since rustc has no incremental data there yet. On nightly 1.98 or later kiln copies that data from another worktree. In [korsai](https://github.com/PfauLabs/korsai) this cut the first edit from 8.3 s to 2.5 s. On stable you still wait for one full compile of the crate.
+
+## Why did this crate compile again?
+
+```console
+$ kiln explain globset
+Last compiles of globset:
+  5 s ago: miss-published
+  2 s ago: hit
+  1 s ago: miss-unpublished an incremental compile after an edit
+
+globset-affb78ff2a81acce: 1 record
+```
+
+Here globset was compiled and stored, then a second worktree got it from the store, and then I edited it. If the store has several versions of a crate, `explain` also shows which inputs differ between them. `kiln status` prints the totals.
+
+## When kiln reuses a file
+
+kiln recompiles whenever it can't prove that nothing changed. It looks at the sources, the flags, the environment variables rustc read, the toolchain and every dependency.
+
+Proc macros can read files without telling Cargo. On macOS kiln watches the system calls a macro makes while rustc runs, and checks those files and variables again before it reuses the result. If the macro looks at the clock or writes something, that crate isn't cached.
+
+If kiln itself fails, plain rustc runs. To test the cache against your own code, build with `KILN_AUDIT=1 CARGO_INCREMENTAL=0`. rustc then runs for every crate, and kiln compares its output with what the store has.
+
+The locks and the garbage collector are modelled in TLA+. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists each property with the test, proof or model behind it.
+
+## Keeping the disk small
+
+After a build, at most once an hour, kiln starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS. It compresses your `target/` directories too, and programs read those files like any others. `kiln compact` does the same work right away.
+
+To change the defaults, create `~/.config/kiln/config.toml`:
 
 ```toml
-keep_days = 3    # days that an unused or replaced record stays
-cap_gb = 100     # size limit of the store
-floor_gb = 20    # free space that the disk keeps
+keep_days = 3     # days an unused result stays
+cap_gb = 100      # size limit of the store
+floor_gb = 20     # free space to leave on the disk
+compress = true   # false turns compression off
 ```
 
-`docs/WRAPPER.md` states what the wrapper caches and which calls pass through to plain rustc. `kiln help` lists the commands.
+`kiln sweep --report target` shows how much space outdated build files of your crates take inside `target/`. Add `--delete` in place of `--report` to remove them.
 
-## Crates
+## Limits
 
-| Crate | Content |
-|---|---|
-| `kiln` | The binary: the wrapper and the CLI |
-| `kiln-rustc` | The rustc and Cargo adapter, with the `RUSTC_WRAPPER` entry point |
-| `kiln-action` | The compiler-agnostic action cache: two-phase keys, records, hit delivery, coordinator |
-| `kiln-store` | The content-addressed blob store |
-| `kiln-watch` | The library that observes the proc macros inside rustc on macOS |
-| `kiln-gc` | The collector of the store |
-| `kiln-compact` | The compression of the store and the target directories |
-| `kiln-sweep` | The collector of superseded Cargo build units |
-| `kiln-spec` | Speculative pre-runs of the next Cargo command |
-| `kiln-test` | The test result cache and the test runner |
-| `kiln-fence`, `kiln-seccomp` | The fence for test processes on macOS and Linux |
-| `kiln-facts`, `kiln-rx` | The facts of rustc and the queries of `kiln q` |
+kiln is young and mostly used on macOS. On Linux it caches libraries and `cargo check`, but links executables every time and compresses nothing. It can't watch macros there, so it only caches crates whose macros pass a source check or are on a reviewed list. ext4 has no clones, so copies take real space. Windows isn't supported.
 
-Dependencies point one way: `kiln-rustc` to `kiln-action` to `kiln-store`.
+The cache is local. To share builds between machines or with CI, use sccache.
 
-## Develop
+Build scripts run again in every worktree, together with any C code they compile. A crate that puts `env!("CARGO_MANIFEST_DIR")` into its output is compiled again as well, since the path is different each time. Snapshot tests with insta do that, which is why uv gains less than helix.
 
-```
+Builds with LTO or `target-cpu=native` are not cached.
+
+If you only ever work in one checkout, you'll notice kiln after `cargo clean` or when you switch back to an old branch, and hardly at all otherwise.
+
+## More commands
+
+`kiln help` lists everything. Two that are easy to miss:
+
+- `kiln test` runs nextest and can replay results of tests whose inputs didn't change. The replay is off by default, see [`docs/TEST_CACHE.md`](docs/TEST_CACHE.md).
+- `kiln q def src/lib.rs:10:5` and `kiln q refs` answer "where is this defined" and "who uses it" from the compiler's own data. Both need the extra `kiln-rx` binary, see [`docs/KILN_RX.md`](docs/KILN_RX.md).
+
+## Working on kiln
+
+```bash
 just hooks   # once per clone
-just check   # the full gate
-just         # list the recipes
+just check   # lints, tests, proofs and models
 ```
 
-`AGENTS.md` holds the rules and the tools that the gate needs. `docs/` holds the design:
-
-- `docs/WRAPPER.md`: the wrapper, its keys and its publish gates.
-- `docs/ACTION_RECORD.md`: the record format.
-- `docs/STORE_GC.md`: the collection of the store.
-- `docs/COORDINATOR.md`: slots, leases and locks.
-- `docs/VERIFICATION.md`: the critical properties and their evidence.
+Start with [`docs/WRAPPER.md`](docs/WRAPPER.md) for the design. [`AGENTS.md`](AGENTS.md) has the coding rules, the crate map and the tools `just check` needs.
 
 ## License
 
-Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option.
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
