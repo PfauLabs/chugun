@@ -1,0 +1,23 @@
+[package]
+name = "chugun-action"
+description = "Compiler-agnostic two-phase action cache for chugun"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chugun-store = { path = "../chugun-store" }
+sha2 = "0.10"
+hmac = "0.12"
+memchr = "2"
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+tempfile = "3"
+
+[lints]
+workspace = true

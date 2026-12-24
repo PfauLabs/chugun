@@ -1,23 +1,23 @@
-# kiln as RUSTC_WRAPPER
+# chugun as RUSTC_WRAPPER
 
-kiln caches the result of one rustc call. This document describes the M2a wrapper. It runs as one process and has no coordinator.
+chugun caches the result of one rustc call. This document describes the M2a wrapper. It runs as one process and has no coordinator.
 
 ## Use with Cargo
 
 ```
-export RUSTC_WRAPPER=<path>/kiln
-export KILN_STORE=<store directory>
+export RUSTC_WRAPPER=<path>/chugun
+export CHUGUN_STORE=<store directory>
 cargo build
 ```
 
-- `KILN_STORE` sets the store directory. The default is `~/Library/Caches/kiln` on macOS and `$XDG_CACHE_HOME/kiln` elsewhere.
-- `KILN_LOG_FILE` sets the log file. The default is `<store>/kiln.log`. `KILN_LOG=off` stops logging.
-- `KILN_AUDIT=1` treats each hit as a miss. See "Audit".
-- `KILN_STRICT=1` makes an internal kiln error fail the rustc call with exit status 70 and a message. See "Fail-open".
-- `KILN_ALLOWLIST=<file>` replaces the global proc-macro allowlist.
+- `CHUGUN_STORE` sets the store directory. The default is `~/Library/Caches/chugun` on macOS and `$XDG_CACHE_HOME/chugun` elsewhere.
+- `CHUGUN_LOG_FILE` sets the log file. The default is `<store>/chugun.log`. `CHUGUN_LOG=off` stops logging.
+- `CHUGUN_AUDIT=1` treats each hit as a miss. See "Audit".
+- `CHUGUN_STRICT=1` makes an internal chugun error fail the rustc call with exit status 70 and a message. See "Fail-open".
+- `CHUGUN_ALLOWLIST=<file>` replaces the global proc-macro allowlist.
 - Cargo can run the wrapper with `CARGO_INCREMENTAL=0` or without it. See "Incremental compilation".
 
-`kiln explain <crate>` prints the last log lines of a crate. For each unit it also compares each record with the one before it, and names the files, the variables and the dependencies that differ.
+`chugun explain <crate>` prints the last log lines of a crate. For each unit it also compares each record with the one before it, and names the files, the variables and the dependencies that differ.
 
 The log has one line per wrapper decision: `<ms> pid=<pid> <event> label=<name> <detail>`.
 
@@ -27,14 +27,14 @@ The log has one line per wrapper decision: `<ms> pid=<pid> <event> label=<name> 
 | `miss-published` | rustc ran and the result is now in the store. |
 | `miss-unpublished` | rustc ran. A publish gate refused the result. Detail is the reason. |
 | `miss-failed` | rustc failed. Nothing is stored. |
-| `miss-error` | rustc ran. A store write failed. The build result is valid, unless `KILN_STRICT=1`. |
+| `miss-error` | rustc ran. A store write failed. The build result is valid, unless `CHUGUN_STRICT=1`. |
 | `passthrough` | Policy: the call is not cacheable. Detail has `reason=policy:<name>`. |
-| `audit-ok` | `KILN_AUDIT=1`: rustc ran and its outputs equal the cached ones. |
+| `audit-ok` | `CHUGUN_AUDIT=1`: rustc ran and its outputs equal the cached ones. |
 | `seeded` | An edited unit starts from the incremental state of another target directory. Detail names that directory. The next line of the unit is the result. |
 | `degraded` | The build result is right, but a later step failed. Detail names the step. It costs a later hit or disk space. |
 | `collected` | A collection ran in the background. Detail is what it deleted, or why it failed. |
-| `audit-failure` | `KILN_AUDIT=1`: an output differs. Detail names the first file and byte. |
-| `fallback` | An internal error happened before rustc started. kiln ran plain rustc. Detail has `reason=internal:<stage>`. |
+| `audit-failure` | `CHUGUN_AUDIT=1`: an output differs. Detail names the first file and byte. |
+| `fallback` | An internal error happened before rustc started. chugun ran plain rustc. Detail has `reason=internal:<stage>`. |
 
 ## What the wrapper caches
 
@@ -44,9 +44,9 @@ The wrapper caches a rustc call only when all of these hold.
 - `--emit` lists only `link`, `metadata` and `dep-info`, and includes `dep-info`.
 - Every flag is known. `-C lto`, `-C target-cpu=native` and profile flags pass through. A `-l static` library must be a `.a` file in a `-L native` directory. K1 holds each such file.
 - A `-L` kind other than `dependency`, `crate` and `native` (including a bare `-L dir`) runs plain rustc. So does `--sysroot`.
-- Only these `-Z` flags are known: `unstable-options`, `macro-backtrace`, `binary-dep-depinfo`, `threads`, `checksum-hash-algorithm`, `embed-metadata`, `share-generics`, `cache-proc-macros` and `terminal-urls`, and `codegen-backend` with a plain backend name. Cargo adds `-Z terminal-urls=yes` when its terminal shows links. The flag changes only the text of diagnostics, and the key holds it. A backend path runs plain rustc. The toolchain identity covers the backend libraries of the sysroot. `share-generics` changes only which generic instances a crate exports. A crate decides this from its own flag and from the metadata of the libraries that it loads, and the record reads those libraries. `cache-proc-macros` acts only when a compile reuses incremental state (`rustc_expand/src/proc_macro.rs`), and kiln does not publish such a compile. The lint level flags `--allow`, `--warn`, `--deny` and `--forbid` are known. `--jobs-frontend`, the new name of `-Z threads`, is known: it sets the number of threads of the rustc front end and is part of the key, as `-Z threads` is.
+- Only these `-Z` flags are known: `unstable-options`, `macro-backtrace`, `binary-dep-depinfo`, `threads`, `checksum-hash-algorithm`, `embed-metadata`, `share-generics`, `cache-proc-macros` and `terminal-urls`, and `codegen-backend` with a plain backend name. Cargo adds `-Z terminal-urls=yes` when its terminal shows links. The flag changes only the text of diagnostics, and the key holds it. A backend path runs plain rustc. The toolchain identity covers the backend libraries of the sysroot. `share-generics` changes only which generic instances a crate exports. A crate decides this from its own flag and from the metadata of the libraries that it loads, and the record reads those libraries. `cache-proc-macros` acts only when a compile reuses incremental state (`rustc_expand/src/proc_macro.rs`), and chugun does not publish such a compile. The lint level flags `--allow`, `--warn`, `--deny` and `--forbid` are known. `--jobs-frontend`, the new name of `-Z threads`, is known: it sets the number of threads of the rustc front end and is part of the key, as `-Z threads` is.
 - The environment holds no `DYLD_*` variable except `DYLD_FALLBACK_LIBRARY_PATH`, and no `LD_PRELOAD`.
-- The target is a built-in triple, or a JSON file that kiln can read.
+- The target is a built-in triple, or a JSON file that chugun can read.
 
 Dynamic libraries, static libraries and all probe calls (`-vV`, `--print`) pass through. Each compile runs without `-Z threads` and `--jobs-frontend`, and the key does not hold them. A front end with more than one thread can give other bytes for the same source. A second run of one key then makes a new blob, and each unit that loads it keys on its digest, so the misses go up the graph. A serial front end gives one blob for one key, also for a compile that passes through, such as a proc-macro dylib. A check of a binary or a test harness (`--emit=dep-info,metadata`) is cached like a library check.
 
@@ -78,7 +78,7 @@ These inputs make the call a pass-through, with the reason `policy:unbounded-lin
 
 ### Linker inputs
 
-The wrapper adds `-C link-arg=-Wl,-dependency_info,<file>` to every executable compile. The file is private, in `<store>/tmp`, and kiln removes it after the call. The flag changes no output byte. The tests compare the executables with a plain build that has no such flag. ld64 writes one record per input file that it opened (`.tbd`, `.dylib`, `.a`, `.o`, framework files), one per path that it probed without a result, and the output file.
+The wrapper adds `-C link-arg=-Wl,-dependency_info,<file>` to every executable compile. The file is private, in `<store>/tmp`, and chugun removes it after the call. The flag changes no output byte. The tests compare the executables with a plain build that has no such flag. ld64 writes one record per input file that it opened (`.tbd`, `.dylib`, `.a`, `.o`, framework files), one per path that it probed without a result, and the output file.
 
 After a successful run the record gets these reads.
 
@@ -106,7 +106,7 @@ cd target/debug
 lldb build/app/<hash>/out/app
 ```
 
-`-C split-debuginfo=packed` needs `dsymutil`, which kiln does not bound, so it passes through.
+`-C split-debuginfo=packed` needs `dsymutil`, which chugun does not bound, so it passes through.
 
 ### Delivery
 
@@ -114,7 +114,7 @@ A hit removes the old file and clones the blob, so a hard link that Cargo made f
 
 ### Latest binary
 
-A record of an executable has a `group`: `<package>/<crate name>/<bin|test>:<source directory>/<profile directory>`. The function `kiln_action::retention::superseded` returns the records that a newer record of the same group replaces, except the records that a live root references. `kiln gc` calls it (`docs/STORE_GC.md`). A publish never calls it.
+A record of an executable has a `group`: `<package>/<crate name>/<bin|test>:<source directory>/<profile directory>`. The function `chugun_action::retention::superseded` returns the records that a newer record of the same group replaces, except the records that a live root references. `chugun gc` calls it (`docs/STORE_GC.md`). A publish never calls it.
 
 ## Fail-open
 
@@ -122,12 +122,12 @@ Every fallback to plain rustc has one typed reason. The log line holds `reason=<
 
 There are two kinds of reason.
 
-- `policy:*` means that kiln decided not to cache the call. Examples: `policy:unsupported-codegen-option`, `policy:proc-macro-not-allowlisted`. The log event is `passthrough`. These decisions never fail a build.
-- `internal:<stage>` means a kiln error. The stage is `setup`, `key`, `lookup`, `deliver` or `publish`. The log event is `fallback`.
+- `policy:*` means that chugun decided not to cache the call. Examples: `policy:unsupported-codegen-option`, `policy:proc-macro-not-allowlisted`. The log event is `passthrough`. These decisions never fail a build.
+- `internal:<stage>` means a chugun error. The stage is `setup`, `key`, `lookup`, `deliver` or `publish`. The log event is `fallback`.
 
-An internal error before rustc starts leads to plain rustc with the original arguments. A panic does the same. After rustc starts, kiln never runs it again, except after a break that a state from another worktree can cause (see "State from another worktree"). A publish error goes to the log as `miss-error`, and the exit status of rustc stays. A hit that fails part way also runs plain rustc, which overwrites the partial files.
+An internal error before rustc starts leads to plain rustc with the original arguments. A panic does the same. After rustc starts, chugun never runs it again, except after a break that a state from another worktree can cause (see "State from another worktree"). A publish error goes to the log as `miss-error`, and the exit status of rustc stays. A hit that fails part way also runs plain rustc, which overwrites the partial files.
 
-With `KILN_STRICT=1`, an internal error fails the call: kiln prints the reason on stderr and exits with status 70. A `miss-error` also fails the call. Policy reasons stay non-fatal.
+With `CHUGUN_STRICT=1`, an internal error fails the call: chugun prints the reason on stderr and exits with status 70. A `miss-error` also fails the call. Policy reasons stay non-fatal.
 
 ## Key phases
 
@@ -149,49 +149,49 @@ The flags that the wrapper adds (`-Zbinary-dep-depinfo` on nightly, and the rema
 
 Phase 2 is the read set of a record. A hit needs one record whose reads all hold. See `ACTION_RECORD.md`.
 
-On nightly, the wrapper always adds `-Zbinary-dep-depinfo`. Rustc then lists in dep-info each rmeta, rlib and dynamic library that it loaded. Each of them is a `file` read with a digest. K1 does not hold the content of the search directories, so a directory with extra files gives the same K1 and the same hit. One K1 can have several records, and a hit needs the record whose reads hold. A file that rustc did not load cannot change the result, with one exception: rustc fails when two files with the same name match in two search directories. The record holds one `unique` read. It states that no `-L dependency` or `-L crate` directory holds a file with the name of a loaded library, except at the loaded path. Kiln and plain Cargo builds are not interchangeable on nightly, because the flag is a tracked option.
+On nightly, the wrapper always adds `-Zbinary-dep-depinfo`. Rustc then lists in dep-info each rmeta, rlib and dynamic library that it loaded. Each of them is a `file` read with a digest. K1 does not hold the content of the search directories, so a directory with extra files gives the same K1 and the same hit. One K1 can have several records, and a hit needs the record whose reads hold. A file that rustc did not load cannot change the result, with one exception: rustc fails when two files with the same name match in two search directories. The record holds one `unique` read. It states that no `-L dependency` or `-L crate` directory holds a file with the name of a loaded library, except at the loaded path. Chugun and plain Cargo builds are not interchangeable on nightly, because the flag is a tracked option.
 
-Cargo does not need the library entries that the flag adds. Cargo checks each listed path on every later call, so the entries make each call slower. For mcrs, a Cargo call with no work took 4.0 s with the entries and 1.2 s without them. After a successful run, kiln therefore replaces the dep-info file with the text that rustc writes without the flag. kiln removes only these entries: a library in the sysroot, an `--extern` file, and a library in a `-L dependency` directory. Cargo builds each of these files in an earlier unit, or takes it from the toolchain, so the unit graph of Cargo already orders the rebuild. The record keys on the full text. The record stores the replaced text, and a hit writes it. When the caller passes `-Zbinary-dep-depinfo`, the file stays as rustc wrote it.
+Cargo does not need the library entries that the flag adds. Cargo checks each listed path on every later call, so the entries make each call slower. For mcrs, a Cargo call with no work took 4.0 s with the entries and 1.2 s without them. After a successful run, chugun therefore replaces the dep-info file with the text that rustc writes without the flag. chugun removes only these entries: a library in the sysroot, an `--extern` file, and a library in a `-L dependency` directory. Cargo builds each of these files in an earlier unit, or takes it from the toolchain, so the unit graph of Cargo already orders the rebuild. The record keys on the full text. The record stores the replaced text, and a hit writes it. When the caller passes `-Zbinary-dep-depinfo`, the file stays as rustc wrote it.
 
 ## Incremental compilation
 
 A unit with `-C incremental` is looked up like any other unit. K1 holds the option without its path, because an incremental compile splits a crate into other codegen units.
 
-- On a miss, rustc runs with incremental compilation, as with plain Cargo. kiln gives each unit its own state directory, `<incremental directory of Cargo>/<crate><extra-filename>/`, by a last `-C incremental` option. Since Cargo 1.100, a build script and a program have no extra file name, so the name ends with the hash in the path of the output directory. Else the build scripts of all members would share one directory. `cargo clean -p` removes it, because its name starts with the crate name.
-- kiln publishes the result only when the unit has no state in this target directory. The compile then reuses nothing, so its result depends only on the inputs that the key and the record hold. A session that a kill cut short does not count as state, because rustc never reads it. kiln looks for state again just before the compile.
-- After a hit, kiln puts a mark into the state directory. The next miss there follows an edit, and its result is not published. An edit thus adds nothing to the store, and the log has `miss-unpublished an incremental compile after an edit`.
+- On a miss, rustc runs with incremental compilation, as with plain Cargo. chugun gives each unit its own state directory, `<incremental directory of Cargo>/<crate><extra-filename>/`, by a last `-C incremental` option. Since Cargo 1.100, a build script and a program have no extra file name, so the name ends with the hash in the path of the output directory. Else the build scripts of all members would share one directory. `cargo clean -p` removes it, because its name starts with the crate name.
+- chugun publishes the result only when the unit has no state in this target directory. The compile then reuses nothing, so its result depends only on the inputs that the key and the record hold. A session that a kill cut short does not count as state, because rustc never reads it. chugun looks for state again just before the compile.
+- After a hit, chugun puts a mark into the state directory. The next miss there follows an edit, and its result is not published. An edit thus adds nothing to the store, and the log has `miss-unpublished an incremental compile after an edit`.
 - A hit brings no state. The first edit of a delivered unit starts from the state of another target directory, when rustc can use it. See "State from another worktree". Without such a state, it compiles the whole crate. Each later edit is incremental.
 
 ### State from another worktree
 
-rustc keeps a hash of its options in the state, and it drops a state with another hash. `--remap-path-prefix` puts the path of the worktree into this hash. From 1.98, `-Zremap-cwd-prefix` does not (rust-lang/rust#157348). So this feature needs a toolchain that takes `-Z` flags, version 1.98 or later: a nightly toolchain, or a caller that sets `RUSTC_BOOTSTRAP` to `1` or to a list with the name of the crate. kiln never sets that variable, because it lets a crate use unstable features. A stable toolchain has no flag for this.
+rustc keeps a hash of its options in the state, and it drops a state with another hash. `--remap-path-prefix` puts the path of the worktree into this hash. From 1.98, `-Zremap-cwd-prefix` does not (rust-lang/rust#157348). So this feature needs a toolchain that takes `-Z` flags, version 1.98 or later: a nightly toolchain, or a caller that sets `RUSTC_BOOTSTRAP` to `1` or to a list with the name of the crate. chugun never sets that variable, because it lets a crate use unstable features. A stable toolchain has no flag for this.
 
-For a unit with `-C incremental` on such a toolchain, kiln changes two arguments. This also applies to a compile that kiln publishes.
+For a unit with `-C incremental` on such a toolchain, chugun changes two arguments. This also applies to a compile that chugun publishes.
 
-- `-Zremap-cwd-prefix=/kiln/cwd` replaces the two `--remap-path-prefix` flags. The directory `target` of the working directory gets the path that follows from it, such as `/kiln/cwd/target/debug`. For each other target directory, such as `target/ra` or one outside the working directory, kiln adds `--remap-path-prefix=<$TARGET>=/kiln/cwd/target/<profile>`, so the outputs hold the same paths and one record serves both. K1 holds the path that stands for `$TARGET`.
-- `--out-dir` gets the path relative to the working directory. Each object file depends on the text of `--out-dir`, so with the full path rustc would compile all of them again. The outputs do not change. kiln writes the full path into the dep-info file and into the notices of the record. Cargo reads a notice while rustc runs, with the relative path. It uses only the end of that path.
+- `-Zremap-cwd-prefix=/chugun/cwd` replaces the two `--remap-path-prefix` flags. The directory `target` of the working directory gets the path that follows from it, such as `/chugun/cwd/target/debug`. For each other target directory, such as `target/ra` or one outside the working directory, chugun adds `--remap-path-prefix=<$TARGET>=/chugun/cwd/target/<profile>`, so the outputs hold the same paths and one record serves both. K1 holds the path that stands for `$TARGET`.
+- `--out-dir` gets the path relative to the working directory. Each object file depends on the text of `--out-dir`, so with the full path rustc would compile all of them again. The outputs do not change. chugun writes the full path into the dep-info file and into the notices of the record. Cargo reads a notice while rustc runs, with the relative path. It uses only the end of that path.
 
-The first edit of a delivered unit then does these steps before rustc starts. Before them, kiln writes the file `borrowed` into the directory. The first compile that succeeds removes it.
+The first edit of a delivered unit then does these steps before rustc starts. Before them, chugun writes the file `borrowed` into the directory. The first compile that succeeds removes it.
 
-1. kiln looks for the state directory of the unit in each other target directory of `<store>/targets/`. A directory counts only when its last compile named no path of its worktree in an option. The file `portable` in the directory states this.
+1. chugun looks for the state directory of the unit in each other target directory of `<store>/targets/`. A directory counts only when its last compile named no path of its worktree in an option. The file `portable` in the directory states this.
 2. It takes the newest session that rustc finished, for each crate id. It takes the shared lock of the session, as rustc does to read one, so no rustc removes the session.
-3. It clones each file into `seeding/`, and reads the list of files again. A changed list means that another process deletes the session, and kiln leaves it out.
+3. It clones each file into `seeding/`, and reads the list of files again. A changed list means that another process deletes the session, and chugun leaves it out.
 4. It writes the lock file of the session and renames `seeding/` to the name of the session. rustc reads no other name, so a crash leaves nothing that rustc can read.
 
 - A clone has its own inode. rustc makes hard links between its sessions and its outputs, and none of them reaches the donor.
-- kiln never copies bytes for this. On a file system without clones, or on another volume, the unit compiles without state.
+- chugun never copies bytes for this. On a file system without clones, or on another volume, the unit compiles without state.
 - rustc decides whether the state fits. It compares its version and the hash of its options, and then each input. The result is the one that an edit in the other worktree gives.
 - The result is never published, because the unit came from the store in this target directory.
 - Two projects can have a package with the same name and version. The newest state wins, also when it is of the other project. rustc then compiles all of the crate again.
-- An error here goes to the log as `degraded`, and kiln goes on with the next state. rustc has no checksum for its state, so a damaged one can break it. When `borrowed` is there and rustc ends with a status other than 0 and 1, kiln removes the state and runs rustc again. This also works in a later call, after a compile that ended with an error in the source. The user sees the message of the break, but rustc writes no `rustc-ice` file. It does not run rustc again when Cargo already has the notice of the metadata file. That call then fails, and the next one starts without state, because a unit with `borrowed` takes no other state.
+- An error here goes to the log as `degraded`, and chugun goes on with the next state. rustc has no checksum for its state, so a damaged one can break it. When `borrowed` is there and rustc ends with a status other than 0 and 1, chugun removes the state and runs rustc again. This also works in a later call, after a compile that ended with an error in the source. The user sees the message of the break, but rustc writes no `rustc-ice` file. It does not run rustc again when Cargo already has the notice of the metadata file. That call then fails, and the next one starts without state, because a unit with `borrowed` takes no other state.
 - A proc macro, a call with its own `--remap-path-prefix` and a call with `-Z cache-proc-macros` keep the older flags and get no state. A call with a target directory other than `target` in the working directory, or whose `PWD` names the working directory by another path, shares records but gets no state.
-- `KILN_SEED=off` turns this off.
+- `CHUGUN_SEED=off` turns this off.
 
 The metadata of an incremental compile can differ from the metadata of a compile without state: rustc writes some tables in another order. This is so with plain Cargo too. The object files are equal. With `-C embed-bitcode=yes`, the bitcode in an unchanged object can hold the checksum of an earlier version of its source file, as after each incremental compile. Cargo passes `-C embed-bitcode=no` unless the profile uses LTO.
 
 ## Lineage
 
-On stable, rustc does not say which libraries it loaded. In a target directory of Cargo before 1.100, all libraries of a build are in one `deps` directory, so a key over all files there depends on the order of the build. kiln therefore keeps what each library was compiled from, in `<store>/lineage/`:
+On stable, rustc does not say which libraries it loaded. In a target directory of Cargo before 1.100, all libraries of a build are in one `deps` directory, so a key over all files there depends on the order of the build. chugun therefore keeps what each library was compiled from, in `<store>/lineage/`:
 
 - `<digest>.externs`: the file name and the digest of each `--extern` library of the compile;
 - `<digest>.sources`: the path and the digest of each file that rustc read;
@@ -201,7 +201,7 @@ An entry is keyed by the digest of the library, so it holds in each worktree and
 
 - Rustc loads the `--extern` libraries, and then each crate that the metadata of a loaded crate names. That metadata names only crates that its own compile got with `--extern`. The closure over the `externs` entries is thus a superset of what rustc can load. K1 holds each file in the search directories that has the name of a member of the closure, also a twin in another directory. A proc macro ends a branch, because rustc does not load the dependencies of a macro.
 - When one entry is missing, or a `-L crate` directory is set, K1 holds all library files in the search directories. K1 names the case.
-- Cargo starts a dependent when it reads the notice of the metadata file, before the compile ends. kiln writes the `externs` entry of the metadata before it passes this notice on.
+- Cargo starts a dependent when it reads the notice of the metadata file, before the compile ends. chugun writes the `externs` entry of the metadata before it passes this notice on.
 
 ## Publish gates
 
@@ -209,7 +209,7 @@ The wrapper publishes a result only when all of these hold.
 
 1. rustc exited with status 0.
 2. The dep-info file parses, and every file in it can be hashed.
-3. Each `# checksum:` line equals the digest that kiln computes. Only `sha256` is supported.
+3. Each `# checksum:` line equals the digest that chugun computes. Only `sha256` is supported.
 4. Each file in dep-info has the same stat fingerprint (device, inode, size, mtime, ctime) before and after the run. A file that was not known before the run needs a `ctime` older than the run start.
 5. All expected outputs exist.
 6. The captured stdout and stderr hold no token separator byte (0x1f).
@@ -225,11 +225,11 @@ If an output holds the text of `$TARGET`, the record gets a `roots` read. A cons
 
 The wrapper has two path modes for the working directory.
 
-- `remapped`: the input path is relative, the working directory is outside the Cargo home, and the caller gave no `--remap-path-scope`. The wrapper puts `--remap-path-prefix=<cwd>=/kiln/cwd` before the caller arguments, for the working directory and for the `PWD` spelling of it. A later caller flag wins. K1 holds the token and not the working directory, so workspace members share across worktrees. Cargo gives a relative input path to workspace members only.
+- `remapped`: the input path is relative, the working directory is outside the Cargo home, and the caller gave no `--remap-path-scope`. The wrapper puts `--remap-path-prefix=<cwd>=/chugun/cwd` before the caller arguments, for the working directory and for the `PWD` spelling of it. A later caller flag wins. K1 holds the token and not the working directory, so workspace members share across worktrees. Cargo gives a relative input path to workspace members only.
 - A `remapped` unit with incremental state gets other flags on some toolchains, see "State from another worktree".
 - `pinned`: all other calls, such as registry crates. K1 holds the working directory and the Cargo home, as before. Registry crates run in their package directory, so they share across worktrees in any case.
 
-The wrapper also puts `--remap-path-prefix=<$TARGET>=/kiln/target` after the working directory flag in both modes. Rustc uses the last mapping that matches, so a target directory inside the working directory maps to the target token. A generated file that a unit includes by path (for example under `$OUT_DIR`) then leaves no target path in the rlib or rmeta. Dep-info is not remapped by rustc: it keeps the real paths, and a hit writes the real paths of the new call. An `env!("OUT_DIR")` read still gives an `env` read with the real value, because the value can reach the output as text or as a length. Such a unit shares only within one target directory.
+The wrapper also puts `--remap-path-prefix=<$TARGET>=/chugun/target` after the working directory flag in both modes. Rustc uses the last mapping that matches, so a target directory inside the working directory maps to the target token. A generated file that a unit includes by path (for example under `$OUT_DIR`) then leaves no target path in the rlib or rmeta. Dep-info is not remapped by rustc: it keeps the real paths, and a hit writes the real paths of the new call. An `env!("OUT_DIR")` read still gives an `env` read with the real value, because the value can reach the output as text or as a length. Such a unit shares only within one target directory.
 
 The wrapper keeps the default remap scope. The metadata of a crate holds its source paths with the diagnostics scope applied. A narrower scope leaves the real path in the rmeta, and the unit cannot share.
 
@@ -241,11 +241,11 @@ After the run, the wrapper looks for the working directory path in the outputs (
 
 `CARGO_*` variables such as `CARGO_MANIFEST_DIR` and `CARGO_MANIFEST_PATH` hold the worktree path. In `remapped` mode, K1 holds the digest of the value with the working directory replaced by a token. This is safe only because of this rule: a variable that dep-info lists in a `# env-dep:` line (read through `env!` or `option_env!`) gets an `env` read with the digest of the real value. A unit that embeds `env!("CARGO_MANIFEST_DIR")` therefore hits only in the same directory. Other variables, such as the ones in `KEY_ENV`, keep their real value in K1.
 
-`DYLD_FALLBACK_LIBRARY_PATH` is a key variable only when a dylib that the unit loads can reach it. `cargo run` sets it with a path into the worktree, so a tool that `cargo run` starts gives each worktree a different value. rustc finds its own libraries through the run paths of the toolchain, and the toolchain identity covers them. A proc-macro dylib reaches the fallback path when one of its dependencies has a name outside `/usr/lib/` and `/System/Library/`, the paths of the dyld shared cache. A file that kiln cannot read as a 64-bit Mach-O also reaches it. A Rust proc macro depends only on `libSystem`, so its unit keys no loader path.
+`DYLD_FALLBACK_LIBRARY_PATH` is a key variable only when a dylib that the unit loads can reach it. `cargo run` sets it with a path into the worktree, so a tool that `cargo run` starts gives each worktree a different value. rustc finds its own libraries through the run paths of the toolchain, and the toolchain identity covers them. A proc-macro dylib reaches the fallback path when one of its dependencies has a name outside `/usr/lib/` and `/System/Library/`, the paths of the dyld shared cache. A file that chugun cannot read as a 64-bit Mach-O also reaches it. A Rust proc macro depends only on `libSystem`, so its unit keys no loader path.
 
 An `env` read of a value that is an absolute path under the target directory, such as `OUT_DIR`, hashes the `$TARGET` token path in place of the real path. Two worktrees then share the record of a crate that includes a generated file. The files under the path stay `file` reads by content digest. A path that reaches an output as text makes the leak check pin `$TARGET`. Any other value keeps its real text. The crate hash in the rmeta holds the value of each `env!` literal that stays in the code, so a value under the working directory, such as `MCRS_WORKSPACE_ROOT`, gives another rmeta in another worktree even when no output holds the path as text. The value of `CARGO_TARGET_TMPDIR` is the root `$TEST_TMP`. The key holds the variable as a token path, so an integration test harness that does not read it hits in another target directory, and an `env` read of it keeps the real value.
 
-Allowlisted proc macros assume this: a `safe` macro reads no environment variable and no file and calls no `current_dir`. A `manifest` macro reads only `$CARGO_MANIFEST_DIR/Cargo.toml` and puts no path in its output. A macro that breaks this assumption leaks a path that kiln does not see.
+Allowlisted proc macros assume this: a `safe` macro reads no environment variable and no file and calls no `current_dir`. A `manifest` macro reads only `$CARGO_MANIFEST_DIR/Cargo.toml` and puts no path in its output. A macro that breaks this assumption leaks a path that chugun does not see.
 
 ### Other path sources
 
@@ -256,13 +256,13 @@ Allowlisted proc macros assume this: a `safe` macro reads no environment variabl
 
 ### Debugger cost
 
-Backtraces, panic locations from debuginfo, and debugger paths show `/kiln/cwd/...` instead of the worktree path for workspace members. Diagnostics of rustc for spans in another workspace crate also show the token. In lldb, map the token back:
+Backtraces, panic locations from debuginfo, and debugger paths show `/chugun/cwd/...` instead of the worktree path for workspace members. Diagnostics of rustc for spans in another workspace crate also show the token. In lldb, map the token back:
 
 ```
-settings set target.source-map /kiln/cwd /path/to/worktree
+settings set target.source-map /chugun/cwd /path/to/worktree
 ```
 
-Put the command in `~/.lldbinit`, or in a project `.lldbinit`, for the worktree that you debug. With gdb, use `set substitute-path /kiln/cwd /path/to/worktree`.
+Put the command in `~/.lldbinit`, or in a project `.lldbinit`, for the worktree that you debug. With gdb, use `set substitute-path /chugun/cwd /path/to/worktree`.
 
 A proc macro gets the same working directory and target remap flags as a library, also when it passes through. On macOS it also gets `-C link-arg=-Wl,-oso_prefix,<profile directory>/` and `-C link-arg=-Wl,-install_name,@rpath/<file>`. Without the last flag, the linker writes the full output path of the dylib as its install name, and no remap flag changes that. Rustc loads a proc macro by path, so the install name has no other use. A macro dylib then has the same bytes in every worktree and target directory, on stable and on nightly.
 
@@ -272,11 +272,11 @@ The wrapper starts rustc with the environment that Cargo gave. It does not clear
 
 ## Proc macros
 
-A proc-macro dynamic library can reach a unit by `--extern` or by a `-L` directory. kiln has two ways to bound what such a macro reads. On macOS it watches the macro. Elsewhere, and for a call under the clippy fence, it judges the code of the macro.
+A proc-macro dynamic library can reach a unit by `--extern` or by a `-L` directory. chugun has two ways to bound what such a macro reads. On macOS it watches the macro. Elsewhere, and for a call under the clippy fence, it judges the code of the macro.
 
 ### Watch
 
-On a miss, kiln puts a small library into the rustc process with `DYLD_INSERT_LIBRARIES` (`crates/kiln-watch/src/watch.c`). The library replaces the system functions that read or change the world. When the return address of a call lies in a proc-macro dylib, the library writes one line to a private log. A call of rustc itself gives no line. After the run, the lines become reads of the record.
+On a miss, chugun puts a small library into the rustc process with `DYLD_INSERT_LIBRARIES` (`crates/chugun-watch/src/watch.c`). The library replaces the system functions that read or change the world. When the return address of a call lies in a proc-macro dylib, the library writes one line to a private log. A call of rustc itself gives no line. After the run, the lines become reads of the record.
 
 | Call of the macro | Read of the record |
 |---|---|
@@ -289,9 +289,9 @@ On a miss, kiln puts a small library into the rustc process with `DYLD_INSERT_LI
 | asks for the working directory in a `remapped` unit, writes, starts a process, reads the clock, lists all variables | none. The unit is not published, with the reason `the macro ... calls ...` |
 
 - A unit that loads a macro and never calls its reading part has no such read. It is cached, whatever the code of the macro could do.
-- The lines are complete, because a dylib reaches the world only through functions that it imports. kiln reads the symbol table of each loaded macro. Each import must be watched or be on the list of harmless functions (`crates/kiln-watch/src/imports.rs`). For another import, a stripped table or a direct system call, the macro must pass the allowlist.
+- The lines are complete, because a dylib reaches the world only through functions that it imports. chugun reads the symbol table of each loaded macro. Each import must be watched or be on the list of harmless functions (`crates/chugun-watch/src/imports.rs`). For another import, a stripped table or a direct system call, the macro must pass the allowlist.
 - The library removes its own variables at the start, so the linker does not load it. When the loader refuses the library, rustc runs again without it.
-- `KILN_WATCH=off` turns the watch off.
+- `CHUGUN_WATCH=off` turns the watch off.
 - A watch adds about 10 ms to a rustc run on a miss. A hit needs no watch.
 
 A macro that reads `CARGO_MANIFEST_DIR` pins a workspace unit to its worktree, because the value could reach the output in a form that no check finds. A list entry of class `located` states that the macro uses the value only to find a file, and that it names the file to rustc by its full path, as `sol!` of alloy does. `with` lists the reviewed packages that the macro links. For such a unit, a full path below the working directory is a path of each worktree, so the record serves a worktree whose own file is equal. This does not apply when a source of the unit holds the path of the working directory as text.
@@ -301,14 +301,14 @@ A macro that reads `CARGO_MANIFEST_DIR` pins a workspace unit to its worktree, b
 - Stable toolchain: each such library that rustc can load counts as a macro that ran. K1 holds the digest of each one. On a miss, rustc runs, and each macro must pass the allowlist, as on nightly.
 - Nightly toolchain: the wrapper does not decide before the run. A lookup runs first, and a hit needs the record reads to hold, among them the digest of each loaded macro library. On a miss, rustc runs, and the dynamic libraries in the binary dep-info (outside the sysroot) are the macros that ran. Each must pass the allowlist. If one does not, the wrapper publishes nothing, logs `miss-unpublished` with `reason=policy:proc-macro-not-allowlisted`, and counts the reason in `<store>/stats/fallbacks`.
 
-The wrapper reads the identity of a macro from the `.d` file that Cargo leaves next to the library. A registry macro must be in the global list (`allowlist/registry.toml`) with the same version. A workspace macro must be in the nearest `kiln.toml` above the working directory.
+The wrapper reads the identity of a macro from the `.d` file that Cargo leaves next to the library. A registry macro must be in the global list (`allowlist/registry.toml`) with the same version. A workspace macro must be in the nearest `chugun.toml` above the working directory.
 
 ```toml
 [[workspace-macro]]
 name = "my_macros"
 ```
 
-A project `kiln.toml` cannot allow a registry macro.
+A project `chugun.toml` cannot allow a registry macro.
 
 A macro that neither list names passes when a source check accepts it. The check reads the files that rustc compiled for each crate that the macro links, except the base libraries of the global list, and refuses a crate whose sources name a construct that reads the world. `docs/ZERO_CONFIG.md` describes the check and its limit.
 
@@ -318,9 +318,9 @@ A macro of class `manifest` reads `Cargo.toml`. The record then holds a `derived
 
 A macro of class `package` reads `CARGO_MANIFEST_DIR` joined with its string literal argument, and nothing else. `wayland-scanner` 0.31.11 is on the list with this class: it reads a protocol XML file of the package that invokes it. Rustc does not list such a file in dep-info. The record then holds the `derived` read `package-files/1`: the digest of every file of the package, by relative path and content. The read applies only to a package in `$CARGO_HOME/registry/src`, whose sources fix the literal arguments. A Rust source of the package must not hold `"/`, `"..` or `/..`, so each literal names a file inside the package. A symbolic link in the package, a package outside the registry, or a source with such a pattern stops the publish with the reason `a macro reads package files`.
 
-The `package-files/1` read applies only to a unit with an `--extern` for the macro. With `-Zbinary-dep-depinfo`, dep-info also lists a macro that rustc loaded only as a dependency of a dependency. Such a macro runs in the unit only through a path that names its crate. The unit has no `--extern` for it, so the path needs `extern crate` through a `-L dependency` directory, or a re-export in a loaded crate. Each re-export names the crate by its library name or by a rename in a manifest above the crate. kiln reads the dep-info file beside each loaded library and scans each source of the library and of the unit. The crate name may only occur as `name::macro!`, as part of a longer identifier, or in a line comment. Each other occurrence stops the publish with the reason `names a macro crate of class package`. The reason is the same for a library with no dep-info, for a source newer than that dep-info, and for an unreadable manifest. A library that passes gets a marker under `reach/` in the store, keyed by the library digest and the names. The metadata of a library holds a hash of each source, so the same digest means the same sources. One more marker covers the set of all loaded library digests, so a unit whose libraries all passed reads no file of them.
+The `package-files/1` read applies only to a unit with an `--extern` for the macro. With `-Zbinary-dep-depinfo`, dep-info also lists a macro that rustc loaded only as a dependency of a dependency. Such a macro runs in the unit only through a path that names its crate. The unit has no `--extern` for it, so the path needs `extern crate` through a `-L dependency` directory, or a re-export in a loaded crate. Each re-export names the crate by its library name or by a rename in a manifest above the crate. chugun reads the dep-info file beside each loaded library and scans each source of the library and of the unit. The crate name may only occur as `name::macro!`, as part of a longer identifier, or in a line comment. Each other occurrence stops the publish with the reason `names a macro crate of class package`. The reason is the same for a library with no dep-info, for a source newer than that dep-info, and for an unreadable manifest. A library that passes gets a marker under `reach/` in the store, keyed by the library digest and the names. The metadata of a library holds a hash of each source, so the same digest means the same sources. One more marker covers the set of all loaded library digests, so a unit whose libraries all passed reads no file of them.
 
-The publish step avoids work that does not change a result. An input that the key covers keeps the digest of the key after `settle` has checked it. The other dep-info files go through a batch of the stat cache: one file per unit holds the entries of that unit, with the trust rule of the stat cache. The toolchain identity is kept for the stat fingerprints of the toolchain files. The answer of the allowlist for a macro is kept for the digest of its dylib. On the bench server, these steps cut the time of kiln around a rustc run from about 98 ms to about 30 ms.
+The publish step avoids work that does not change a result. An input that the key covers keeps the digest of the key after `settle` has checked it. The other dep-info files go through a batch of the stat cache: one file per unit holds the entries of that unit, with the trust rule of the stat cache. The toolchain identity is kept for the stat fingerprints of the toolchain files. The answer of the allowlist for a macro is kept for the digest of its dylib. On the bench server, these steps cut the time of chugun around a rustc run from about 98 ms to about 30 ms.
 
 An entry can list `forbid_literals`. The wrapper reads the macro dylib and attests the macro only when the dylib holds none of the byte strings. This detects a Cargo feature of the macro crate that adds an impure code path. `bevy_reflect_derive` 0.20.1 is on the list with class `manifest`. Its feature `auto_register_static` makes derive expansion write files under `target/bevy_reflect_type_registrations` and read `BEVY_REFLECT_AUTO_REGISTER_STATIC`, and makes `load_type_registrations!` read that directory. With the feature off, the dylib holds neither the directory name nor the export name format `_bevy_reflect_register_`, at opt-level 0 and 3. The variable name itself is not a usable literal: the doc comments in the dylib metadata hold it. The other reads of the crate and of `bevy_macro_utils` are `CARGO_MANIFEST_DIR` and `Cargo.toml`, which the manifest projection covers.
 
@@ -332,21 +332,21 @@ After rustc exits, the wrapper reads each declared input again: the root source,
 
 ## Audit
 
-With `KILN_AUDIT=1`, a lookup that finds a record does not deliver it. rustc runs in the real output directory, because Cargo reads the artifact messages of that run. The wrapper then compares each fresh output with the cached output, in record order. It reports the first differing file and byte. No new record is published.
+With `CHUGUN_AUDIT=1`, a lookup that finds a record does not deliver it. rustc runs in the real output directory, because Cargo reads the artifact messages of that run. The wrapper then compares each fresh output with the cached output, in record order. It reports the first differing file and byte. No new record is published.
 
 An incremental compile puts a random id of the run into the name of each object file. The rlib of a workspace crate then differs between two runs with equal inputs, and the audit reports it. The object files themselves are equal. Set `CARGO_INCREMENTAL=0` for an audit.
 
 - No difference: the log has `audit-ok`.
-- A difference: the log has `audit-failure`, and the counter file has `audit-failure`. With `KILN_STRICT=1` the call exits with status 70. Otherwise the exit status of rustc stays.
+- A difference: the log has `audit-failure`, and the counter file has `audit-failure`. With `CHUGUN_STRICT=1` the call exits with status 70. Otherwise the exit status of rustc stays.
 
 An audit can also report an `.rmeta` that differs in one short range at the same length. rustc 1.95 writes the link definitions of doc comments in an order that can change from build to build. Three builds of a large workspace with plain Cargo gave 2 to 4 such files of 461, and four audits gave 3 to 17 of about 500 hits. The crates differ from run to run. One rustc call that runs alone gives the same bytes each time. Compare the two files before you call such a report a false hit.
 
 ## Check and clippy
 
-`kiln check` and `kiln clippy` run `cargo check` and `cargo clippy` with the same arguments and with kiln as `RUSTC_WRAPPER`. No daemon is involved. The wrapper replays each unit.
+`chugun check` and `chugun clippy` run `cargo check` and `cargo clippy` with the same arguments and with chugun as `RUSTC_WRAPPER`. No daemon is involved. The wrapper replays each unit.
 
 - A check of a library, a binary or a test harness is a unit with the outputs `rmeta` and dep-info. The record holds the stdout and the stderr of the run, so a hit prints the same diagnostics, rendered text and JSON, as a real run. A run with a non-zero exit status stores nothing, so a failing check always runs again.
-- Cargo calls `kiln clippy-driver rustc ...` for a workspace unit. The wrapper accepts this call only when the driver is the `bin/clippy-driver` of the probed sysroot. A workspace wrapper that `kiln.toml` declares is a known driver, see "Workspace wrapper". Any other workspace wrapper, and any call with `__CARGO_FIX_PLZ` in the environment, passes through.
+- Cargo calls `chugun clippy-driver rustc ...` for a workspace unit. The wrapper accepts this call only when the driver is the `bin/clippy-driver` of the probed sysroot. A workspace wrapper that `chugun.toml` declares is a known driver, see "Workspace wrapper". Any other workspace wrapper, and any call with `__CARGO_FIX_PLZ` in the environment, passes through.
 - The key of a clippy unit adds the digest of the driver binary and every variable that starts with `CLIPPY_`, and `SYSROOT`. A call passes through when `SYSROOT` names another directory than the probed sysroot, or when `CLIPPY_CONF_DIR` is set and empty. `CARGO_PRIMARY_PACKAGE` is a key variable through the `CARGO_` rule. A crate that is not primary gets no lints from the driver, so its record never answers a primary request.
 - The record holds one derived read for the configuration lookup. It answers `File` or `Absent` for `.clippy.toml` and `clippy.toml` in the start directory and in each ancestor, by the lexical path and by the resolved path. The digest holds no path, so a record serves a worktree whose directories answer the same way. A candidate that cannot be read stops the publish.
 - A lint of the `clippy::cargo` group runs `cargo metadata`, whose answer no read covers. A call whose flags or `CLIPPY_ARGS` name such a lint passes through. The check splits `CLIPPY_ARGS` at `__CLIPPY_HACKERY__`, strips `-W`, `-A`, `-D` and `-F`, and compares whole names. The scan of a source ignores blanks around `::`. A source file that names one stops the publish. The list of names is checked against `clippy-driver -W help`. The name check is only a fast path. A call of a clippy-driver that will be recorded runs under a Seatbelt profile that kills a process that forks. The `cargo` lints start `cargo metadata`, so such a run is killed, runs again without the profile, and publishes nothing. Without `sandbox-exec`, a clippy call publishes nothing. The profile also holds back the output of the first run until it ends.
@@ -355,7 +355,7 @@ An audit can also report an `.rmeta` that differs in one short range at the same
 
 ## Workspace wrapper
 
-Cargo runs a workspace wrapper before rustc for each workspace member: `kiln <wrapper> rustc ...`. kiln caches such a call only when the nearest `kiln.toml` above the working directory declares the wrapper. An undeclared wrapper passes through with the reason `policy:nested-wrapper`.
+Cargo runs a workspace wrapper before rustc for each workspace member: `chugun <wrapper> rustc ...`. chugun caches such a call only when the nearest `chugun.toml` above the working directory declares the wrapper. An undeclared wrapper passes through with the reason `policy:nested-wrapper`.
 
 ```
 [[workspace-wrapper]]
@@ -366,9 +366,9 @@ files = ["lint.toml"]
 sidecar = "lint.json"
 ```
 
-- `script` is the program that Cargo runs. `binary` is the driver that the script runs. Both paths are relative to the directory of `kiln.toml`. A path that starts with `~/` is relative to `HOME`.
-- `binary-from-script = true` replaces `binary`. kiln then runs `<script> --print-driver` and reads the path of the driver from its stdout. A failure of that command makes the call pass through.
-- `mode` is `cargo-wrapper` (default) or `kiln-runs-driver`. See "Modes".
+- `script` is the program that Cargo runs. `binary` is the driver that the script runs. Both paths are relative to the directory of `chugun.toml`. A path that starts with `~/` is relative to `HOME`.
+- `binary-from-script = true` replaces `binary`. chugun then runs `<script> --print-driver` and reads the path of the driver from its stdout. A failure of that command makes the call pass through.
+- `mode` is `cargo-wrapper` (default) or `chugun-runs-driver`. See "Modes".
 - The identity of the wrapper is part of K1. It holds the digests of the script and of the binary, the value of each name in `env`, the digest or absence of each path in `files`, and the `sidecar` extension.
 - A `binary` that does not exist makes the call pass through with the reason `policy:workspace-driver-missing`. The script then prints its own "not built" error.
 - A declared wrapper runs without the fork guard of clippy, because a script may start subprocesses. The declaration states that the wrapper reads only rustc inputs, the listed variables and files, and the side files.
@@ -382,41 +382,41 @@ sidecar = "lint.json"
 
 | Case | Cargo sees | Who runs the driver | Cross-worktree hits |
 |---|---|---|---|
-| kiln active, `mode = "kiln-runs-driver"` | `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is empty, which overrides the tracked configuration | kiln, for each workspace member | yes |
-| kiln active, stable-path wrapper | `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` names a script at a fixed path, and `kiln.toml` declares it | the script | yes |
-| kiln not active, stable-path wrapper | the same script, no `kiln.toml` needed | the script | not applicable |
+| chugun active, `mode = "chugun-runs-driver"` | `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is empty, which overrides the tracked configuration | chugun, for each workspace member | yes |
+| chugun active, stable-path wrapper | `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` names a script at a fixed path, and `chugun.toml` declares it | the script | yes |
+| chugun not active, stable-path wrapper | the same script, no `chugun.toml` needed | the script | not applicable |
 | neither | the tracked wrapper of the worktree | the script of the worktree | no |
 
-- In `kiln-runs-driver` mode kiln runs `<script> <rustc> <args>` for a unit when its package is a workspace member. A call that has no `--crate-name`, such as `rustc -vV`, never runs the script.
-- Only the workspace in the directory of `kiln.toml` gets the driver. Cargo runs rustc for a member in the workspace root, so kiln compares that directory with the directory of `kiln.toml`. A nested workspace below it, such as the workspace that builds the driver, compiles without the driver.
-- kiln asks `cargo metadata --no-deps --offline` for the member list. Members are not only the `members` entries: a path dependency inside the workspace directory is a member unless `exclude` names it. Packages of a registry or a git checkout are never members and need no question.
-- When Cargo cannot answer, kiln runs the driver and does not cache the call (`policy:membership-unknown`).
+- In `chugun-runs-driver` mode chugun runs `<script> <rustc> <args>` for a unit when its package is a workspace member. A call that has no `--crate-name`, such as `rustc -vV`, never runs the script.
+- Only the workspace in the directory of `chugun.toml` gets the driver. Cargo runs rustc for a member in the workspace root, so chugun compares that directory with the directory of `chugun.toml`. A nested workspace below it, such as the workspace that builds the driver, compiles without the driver.
+- chugun asks `cargo metadata --no-deps --offline` for the member list. Members are not only the `members` entries: a path dependency inside the workspace directory is a member unless `exclude` names it. Packages of a registry or a git checkout are never members and need no question.
+- When Cargo cannot answer, chugun runs the driver and does not cache the call (`policy:membership-unknown`).
 - `cargo clippy` sets its own workspace wrapper. The mode does not apply to it.
-- `kiln mcrs-lint install [--dir <directory>]` writes the stable-path script for the mcrs ECS lint driver, by default to `~/.local/mcrs/rustc-wrapper`. The script finds `lints/` above its working directory or `CARGO_MANIFEST_DIR`. It builds the driver once for each content hash of `lints/` and the toolchain into `$MCRS_LINT_CACHE` (default `~/.cache/mcrs-lints`). A lock directory and a rename make a concurrent first build safe. It then runs the driver as `scripts/rustc-wrapper` does.
-- A stable-path setup uses `script = "~/.local/mcrs/rustc-wrapper"` and `binary-from-script = true`. The script runs for each call that kiln declares. It keeps the content hash in a memo and hashes `lints/` again only when a file or a directory under `lints/` is newer than the memo. The memo does not see a new build of the same toolchain channel, so a pinned dated channel is required.
+- `chugun mcrs-lint install [--dir <directory>]` writes the stable-path script for the mcrs ECS lint driver, by default to `~/.local/mcrs/rustc-wrapper`. The script finds `lints/` above its working directory or `CARGO_MANIFEST_DIR`. It builds the driver once for each content hash of `lints/` and the toolchain into `$MCRS_LINT_CACHE` (default `~/.cache/mcrs-lints`). A lock directory and a rename make a concurrent first build safe. It then runs the driver as `scripts/rustc-wrapper` does.
+- A stable-path setup uses `script = "~/.local/mcrs/rustc-wrapper"` and `binary-from-script = true`. The script runs for each call that chugun declares. It keeps the content hash in a memo and hashes `lints/` again only when a file or a directory under `lints/` is newer than the memo. The memo does not see a new build of the same toolchain channel, so a pinned dated channel is required.
 - `cargo xtask lint` of mcrs sets `RUSTC_WORKSPACE_WRAPPER` to the driver in the `lints/` directory of the worktree. Cargo hashes that path into the metadata of each workspace member, so the records of one worktree never answer another worktree. Set `RUSTC_WORKSPACE_WRAPPER` to the stable-path script for a lint run that shares records between worktrees.
 
 ## Speculation
 
-After a successful `kiln check`, kiln starts a detached `kiln spec run` that runs `cargo clippy` and then `cargo test --no-run` for the same arguments. After `kiln clippy`, it runs the test build. `KILN_SPECULATE=off` turns this off.
+After a successful `chugun check`, chugun starts a detached `chugun spec run` that runs `cargo clippy` and then `cargo test --no-run` for the same arguments. After `chugun clippy`, it runs the test build. `CHUGUN_SPECULATE=off` turns this off.
 
 - The pre-run uses a private target directory under `<store>/spec/<worktree id>/`. It runs with `--locked --offline -j 2`, so it never writes `Cargo.lock`, never uses the network and uses two jobs at most. It drops `--fix` and `--target-dir`.
-- The runner lowers its own priority with `nice` and `taskpolicy -b -p`. It starts only when the load average is below `KILN_SPEC_LOAD_LIMIT` (default: the CPU count), when at least two compile slots exist, and when one of two runner locks is free. It stops itself when the load average passes twice the limit.
-- The wrapper calls of a pre-run set `KILN_SPECULATIVE=1`. Each takes a speculative slot before a compile slot. There is one speculative slot fewer than compile slots, so a pre-run never holds every compile slot.
-- The private directories share 16 GiB (`KILN_SPEC_DISK_GIB`). The oldest directory without a live runner goes first.
-- `kiln spec cancel [--all]` ends the live pre-runs of the worktree, or of all worktrees. It kills the process group of Cargo and then the runner, only while the runner holds its run lock. A killed wrapper publishes nothing.
-- `kiln check` and `kiln clippy` cancel the live pre-runs of the worktree before they run Cargo. A speculative wrapper call takes its speculative slot before the flight lock.
+- The runner lowers its own priority with `nice` and `taskpolicy -b -p`. It starts only when the load average is below `CHUGUN_SPEC_LOAD_LIMIT` (default: the CPU count), when at least two compile slots exist, and when one of two runner locks is free. It stops itself when the load average passes twice the limit.
+- The wrapper calls of a pre-run set `CHUGUN_SPECULATIVE=1`. Each takes a speculative slot before a compile slot. There is one speculative slot fewer than compile slots, so a pre-run never holds every compile slot.
+- The private directories share 16 GiB (`CHUGUN_SPEC_DISK_GIB`). The oldest directory without a live runner goes first.
+- `chugun spec cancel [--all]` ends the live pre-runs of the worktree, or of all worktrees. It kills the process group of Cargo and then the runner, only while the runner holds its run lock. A killed wrapper publishes nothing.
+- `chugun check` and `chugun clippy` cancel the live pre-runs of the worktree before they run Cargo. A speculative wrapper call takes its speculative slot before the flight lock.
 - A pre-run runs build scripts and procedural macros of the project, as a real build does. It drops `--config`, `--artifact-dir` and `--out-dir`.
 - A pre-run publishes through the normal publish path. Its records are ordinary records, and the settle step checks each input again, so an edit during the run stops the publish. The check reads an input again unless its stat fingerprint is unchanged since the stamp taken before the hash, and the input was older than the stamp by 2 s.
 - A real call that needs a unit that a pre-run compiles now waits for that compile through the flight lock, as for any other process.
 
 ## Spool
 
-`KILN_SPOOL=<dir>` makes the wrapper write one file per call: the label, `K1`, the outcome (`hit`, `miss` or `failed`), the exit status, the argument list and the stderr with root tokens, and the digests of the inputs. `kiln spool <dir>` prints one line per entry. A pass-through call writes no entry.
+`CHUGUN_SPOOL=<dir>` makes the wrapper write one file per call: the label, `K1`, the outcome (`hit`, `miss` or `failed`), the exit status, the argument list and the stderr with root tokens, and the digests of the inputs. `chugun spool <dir>` prints one line per entry. A pass-through call writes no entry.
 
 ## Linux
 
-- kiln builds and runs on Linux. The store, the key, the coordinator and the hit path are the same as on macOS.
+- chugun builds and runs on Linux. The store, the key, the coordinator and the hit path are the same as on macOS.
 - A store file system without clones gives a copy in place of each clone. A hit then costs a copy of each output.
 - A link passes through with `policy:unbounded-link-input`, because the link identity covers the macOS linker and SDK only. Libraries and `cargo check` units are cached.
 - There is no `sandbox-exec`, so a clippy-driver call runs unfenced and is not published.

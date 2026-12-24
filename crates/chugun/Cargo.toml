@@ -1,0 +1,27 @@
+[package]
+name = "chugun"
+description = "Build cache wrapper and CLI for Cargo workspaces"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.100"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chugun-action = { path = "../chugun-action" }
+chugun-facts = { path = "../chugun-facts" }
+chugun-compact = { path = "../chugun-compact" }
+chugun-gc = { path = "../chugun-gc" }
+chugun-rustc = { path = "../chugun-rustc" }
+chugun-spec = { path = "../chugun-spec" }
+chugun-sweep = { path = "../chugun-sweep" }
+chugun-test = { path = "../chugun-test" }
+toml_edit = "0.22"
+
+[dev-dependencies]
+chugun-store = { path = "../chugun-store" }
+tempfile = "3"
+serde_json = "1"
+
+[lints]
+workspace = true

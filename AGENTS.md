@@ -1,18 +1,18 @@
 # AGENTS.md
 
-Guidance for coding agents working in `kiln` (`PfauLabs/kiln`).
+Guidance for coding agents working in `chugun` (`PfauLabs/chugun`).
 
 ## Architecture
 
-`kiln` is a `RUSTC_WRAPPER`, a linker wrapper, and a CLI that cache Cargo build actions across many git worktrees. It removes repeated compiles and bounds disk use.
+`chugun` is a `RUSTC_WRAPPER`, a linker wrapper, and a CLI that cache Cargo build actions across many git worktrees. It removes repeated compiles and bounds disk use.
 
-- `crates/kiln-rustc` is the rustc and Cargo adapter: argument policy, keys, publish gates and the wrapper entry point.
-- `crates/kiln-action` is the compiler-agnostic action cache: records, reads, hit delivery, leases and the coordinator. `crates/kiln-store` is the content-addressed blob store.
-- `crates/kiln-watch` observes what proc macros read inside rustc, with a C library that kiln inserts on macOS.
-- `crates/kiln-gc` collects the store, also by itself after a build. `crates/kiln-sweep` removes superseded units from target directories.
-- `crates/kiln-compact` compresses the store and the target directories in place on macOS.
-- `crates/kiln-test`, `kiln-fence` and `kiln-seccomp` run and cache tests. `crates/kiln-spec` starts speculative pre-runs.
-- `crates/kiln-facts` and `crates/kiln-rx` answer `kiln q`. `kiln-rx` is its own Cargo workspace, because it needs `rustc-dev`.
+- `crates/chugun-rustc` is the rustc and Cargo adapter: argument policy, keys, publish gates and the wrapper entry point.
+- `crates/chugun-action` is the compiler-agnostic action cache: records, reads, hit delivery, leases and the coordinator. `crates/chugun-store` is the content-addressed blob store.
+- `crates/chugun-watch` observes what proc macros read inside rustc, with a C library that chugun inserts on macOS.
+- `crates/chugun-gc` collects the store, also by itself after a build. `crates/chugun-sweep` removes superseded units from target directories.
+- `crates/chugun-compact` compresses the store and the target directories in place on macOS.
+- `crates/chugun-test`, `chugun-fence` and `chugun-seccomp` run and cache tests. `crates/chugun-spec` starts speculative pre-runs.
+- `crates/chugun-facts` and `crates/chugun-rx` answer `chugun q`. `chugun-rx` is its own Cargo workspace, because it needs `rustc-dev`.
 - `docs/WRAPPER.md` is the entry point to the design. `docs/VERIFICATION.md` lists each critical property and its evidence.
 
 Research and the approved plan are in `~/PfauLabs/rust-compile-research/` (`research/`, `PLAN.md`). This directory is not in the repository and can be absent on a machine.
@@ -21,16 +21,16 @@ Research and the approved plan are in `~/PfauLabs/rust-compile-research/` (`rese
 
 - **Fail-open**: any wrapper error must fall back to plain rustc.
 - **A false hit is worse than a miss**: do not weaken a check to get more hits.
-- **Specs move with the code**: a critical component gets its spec or proof with the code, from the start. A change to a critical component updates its spec or proof in the same commit. `verification/guard.sh` fails the commit when a path in `verification/critical.txt` changes without one of its artifacts. Set `KILN_SPEC_UNCHANGED=1` only when the change keeps every modelled property, and give the reason in the commit message.
+- **Specs move with the code**: a critical component gets its spec or proof with the code, from the start. A change to a critical component updates its spec or proof in the same commit. `verification/guard.sh` fails the commit when a path in `verification/critical.txt` changes without one of its artifacts. Set `CHUGUN_SPEC_UNCHANGED=1` only when the change keeps every modelled property, and give the reason in the commit message.
 - **Production mcrs is off limits**: never touch the production mcrs repo or its worktrees. Use the lab clone `~/PfauLabs/rust-compile-research/lab/mcrs`.
 
 ## Coding Rules
 
-- `unsafe_code = "forbid"` outside `kiln-seccomp`, and `clippy::pedantic` with warnings denied.
+- `unsafe_code = "forbid"` outside `chugun-seccomp`, and `clippy::pedantic` with warnings denied.
 - Do not add `#[allow]`. Add one only with a written reason that the user approved.
 - Do not use a `korsai` baseline, a `korsai-ignore` comment or an ignore list. `verification/structure.sh` fails on each. Fix the finding.
 - Code cannot panic. Do not index, slice or `expect`: take a value apart with a pattern, `split_once` or an iterator, or return the failure.
-- Do not drop an error. Return it, or tell the user or the log of the store. Only an absent file can count as an empty one (`kiln_action::files`).
+- Do not drop an error. Return it, or tell the user or the log of the store. Only an absent file can count as an empty one (`chugun_action::files`).
 - Write no code comments unless the WHY is non-obvious.
 - Add no stub code and no placeholder modules. Add code when a milestone needs it.
 - Write docs in English per ASD-STE100.
@@ -53,7 +53,7 @@ The gate needs these tools:
 
 - `just`, `korsai` 0.18.1, `cargo-nextest`, and `cargo-kani` (the command is `cargo kani`).
 - `tlc` (TLA+ tools 1.8.0) and `sany` on `PATH`. They are global tools, not part of this repository.
-- The component `rustc-dev` on the pinned toolchain and on `nightly-2026-09-02`, for `kiln-rx`.
+- The component `rustc-dev` on the pinned toolchain and on `nightly-2026-09-02`, for `chugun-rx`.
 
 ## Changelog
 
@@ -66,4 +66,4 @@ Do not change a version, cut a changelog heading or push a tag by hand. Only the
 1. Run `just verify-full` on `main`.
 2. Start the workflow with the version: `gh workflow run release.yml -f version=0.2.0`.
 
-The workflow cuts the changelog, sets the version, runs the tests on macOS, builds the archive and tests it. Only then it commits, tags, publishes the GitHub release and writes `Formula/kiln.rb` in `PfauLabs/homebrew-tap`. The secret `HOMEBREW_TAP_DEPLOY_KEY` is a deploy key of the tap. If only the tap step fails, run `.github/scripts/update-tap.sh` by hand.
+The workflow cuts the changelog, sets the version, runs the tests on macOS, builds the archive and tests it. Only then it commits, tags, publishes the GitHub release and writes `Formula/chugun.rb` in `PfauLabs/homebrew-tap`. The secret `HOMEBREW_TAP_DEPLOY_KEY` is a deploy key of the tap. If only the tap step fails, run `.github/scripts/update-tap.sh` by hand.

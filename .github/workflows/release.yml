@@ -1,7 +1,7 @@
 name: Release
 
 # Start it by hand with the version. It commits the changelog and the version, tags the commit,
-# publishes the archive and updates the Homebrew tap. Nothing is pushed before the tests and `kiln doctor` pass.
+# publishes the archive and updates the Homebrew tap. Nothing is pushed before the tests and `chugun doctor` pass.
 on:
   workflow_dispatch:
     inputs:
@@ -69,10 +69,10 @@ jobs:
 
       - name: Build the archive
         run: |
-          cargo build --release --locked -p kiln
-          name="kiln-$VERSION-aarch64-apple-darwin"
+          cargo build --release --locked -p chugun
+          name="chugun-$VERSION-aarch64-apple-darwin"
           mkdir -p "dist/$name"
-          cp target/release/kiln README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cp target/release/chugun README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           cd dist
           tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" | tee SHA256SUMS.txt
@@ -81,13 +81,13 @@ jobs:
       - name: Test the archive
         run: |
           mkdir "$RUNNER_TEMP/bin"
-          tar -xzf "dist/kiln-$VERSION-aarch64-apple-darwin.tar.gz" -C "$RUNNER_TEMP"
-          ln -s "$RUNNER_TEMP/kiln-$VERSION-aarch64-apple-darwin/kiln" "$RUNNER_TEMP/bin/kiln"
+          tar -xzf "dist/chugun-$VERSION-aarch64-apple-darwin.tar.gz" -C "$RUNNER_TEMP"
+          ln -s "$RUNNER_TEMP/chugun-$VERSION-aarch64-apple-darwin/chugun" "$RUNNER_TEMP/bin/chugun"
           export PATH="$RUNNER_TEMP/bin:$PATH"
-          test "$(kiln --version)" = "kiln $VERSION"
-          kiln init
-          kiln doctor
-          kiln init --remove
+          test "$(chugun --version)" = "chugun $VERSION"
+          chugun init
+          chugun doctor
+          chugun init --remove
 
       - name: Commit and tag
         run: |
@@ -109,5 +109,5 @@ jobs:
 
       - name: Install from the tap
         run: |
-          brew install PfauLabs/tap/kiln
-          brew test PfauLabs/tap/kiln
+          brew install PfauLabs/tap/chugun
+          brew test PfauLabs/tap/chugun

@@ -1,32 +1,32 @@
 # Store collection
 
-`kiln gc` deletes records and blobs that nothing holds. The model of the protocol is `verification/tla/StoreGc.tla`. See `docs/VERIFICATION.md`.
+`chugun gc` deletes records and blobs that nothing holds. The model of the protocol is `verification/tla/StoreGc.tla`. See `docs/VERIFICATION.md`.
 
 ## Command
 
-- `kiln gc` prints a report and deletes nothing.
-- `kiln gc --delete --yes` deletes.
+- `chugun gc` prints a report and deletes nothing.
+- `chugun gc --delete --yes` deletes.
 - `--json` prints the report as JSON.
 
 The report shows apparent and physical bytes of the store before and after, and the bytes of each deleted blob kind (`exe`, `rlib`, `rmeta`, `obj`, `diagnostics`, `orphan`). Physical bytes are `st_blocks` times 512. A worktree file that clones a deleted blob keeps the extents alive, so the physical gain can be lower than the report.
 
 ## Collection by itself
 
-After a compile, the wrapper reads the time of `<store>/coord/gc.stamp`. When it is one hour old, the wrapper sets it to now and starts `kiln gc --auto` in the background. A new store waits one hour. The collection writes one line `collected label=gc blobs=<n> bytes=<n>` to the log of the store, or the reason why it failed.
+After a compile, the wrapper reads the time of `<store>/coord/gc.stamp`. When it is one hour old, the wrapper sets it to now and starts `chugun gc --auto` in the background. A new store waits one hour. The collection writes one line `collected label=gc blobs=<n> bytes=<n>` to the log of the store, or the reason why it failed.
 
 A collection holds the store lock, so a build waits for it. The collection of a store with 288 records takes 0.05 s.
 
 ## Settings
 
-The file is `$XDG_CONFIG_HOME/kiln/config.toml`, or `~/.config/kiln/config.toml`. `KILN_CONFIG` names another file. Each field is optional.
+The file is `$XDG_CONFIG_HOME/chugun/config.toml`, or `~/.config/chugun/config.toml`. `CHUGUN_CONFIG` names another file. Each field is optional.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `auto` | `true` | Work in the background after builds. `false` stops the collection and the compression. |
 | `compress` | `true` | Compress the store and the target directories in the background, see `docs/COMPACT.md`. |
 | `keep_days` | `3` | Days that a record stays after its last use, or after an edit replaced it. |
-| `cap_gb` | `100` | The size limit of the store in GiB. `KILN_STORE_CAP_GB` replaces it. |
-| `floor_gb` | `20` | The free space of the volume in GiB. `KILN_STORE_FLOOR_GB` replaces it. |
+| `cap_gb` | `100` | The size limit of the store in GiB. `CHUGUN_STORE_CAP_GB` replaces it. |
+| `floor_gb` | `20` | The free space of the volume in GiB. `CHUGUN_STORE_FLOOR_GB` replaces it. |
 
 An unknown field or a bad value is an error, and nothing is collected.
 
@@ -34,11 +34,11 @@ An unknown field or a bad value is an error, and nothing is collected.
 
 - A manifest is one file per target directory in `<store>/targets/`. A target directory is the nearest directory with the file `CACHEDIR.TAG` of Cargo.
 - After a hit or a publish, the wrapper appends a line with the time, the `K2` of the record, and the dep-info file of the unit. A unit that stays out of the store, such as an edit of an incremental unit, gets a line without a record.
-- The last line of a unit holds its record while the dep-info file exists. So a removed worktree, `cargo clean` and `kiln sweep` release the records.
+- The last line of a unit holds its record while the dep-info file exists. So a removed worktree, `cargo clean` and `chugun sweep` release the records.
 - The line before it holds its record for `keep_days` after the change. A switch back to the earlier source then hits. An executable that a newer record of its group replaces goes at once, because no other compile reads it.
 - A collection drops the lines that hold nothing any more.
 - A lease is a live session lease of the coordinator (`docs/COORDINATOR.md`). A leased key is always held. The lease ends after the manifest line is written.
-- A session can also lease a path with `Lease::hold_path`. A collection and `kiln sweep --delete` leave a leased path, and everything under it, alone.
+- A session can also lease a path with `Lease::hold_path`. A collection and `chugun sweep --delete` leave a leased path, and everything under it, alone.
 
 ## Cap and eviction
 
@@ -62,7 +62,7 @@ Physical bytes of a blob count in full, also when a worktree file clones it. So 
 
 ## Facts about files
 
-`<store>/lineage/` and `<store>/statcache/` hold facts about files outside the store. A collection removes an entry 30 days after kiln wrote it, but not the lineage of a library that a record delivers. A lost entry costs a new read of the file, or a key that shares less.
+`<store>/lineage/` and `<store>/statcache/` hold facts about files outside the store. A collection removes an entry 30 days after chugun wrote it, but not the lineage of a library that a record delivers. A lost entry costs a new read of the file, or a key that shares less.
 
 ## Files that are not records
 
@@ -100,7 +100,7 @@ The report counts the removed directories as kind `exec`.
 
 ## Trace log
 
-With `KILN_TRACE=<file>`, a collection writes these lines.
+With `CHUGUN_TRACE=<file>`, a collection writes these lines.
 
 | Event | Meaning |
 |---|---|
@@ -126,4 +126,4 @@ With `KILN_TRACE=<file>`, a collection writes these lines.
 
 ## Target directories
 
-`kiln sweep <target-dir>...` reports the superseded units of target directories, and `--delete` removes them. It never runs by itself, because a target directory can hold files that Cargo did not make. It reads both layouts of Cargo: `build/<package>/<hash>/`, and the older `.fingerprint/<package>-<hash>/` with the outputs in `deps`, `examples` and `build`. The incremental state that kiln keeps for a unit goes with the unit. A state whose unit is gone goes too. The state directories that rustc names itself stay, because their names do not tell the unit. A state that kiln cloned from another target directory is a state of the unit like any other. The store holds no incremental state, and a target directory that gave a state does not have to stay.
+`chugun sweep <target-dir>...` reports the superseded units of target directories, and `--delete` removes them. It never runs by itself, because a target directory can hold files that Cargo did not make. It reads both layouts of Cargo: `build/<package>/<hash>/`, and the older `.fingerprint/<package>-<hash>/` with the outputs in `deps`, `examples` and `build`. The incremental state that chugun keeps for a unit goes with the unit. A state whose unit is gone goes too. The state directories that rustc names itself stay, because their names do not tell the unit. A state that chugun cloned from another target directory is a state of the unit like any other. The store holds no incremental state, and a target directory that gave a state does not have to stay.

@@ -34,14 +34,14 @@ The owner writes no failure record. A waiter that gets the flight lock after a f
 
 ## Slots
 
-- The slot count is `KILN_SLOTS`. The default is the available parallelism, which is also the default job count of Cargo. With fewer slots than Cargo jobs, a compile waits for a slot where plain Cargo runs it.
+- The slot count is `CHUGUN_SLOTS`. The default is the available parallelism, which is also the default job count of Cargo. With fewer slots than Cargo jobs, a compile waits for a slot where plain Cargo runs it.
 - A process tries each slot with a non-blocking lock, starting at its pid modulo the count. If all slots are busy, it sleeps 20 ms and tries again.
 - Cargo's jobserver still limits one Cargo process. Slots limit the sum over all processes.
-- Processes with different `KILN_SLOTS` values use the first N slot files each. The limit of the machine is then the largest value in use.
+- Processes with different `CHUGUN_SLOTS` values use the first N slot files each. The limit of the machine is then the largest value in use.
 
 ## Memory admission
 
-Before a slot, the wrapper asks the system for the memory that it can hand out without paging. On macOS, the wrapper runs `vm_stat` and adds free, inactive, speculative and purgeable pages. On Linux, the wrapper reads `MemAvailable` from `/proc/meminfo`. Each cgroup v2 level above the process that sets `memory.max` lowers the answer to `memory.max` minus `memory.current`. The processes of one store share the answer in `coord/memory` for 250 ms, because a spawn of `vm_stat` takes 3 to 40 ms on a loaded machine. A stale answer only moves the gate in time, and the model lets the gate pass at any time. If the sum is below `KILN_MIN_FREE_MB` (default 2048) and another compile holds a slot, the wrapper sleeps 500 ms and checks again. If no other compile runs, or the system gives no answer, the wrapper continues. The wait never lasts forever.
+Before a slot, the wrapper asks the system for the memory that it can hand out without paging. On macOS, the wrapper runs `vm_stat` and adds free, inactive, speculative and purgeable pages. On Linux, the wrapper reads `MemAvailable` from `/proc/meminfo`. Each cgroup v2 level above the process that sets `memory.max` lowers the answer to `memory.max` minus `memory.current`. The processes of one store share the answer in `coord/memory` for 250 ms, because a spawn of `vm_stat` takes 3 to 40 ms on a loaded machine. A stale answer only moves the gate in time, and the model lets the gate pass at any time. If the sum is below `CHUGUN_MIN_FREE_MB` (default 2048) and another compile holds a slot, the wrapper sleeps 500 ms and checks again. If no other compile runs, or the system gives no answer, the wrapper continues. The wait never lasts forever.
 
 The check uses system-wide free memory. Per-process footprint accounting (`ri_phys_footprint`) needs unsafe code and is not built.
 
@@ -51,11 +51,11 @@ The owner holds an exclusive lock on `coord/flight/<xx>/<rest>.live`. The wrappe
 
 The slot works the same way. Just before rustc starts, the wrapper makes a copy of the slot descriptor and clears its close-on-exec flag, with the safe `rustix` call `fcntl_setfd`. `Command` cannot pass an extra descriptor without unsafe code. The child inherits the copy, and the wrapper closes its copy at once after the spawn, so no later child gets the slot. The slot stays held until rustc and its children exit, also when the wrapper dies first. A killed wrapper then cannot raise the number of rustc processes above N.
 
-Residual risk: a process that is not kiln, for example another Cargo run on the same output directory, is not excluded. Cargo holds its own build lock against that case.
+Residual risk: a process that is not chugun, for example another Cargo run on the same output directory, is not excluded. Cargo holds its own build lock against that case.
 
 ## Counters
 
-`stats/events` has one line per event: `hit`, `miss`, or `<kind>-wait <ms>` where kind is `flight`, `slot`, `memory` or `orphan`. A writer appends one line with one write call and takes no lock. A total is the count or the sum of the lines. Two logs merge by concatenation, so the merge is a join. `kiln status` prints the totals, the fallback reasons, the busy slots now, and the number of live sessions. It removes lease files of dead sessions.
+`stats/events` has one line per event: `hit`, `miss`, or `<kind>-wait <ms>` where kind is `flight`, `slot`, `memory` or `orphan`. A writer appends one line with one write call and takes no lock. A total is the count or the sum of the lines. Two logs merge by concatenation, so the merge is a join. `chugun status` prints the totals, the fallback reasons, the busy slots now, and the number of live sessions. It removes lease files of dead sessions.
 
 ## Test map
 
@@ -81,13 +81,13 @@ The trace of each test above is checked against the model. See `docs/VERIFICATIO
 ## Design notes
 
 - The wrapper is the runner. Nobody probes the interest lock exclusively, so it has no effect now.
-- No staging directory is used for the flight. Staging changes the output path that rustc sees, and path-neutral bytes are not proven for every output kind. kiln keeps the output directory and excludes an orphan with the live lock instead. See "Orphans".
+- No staging directory is used for the flight. Staging changes the output path that rustc sees, and path-neutral bytes are not proven for every output kind. chugun keeps the output directory and excludes an orphan with the live lock instead. See "Orphans".
 - Slots wait by polling, not by a blocking lock. A blocking lock on one slot file cannot wait for any of N files.
 - The wrapper takes a lease. Store collection (`docs/STORE_GC.md`) is the only reader of leases. The wrapper creates the lease under the shared store lock.
 
 ## Trace log
 
-`KILN_TRACE=<file>` makes the wrapper append one line per coordinator step to the file: `<pid> <event>`. Without the variable no event is formatted or written. Each line is one write call on a file opened for append. A step writes its line after it took effect.
+`CHUGUN_TRACE=<file>` makes the wrapper append one line per coordinator step to the file: `<pid> <event>`. Without the variable no event is formatted or written. Each line is one write call on a file opened for append. A step writes its line after it took effect.
 
 | Event | Step |
 |---|---|
@@ -104,7 +104,7 @@ The trace of each test above is checked against the model. See `docs/VERIFICATIO
 | `publish` | The record is under its final name. |
 | `release` | The slot and the flight lock are released. |
 
-With `KILN_TRACE_DIR=<dir>`, `crates/kiln/tests/coordinator.rs` gives each test its own log, `<dir>/<test name>.log`. `verification/tla/trace.sh` checks the logs against the model.
+With `CHUGUN_TRACE_DIR=<dir>`, `crates/chugun/tests/coordinator.rs` gives each test its own log, `<dir>/<test name>.log`. `verification/tla/trace.sh` checks the logs against the model.
 
 ## Fair acquisition
 

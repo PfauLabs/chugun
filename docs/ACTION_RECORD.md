@@ -16,7 +16,7 @@ One `K1` can have several records. A reader tries them newest first. The first p
 | `k1` | hex | Digest of the declared inputs. |
 | `k2` | hex | Digest of `k1` and the `reads` array. |
 | `tool` | string | First line of `rustc -vV`. For people only. |
-| `kind` | string | Action kind with the producer identity, `rustc-compile/<32 hex digits>`. The build script hashes the key-relevant adapter sources (`kiln-rustc/build/identity.rs` lists them). Every key preimage starts with it. A change of a listed source gives new keys. Other files do not change it. |
+| `kind` | string | Action kind with the producer identity, `rustc-compile/<32 hex digits>`. The build script hashes the key-relevant adapter sources (`chugun-rustc/build/identity.rs` lists them). Every key preimage starts with it. A change of a listed source gives new keys. Other files do not change it. |
 | `crate` | string | Crate name. For people only. |
 | `reads` | array | Facts that a consumer must check. |
 | `outputs` | array | Files that a hit writes to `--out-dir`. |
@@ -52,7 +52,7 @@ A changed input or an existing probed path at publish time stops the publish. Se
 
 `K1` is the SHA-256 of the action kind and a sequence of fields. Each field is the tag length, the tag, the value length and the value. The lengths are 8-byte little-endian integers. The framing makes one sequence decode in one way only.
 
-An `--extern` input has two fields, `extern-prefix` (for example `noprelude:`, or empty) and `extern` (the crate name). A prefix and a name cannot move bytes into each other. An executable adds the `link-identity` field. Its digest covers the value of `LIBRARY_PATH` when it is set with absolute entries. `kiln-rustc/src/key.rs` lists all fields in order.
+An `--extern` input has two fields, `extern-prefix` (for example `noprelude:`, or empty) and `extern` (the crate name). A prefix and a name cannot move bytes into each other. An executable adds the `link-identity` field. Its digest covers the value of `LIBRARY_PATH` when it is set with absolute entries. `chugun-rustc/src/key.rs` lists all fields in order.
 
 ## Outputs
 
@@ -77,5 +77,5 @@ A failed run is never stored, so a record has no exit status.
 <store>/statcache/                         stat fingerprint to digest cache
 <store>/probe/                             rustc probe results
 <store>/hmac.key                           key for environment digests
-<store>/kiln.log                           decision log
+<store>/chugun.log                           decision log
 ```

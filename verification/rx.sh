@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds kiln-rx on both pinned toolchains and runs the O-index oracle. docs/KILN_RX.md describes it.
+# Builds chugun-rx on both pinned toolchains and runs the O-index oracle. docs/CHUGUN_RX.md describes it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -22,7 +22,7 @@ done
 
 build() {
   local tc=$1 dir=$2
-  (cd crates/kiln-rx &&
+  (cd crates/chugun-rx &&
     cargo "+$tc" fmt --check &&
     cargo "+$tc" clippy --all-targets --locked --target-dir "$dir" -- -D warnings &&
     cargo "+$tc" test --locked --target-dir "$dir")
@@ -32,11 +32,11 @@ build "$stable" target
 build "$nightly" target-nightly
 
 cd "$root"
-KILN_RX=$root/crates/kiln-rx/target/debug/kiln-rx cargo test --locked -p kiln --test oindex -- --ignored
+CHUGUN_RX=$root/crates/chugun-rx/target/debug/chugun-rx cargo test --locked -p chugun --test oindex -- --ignored
 if [ "$tier" = full ]; then
-  KILN_RX=$root/crates/kiln-rx/target-nightly/debug/kiln-rx KILN_RX_TOOLCHAIN=$nightly \
-    cargo test --locked -p kiln --test oindex -- --ignored
+  CHUGUN_RX=$root/crates/chugun-rx/target-nightly/debug/chugun-rx CHUGUN_RX_TOOLCHAIN=$nightly \
+    cargo test --locked -p chugun --test oindex -- --ignored
 else
-  KILN_RX=$root/crates/kiln-rx/target-nightly/debug/kiln-rx KILN_RX_TOOLCHAIN=$nightly \
-    cargo test --locked -p kiln --test oindex -- --ignored answers_equal_rustc_facts_on_the_tgrs_sample known_answers
+  CHUGUN_RX=$root/crates/chugun-rx/target-nightly/debug/chugun-rx CHUGUN_RX_TOOLCHAIN=$nightly \
+    cargo test --locked -p chugun --test oindex -- --ignored answers_equal_rustc_facts_on_the_tgrs_sample known_answers
 fi

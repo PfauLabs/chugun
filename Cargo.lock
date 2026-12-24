@@ -51,6 +51,164 @@ dependencies = [
 ]
 
 [[package]]
+name = "chugun"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "chugun-compact",
+ "chugun-facts",
+ "chugun-gc",
+ "chugun-rustc",
+ "chugun-spec",
+ "chugun-store",
+ "chugun-sweep",
+ "chugun-test",
+ "serde_json",
+ "tempfile",
+ "toml_edit",
+]
+
+[[package]]
+name = "chugun-action"
+version = "0.1.0"
+dependencies = [
+ "chugun-store",
+ "hmac",
+ "memchr",
+ "proptest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "chugun-compact"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "chugun-store",
+ "chugun-sweep",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
+name = "chugun-facts"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "chugun-store",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "chugun-fence"
+version = "0.1.0"
+dependencies = [
+ "chugun-seccomp",
+ "proptest",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "chugun-gc"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "chugun-compact",
+ "chugun-store",
+ "proptest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "chugun-rustc"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "chugun-fence",
+ "chugun-store",
+ "chugun-watch",
+ "memchr",
+ "proptest",
+ "ra-ap-rustc_lexer",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "chugun-seccomp"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "chugun-spec"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "proptest",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
+name = "chugun-store"
+version = "0.1.0"
+dependencies = [
+ "reflink-copy",
+ "rustix",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "chugun-sweep"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "proptest",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "chugun-test"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "chugun-fence",
+ "chugun-store",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "chugun-watch"
+version = "0.1.0"
+dependencies = [
+ "chugun-action",
+ "tempfile",
+]
+
+[[package]]
 name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -175,164 +333,6 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
-
-[[package]]
-name = "kiln"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "kiln-compact",
- "kiln-facts",
- "kiln-gc",
- "kiln-rustc",
- "kiln-spec",
- "kiln-store",
- "kiln-sweep",
- "kiln-test",
- "serde_json",
- "tempfile",
- "toml_edit",
-]
-
-[[package]]
-name = "kiln-action"
-version = "0.1.0"
-dependencies = [
- "hmac",
- "kiln-store",
- "memchr",
- "proptest",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
-name = "kiln-compact"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "kiln-store",
- "kiln-sweep",
- "rustix",
- "tempfile",
-]
-
-[[package]]
-name = "kiln-facts"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "kiln-store",
- "proptest",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "kiln-fence"
-version = "0.1.0"
-dependencies = [
- "kiln-seccomp",
- "proptest",
- "sha2",
- "tempfile",
-]
-
-[[package]]
-name = "kiln-gc"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "kiln-compact",
- "kiln-store",
- "proptest",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
-]
-
-[[package]]
-name = "kiln-rustc"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "kiln-fence",
- "kiln-store",
- "kiln-watch",
- "memchr",
- "proptest",
- "ra-ap-rustc_lexer",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml",
-]
-
-[[package]]
-name = "kiln-seccomp"
-version = "0.1.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "kiln-spec"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "proptest",
- "rustix",
- "tempfile",
-]
-
-[[package]]
-name = "kiln-store"
-version = "0.1.0"
-dependencies = [
- "reflink-copy",
- "rustix",
- "sha2",
- "tempfile",
-]
-
-[[package]]
-name = "kiln-sweep"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "proptest",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "kiln-test"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "kiln-fence",
- "kiln-store",
- "proptest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
-name = "kiln-watch"
-version = "0.1.0"
-dependencies = [
- "kiln-action",
- "tempfile",
-]
 
 [[package]]
 name = "libc"

@@ -1,22 +1,22 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="kiln: one Rust build for all your git worktrees" width="900">
+  <img src="assets/banner.jpg" alt="chugun: one Rust build for all your git worktrees" width="900">
 </p>
 
 <p align="center">
-  <a href="https://github.com/PfauLabs/kiln/actions/workflows/ci.yml"><img src="https://github.com/PfauLabs/kiln/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/macOS-Apple%20silicon-b9492b?style=flat-square" alt="macOS on Apple silicon">
-  <img src="https://img.shields.io/badge/rustc-stable%20and%20nightly-1f45a5?style=flat-square" alt="rustc stable and nightly">
-  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-2a1b15?style=flat-square" alt="MIT or Apache-2.0"></a>
+  <a href="https://github.com/PfauLabs/chugun/actions/workflows/ci.yml"><img src="https://github.com/PfauLabs/chugun/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20silicon-c9461e?style=flat-square" alt="macOS on Apple silicon">
+  <img src="https://img.shields.io/badge/rustc-stable%20and%20nightly-234b9a?style=flat-square" alt="rustc stable and nightly">
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-201c1a?style=flat-square" alt="MIT or Apache-2.0"></a>
 </p>
 
 Cargo gives every git worktree its own `target/`. Open a second worktree of helix and Cargo compiles the same crates again, then writes another 3 GB to your disk.
 
-kiln is a rustc wrapper that keeps the result of each compile in a store on your machine. The next worktree gets copy-on-write clones of those files. They take no extra space, and changing one never touches the other.
+chugun is a rustc wrapper that keeps the result of each compile in a store on your machine. The next worktree gets copy-on-write clones of those files. They take no extra space, and changing one never touches the other.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/story-dark.png">
-    <img src="assets/story-light.png" width="860" alt="Without kiln, three worktrees of helix need three compiles and 9.8 GB on disk. With kiln they need one compile and 1.1 GB: rustc runs once, the result is saved in the kiln store, compressed to about 40% of its size, and each worktree gets a clone of it.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/story-dark.gif">
+    <img src="assets/story-light.gif" width="860" alt="Without chugun, three worktrees of helix need three compiles and 9.8 GB on disk. With chugun they need one compile and 1.1 GB: rustc runs once, the result is saved in the chugun store, compressed to about 40% of its size, and each worktree gets a clone of it.">
   </picture>
 </p>
 
@@ -24,39 +24,39 @@ kiln is a rustc wrapper that keeps the result of each compile in a store on your
 
 Two fresh worktrees of one commit, `cargo test --no-run` in the first and then in the second:
 
-| Repository | Second build, Cargo | Second build, kiln | Disk, Cargo | Disk, kiln |
+| Repository | Second build, Cargo | Second build, chugun | Disk, Cargo | Disk, chugun |
 |---|---:|---:|---:|---:|
 | `BurntSushi/ripgrep` | 4.2 s | **1.0 s** | 774 MB | **166 MB** |
 | `helix-editor/helix` | 32 s | **4.1 s** | 6.5 GB | **1.1 GB** |
 | `astral-sh/uv` | 74 s | **54 s** | 18.8 GB | **5.4 GB** |
 
-Times are the median of three runs on an 18-core Apple M5 Pro with Rust 1.100.1, and a single run can be off by half. Disk is what both `target/` directories take together. For kiln it includes the store, after the background compression has run.
+Times are the median of three runs on an 18-core Apple M5 Pro with Rust 1.100.1, and a single run can be off by half. Disk is what both `target/` directories take together. For chugun it includes the store, after the background compression has run.
 
-The first build is slower with kiln, because it hashes and stores everything it compiles. helix took 33 s where plain Cargo took 27 s, and uv took 95 s against 75 s.
+The first build is slower with chugun, because it hashes and stores everything it compiles. helix took 33 s where plain Cargo took 27 s, and uv took 95 s against 75 s.
 
 ## Install
 
 On a Mac with Apple silicon:
 
 ```bash
-brew install PfauLabs/tap/kiln
-kiln init
+brew install PfauLabs/tap/chugun
+chugun init
 ```
 
-Anywhere else, build it with Rust 1.100 or later and then run `kiln init`:
+Anywhere else, build it with Rust 1.100 or later and then run `chugun init`:
 
 ```bash
-cargo install --locked --git https://github.com/PfauLabs/kiln kiln
+cargo install --locked --git https://github.com/PfauLabs/chugun chugun
 ```
 
-`kiln init` sets `build.rustc-wrapper` in your Cargo config. It stops if another wrapper such as sccache is already there. `kiln init --remove` takes the setting out again. Do that before you uninstall kiln, or Cargo will look for a wrapper that is gone.
+`chugun init` sets `build.rustc-wrapper` in your Cargo config. It stops if another wrapper such as sccache is already there. `chugun init --remove` takes the setting out again. Do that before you uninstall chugun, or Cargo will look for a wrapper that is gone.
 
 To see whether it works on your machine, let it build a small test project in two directories:
 
 ```console
-$ kiln doctor
-wrapper: /opt/homebrew/bin/kiln, from /Users/you/.cargo/config.toml
-store: /Users/you/Library/Caches/kiln
+$ chugun doctor
+wrapper: /opt/homebrew/bin/chugun, from /Users/you/.cargo/config.toml
+store: /Users/you/Library/Caches/chugun
 test build: the second directory got every unit from the store
 ```
 
@@ -66,12 +66,12 @@ Your `cargo` commands stay the same.
 
 You don't have to turn incremental compilation off. The first compile of a crate goes to the store. Once you edit the crate, rustc works incrementally inside your worktree and the store doesn't grow with every save.
 
-The first edit in a new worktree is the slow one, since rustc has no incremental data there yet. On nightly 1.98 or later kiln copies that data from another worktree. In [korsai](https://github.com/PfauLabs/korsai) this cut the first edit from 8.3 s to 2.5 s. On stable you still wait for one full compile of the crate.
+The first edit in a new worktree is the slow one, since rustc has no incremental data there yet. On nightly 1.98 or later chugun copies that data from another worktree. In [korsai](https://github.com/PfauLabs/korsai) this cut the first edit from 8.3 s to 2.5 s. On stable you still wait for one full compile of the crate.
 
 ## Why did this crate compile again?
 
 ```console
-$ kiln explain globset
+$ chugun explain globset
 Last compiles of globset:
   5 s ago: miss-published
   2 s ago: hit
@@ -80,23 +80,23 @@ Last compiles of globset:
 globset-affb78ff2a81acce: 1 record
 ```
 
-Here globset was compiled and stored, then a second worktree got it from the store, and then I edited it. If the store has several versions of a crate, `explain` also shows which inputs differ between them. `kiln status` prints the totals.
+Here globset was compiled and stored, then a second worktree got it from the store, and then I edited it. If the store has several versions of a crate, `explain` also shows which inputs differ between them. `chugun status` prints the totals.
 
-## When kiln reuses a file
+## When chugun reuses a file
 
-kiln recompiles whenever it can't prove that nothing changed. It looks at the sources, the flags, the environment variables rustc read, the toolchain and every dependency.
+chugun recompiles whenever it can't prove that nothing changed. It looks at the sources, the flags, the environment variables rustc read, the toolchain and every dependency.
 
-Proc macros can read files without telling Cargo. On macOS kiln watches the system calls a macro makes while rustc runs, and checks those files and variables again before it reuses the result. If the macro looks at the clock or writes something, that crate isn't cached.
+Proc macros can read files without telling Cargo. On macOS chugun watches the system calls a macro makes while rustc runs, and checks those files and variables again before it reuses the result. If the macro looks at the clock or writes something, that crate isn't cached.
 
-If kiln itself fails, plain rustc runs. To test the cache against your own code, build with `KILN_AUDIT=1 CARGO_INCREMENTAL=0`. rustc then runs for every crate, and kiln compares its output with what the store has.
+If chugun itself fails, plain rustc runs. To test the cache against your own code, build with `CHUGUN_AUDIT=1 CARGO_INCREMENTAL=0`. rustc then runs for every crate, and chugun compares its output with what the store has.
 
 The locks and the garbage collector are modelled in TLA+. [`docs/VERIFICATION.md`](docs/VERIFICATION.md) lists each property with the test, proof or model behind it.
 
 ## Keeping the disk small
 
-After a build, at most once an hour, kiln starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS. It compresses your `target/` directories too, and programs read those files like any others. On the four projects I tried, that made them 2.4 to 2.9 times smaller. `kiln compact` does the same work right away.
+After a build, at most once an hour, chugun starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS. It compresses your `target/` directories too, and programs read those files like any others. On the four projects I tried, that made them 2.4 to 2.9 times smaller. `chugun compact` does the same work right away.
 
-To change the defaults, create `~/.config/kiln/config.toml`:
+To change the defaults, create `~/.config/chugun/config.toml`:
 
 ```toml
 keep_days = 3     # days an unused result stays
@@ -105,11 +105,11 @@ floor_gb = 20     # free space to leave on the disk
 compress = true   # false turns compression off
 ```
 
-`kiln sweep --report target` shows how much space outdated build files of your crates take inside `target/`. Add `--delete` in place of `--report` to remove them.
+`chugun sweep --report target` shows how much space outdated build files of your crates take inside `target/`. Add `--delete` in place of `--report` to remove them.
 
 ## Limits
 
-kiln is young and mostly used on macOS. On Linux it caches libraries and `cargo check`, but links executables every time and compresses nothing. It can't watch macros there, so it only caches crates whose macros pass a source check or are on a reviewed list. ext4 has no clones, so copies take real space. Windows isn't supported.
+chugun is young and mostly used on macOS. On Linux it caches libraries and `cargo check`, but links executables every time and compresses nothing. It can't watch macros there, so it only caches crates whose macros pass a source check or are on a reviewed list. ext4 has no clones, so copies take real space. Windows isn't supported.
 
 The cache is local. To share builds between machines or with CI, use sccache.
 
@@ -117,16 +117,16 @@ Build scripts run again in every worktree, together with any C code they compile
 
 Builds with LTO or `target-cpu=native` are not cached.
 
-If you only ever work in one checkout, you'll notice kiln after `cargo clean` or when you switch back to an old branch, and hardly at all otherwise.
+If you only ever work in one checkout, you'll notice chugun after `cargo clean` or when you switch back to an old branch, and hardly at all otherwise.
 
 ## More commands
 
-`kiln help` lists everything. Two that are easy to miss:
+`chugun help` lists everything. Two that are easy to miss:
 
-- `kiln test` runs nextest and can replay results of tests whose inputs didn't change. The replay is off by default and needs macOS 27, see [`docs/TEST_CACHE.md`](docs/TEST_CACHE.md).
-- `kiln q def src/lib.rs:10:5` and `kiln q refs` answer "where is this defined" and "who uses it" from the compiler's own data. Both need the extra `kiln-rx` binary, see [`docs/KILN_RX.md`](docs/KILN_RX.md).
+- `chugun test` runs nextest and can replay results of tests whose inputs didn't change. The replay is off by default and needs macOS 27, see [`docs/TEST_CACHE.md`](docs/TEST_CACHE.md).
+- `chugun q def src/lib.rs:10:5` and `chugun q refs` answer "where is this defined" and "who uses it" from the compiler's own data. Both need the extra `chugun-rx` binary, see [`docs/CHUGUN_RX.md`](docs/CHUGUN_RX.md).
 
-## Working on kiln
+## Working on chugun
 
 ```bash
 just hooks   # once per clone

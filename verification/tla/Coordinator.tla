@@ -1,7 +1,7 @@
 ---- MODULE Coordinator ----
 (***************************************************************************)
-(* The kiln build coordinator as built: crates/kiln-action/src/coord and   *)
-(* the call order in crates/kiln-rustc/src/wrapper.rs. docs/COORDINATOR.md *)
+(* The chugun build coordinator as built: crates/chugun-action/src/coord and   *)
+(* the call order in crates/chugun-rustc/src/wrapper.rs. docs/COORDINATOR.md *)
 (* describes the protocol. docs/VERIFICATION.md maps each property to the  *)
 (* code.                                                                   *)
 (*                                                                         *)
@@ -13,7 +13,7 @@
 (* Each Boolean switch turns one guard of the code on. A mutant cfg turns  *)
 (* one switch off, and TLC must find a violation.                          *)
 (*                                                                         *)
-(* With Logged = TRUE, each step that the code reports in its KILN_TRACE   *)
+(* With Logged = TRUE, each step that the code reports in its CHUGUN_TRACE   *)
 (* log puts the event in pend[p]. A separate Log step emits it. The code   *)
 (* writes the line after the operation, so other processes can act in     *)
 (* between. TraceSpec.tla matches Log steps against a recorded log.        *)

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/kiln", "crates/kiln-gc", "crates/kiln-compact", "crates/kiln-store", "crates/kiln-action", "crates/kiln-rustc", "crates/kiln-sweep", "crates/kiln-spec", "crates/kiln-fence", "crates/kiln-seccomp", "crates/kiln-test", "crates/kiln-facts", "crates/kiln-watch"]
-exclude = ["crates/kiln-rx"]
+members = ["crates/chugun", "crates/chugun-gc", "crates/chugun-compact", "crates/chugun-store", "crates/chugun-action", "crates/chugun-rustc", "crates/chugun-sweep", "crates/chugun-spec", "crates/chugun-fence", "crates/chugun-seccomp", "crates/chugun-test", "crates/chugun-facts", "crates/chugun-watch"]
+exclude = ["crates/chugun-rx"]
 
 [workspace.package]
 version = "0.1.0"

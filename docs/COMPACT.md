@@ -1,6 +1,6 @@
 # Compression
 
-`kiln compact` compresses the store and the target directories that kiln knows, in place, with the compression of APFS. The size of a file, its bytes, its mode and its modification time stay the same. An access control list on a file is lost. A build and each program read the plain bytes. On another system than macOS the command does nothing.
+`chugun compact` compresses the store and the target directories that chugun knows, in place, with the compression of APFS. The size of a file, its bytes, its mode and its modification time stay the same. An access control list on a file is lost. A build and each program read the plain bytes. On another system than macOS the command does nothing.
 
 A clone of a compressed file shares its space, so a hit from a compressed object gives a compressed file and takes no space of its own.
 
@@ -11,7 +11,7 @@ The background process that collects the store (`docs/STORE_GC.md`) also compres
 ## What it changes
 
 - Each object of the store with at least 16 KiB.
-- Each such file that rustc made in `build`, `deps`, `examples` and `incremental` of a profile directory in which kiln served a unit.
+- Each such file that rustc made in `build`, `deps`, `examples` and `incremental` of a profile directory in which chugun served a unit.
 - A program at the top of the profile, when it has the bytes of a file in those directories.
 
 These files stay as they are:
@@ -27,7 +27,7 @@ A file that came from the store becomes a clone of the object, and waits while t
 ## Rules
 
 1. `ditto` makes the compressed copy from a clone, in a private directory in the store. In the target directory, the private directory made `cargo clean` fail.
-2. kiln compares all bytes of the copy with the file. A copy with one other byte is not used.
+2. chugun compares all bytes of the copy with the file. A copy with one other byte is not used.
 3. The copy gets the mode and the modification time of the file, and goes to the disk before it takes a name.
 4. The rename happens under the lock of the profile that Cargo holds for a whole build, and only when the file has the same fingerprint (device, inode, size, mtime, ctime) as before the copy. A profile in use, or a path with a lease, is left alone. The listing of the profile also holds the lock. Rules 1 to 3 run without it, so a build does not wait for them.
 5. An object of the store is replaced under the shared store lock, so the collector cannot delete it in between, and a deleted object does not come back.
@@ -39,4 +39,4 @@ A `rm -rf` that lists a directory in the instant of a rename can miss a name and
 
 An open for writing makes APFS store the plain bytes again. For this reason a hit sets the modification time through a read-only descriptor.
 
-The change time of a replaced file is new, so kiln reads the file once more to get its digest.
+The change time of a replaced file is new, so chugun reads the file once more to get its digest.

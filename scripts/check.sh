@@ -22,13 +22,13 @@ spec_check=$!
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 korsai check .
-export KILN_TRACE_DIR=$PWD/target/kiln-traces
-export KILN_GC_TRACE_DIR=$PWD/target/kiln-gc-traces
-rm -rf "$KILN_TRACE_DIR" "$KILN_GC_TRACE_DIR"
+export CHUGUN_TRACE_DIR=$PWD/target/chugun-traces
+export CHUGUN_GC_TRACE_DIR=$PWD/target/chugun-gc-traces
+rm -rf "$CHUGUN_TRACE_DIR" "$CHUGUN_GC_TRACE_DIR"
 cargo test --workspace --locked
-cargo kani -p kiln-action --output-format terse
-cargo kani -p kiln-test --output-format terse
-cargo kani -p kiln-facts --harness kani_rows:: --output-format terse
+cargo kani -p chugun-action --output-format terse
+cargo kani -p chugun-test --output-format terse
+cargo kani -p chugun-facts --harness kani_rows:: --output-format terse
 verification/structure.sh
 verification/rx.sh
 
@@ -39,9 +39,9 @@ cat target/tla-spec.log
 
 # The trace of the 16-process test takes about a minute of TLC. verify-full.sh checks it.
 traces=()
-for log in "$KILN_TRACE_DIR"/*.log; do
+for log in "$CHUGUN_TRACE_DIR"/*.log; do
   case "$log" in */sixteen_processes_*) ;; *) traces+=("$log") ;; esac
 done
 [ "${#traces[@]}" -ge 5 ] || { echo "expected 5 coordinator traces, found ${#traces[@]}" >&2; exit 1; }
 verification/tla/trace.sh "${traces[@]}" verification/tla/traces/negative/*.log
-verification/tla/trace-gc.sh "$KILN_GC_TRACE_DIR"/*.log verification/tla/traces/gc/negative/*.log
+verification/tla/trace-gc.sh "$CHUGUN_GC_TRACE_DIR"/*.log verification/tla/traces/gc/negative/*.log

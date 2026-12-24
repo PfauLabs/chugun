@@ -1,0 +1,355 @@
+# Registry proc macros that chugun may cache through. Source: proc-macro census, tiers 1 and 3.
+# bevy_reflect_derive carries forbid_literals: see its entry.
+
+[[macro]]
+name = "asn1-rs-derive"
+version = "0.6.0"
+class = "safe"
+
+[[macro]]
+name = "asn1-rs-impl"
+version = "0.2.0"
+class = "safe"
+
+[[macro]]
+name = "assert_type_match"
+version = "0.1.1"
+class = "safe"
+
+[[macro]]
+name = "bitfield-struct"
+version = "0.12.1"
+class = "safe"
+
+[[macro]]
+name = "bytemuck_derive"
+version = "1.10.2"
+class = "safe"
+
+[[macro]]
+name = "curve25519-dalek-derive"
+version = "0.1.1"
+class = "safe"
+
+[[macro]]
+name = "derive-where"
+version = "1.7.0"
+class = "safe"
+
+[[macro]]
+name = "derive_more-impl"
+version = "2.1.1"
+class = "safe"
+
+[[macro]]
+name = "displaydoc"
+version = "0.2.5"
+class = "safe"
+
+[[macro]]
+name = "encase_derive"
+version = "0.12.1"
+class = "safe"
+
+[[macro]]
+name = "foreign-types-macros"
+version = "0.2.4"
+class = "safe"
+
+[[macro]]
+name = "futures-macro"
+version = "0.3.31"
+class = "safe"
+
+[[macro]]
+name = "logos-derive"
+version = "0.16.1"
+class = "safe"
+
+[[macro]]
+name = "mutants"
+version = "0.0.3"
+class = "safe"
+
+[[macro]]
+name = "pin-project-internal"
+version = "1.1.13"
+class = "safe"
+
+[[macro]]
+name = "rustversion"
+version = "1.0.22"
+class = "safe"
+
+[[macro]]
+name = "serde_derive"
+version = "1.0.228"
+class = "safe"
+
+[[macro]]
+name = "serde_derive"
+version = "1.0.229"
+class = "safe"
+
+[[macro]]
+name = "thiserror-impl"
+version = "1.0.69"
+class = "safe"
+
+[[macro]]
+name = "thiserror-impl"
+version = "2.0.18"
+class = "safe"
+
+[[macro]]
+name = "thiserror-impl"
+version = "2.0.21"
+class = "safe"
+
+[[macro]]
+name = "time-macros"
+version = "0.2.32"
+class = "safe"
+
+[[macro]]
+name = "tokio-macros"
+version = "2.6.0"
+class = "safe"
+
+[[macro]]
+name = "tracing-attributes"
+version = "0.1.31"
+class = "safe"
+
+[[macro]]
+name = "variadics_please"
+version = "2.0.0"
+class = "safe"
+
+[[macro]]
+name = "wesl-macros"
+version = "0.6.0"
+class = "safe"
+
+[[macro]]
+name = "windows-implement"
+version = "0.60.2"
+class = "safe"
+
+[[macro]]
+name = "windows-interface"
+version = "0.59.3"
+class = "safe"
+
+[[macro]]
+name = "yoke-derive"
+version = "0.8.1"
+class = "safe"
+
+[[macro]]
+name = "zerocopy-derive"
+version = "0.8.39"
+class = "safe"
+
+[[macro]]
+name = "zerofrom-derive"
+version = "0.1.6"
+class = "safe"
+
+[[macro]]
+name = "zerovec-derive"
+version = "0.11.2"
+class = "safe"
+
+[[macro]]
+name = "bevy_ecs_macros"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "bevy_derive"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "bevy_asset_macros"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "bevy_state_macros"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "bevy_render_macros"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "bevy_extract_macros"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "bevy_gizmos_macros"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "bevy_material_macros"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "bevy_encase_derive"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+
+[[macro]]
+name = "document-features"
+version = "0.2.12"
+class = "manifest"
+reader = "document-features@0.2.12/1"
+
+# bevy_reflect_derive reads files, an environment variable and a random UUID only with the
+# feature auto_register_static (src/impls/common.rs and src/lib.rs of 0.20.1). Without the
+# feature, the first literal is absent from the dylib at opt-level 0 and 3. The literals
+# are the registration directory name and the export name format.
+[[macro]]
+name = "bevy_reflect_derive"
+version = "0.20.1"
+class = "manifest"
+reader = "bevy_macro_utils@0.20.1/1"
+forbid_literals = ["bevy_reflect_type_registrations", "_bevy_reflect_register_"]
+
+# Reads CARGO_MANIFEST_DIR joined with its string literal argument, and nothing else.
+[[macro]]
+name = "wayland-scanner"
+version = "0.31.11"
+class = "package"
+
+# `sol!(Name, "path")` joins CARGO_MANIFEST_DIR with the path, reads the file and emits
+# `include_bytes!` of it. No other part of the expansion holds the path.
+[[macro]]
+name = "alloy-sol-macro"
+version = "1.7.3"
+class = "located"
+with = ["alloy-sol-macro-input-1.7.3", "alloy-sol-macro-expander-1.7.3"]
+
+# Base libraries. The source check of a macro skips these reviewed versions. Their only
+# APIs that name a file (`Span::file`, `Span::local_file`, `Span::source_file`) need a call
+# by name, and the check of the caller rejects that name.
+
+[[base]]
+name = "proc-macro2"
+version = "1.0.26"
+
+[[base]]
+name = "proc-macro2"
+version = "1.0.95"
+
+[[base]]
+name = "proc-macro2"
+version = "1.0.106"
+
+[[base]]
+name = "proc-macro2"
+version = "1.0.107"
+
+[[base]]
+name = "quote"
+version = "1.0.9"
+
+[[base]]
+name = "quote"
+version = "1.0.40"
+
+[[base]]
+name = "quote"
+version = "1.0.44"
+
+[[base]]
+name = "quote"
+version = "1.0.45"
+
+[[base]]
+name = "quote"
+version = "1.0.47"
+
+[[base]]
+name = "syn"
+version = "2.0.101"
+
+[[base]]
+name = "syn"
+version = "2.0.115"
+
+[[base]]
+name = "syn"
+version = "2.0.117"
+
+[[base]]
+name = "syn"
+version = "2.0.118"
+
+[[base]]
+name = "syn"
+version = "2.0.119"
+
+[[base]]
+name = "syn"
+version = "3.0.3"
+
+[[base]]
+name = "syn"
+version = "3.0.4"
+
+[[base]]
+name = "syn"
+version = "3.0.5"
+
+[[base]]
+name = "syn"
+version = "3.0.6"
+
+[[base]]
+name = "syn"
+version = "3.0.9"
+
+[[base]]
+name = "syn"
+version = "3.0.10"
+
+[[base]]
+name = "unicode-ident"
+version = "1.0.12"
+
+[[base]]
+name = "unicode-ident"
+version = "1.0.13"
+
+[[base]]
+name = "unicode-ident"
+version = "1.0.22"
+
+[[base]]
+name = "unicode-ident"
+version = "1.0.24"
+
+[[base]]
+name = "unicode-ident"
+version = "1.0.26"
+
+[[base]]
+name = "unicode-ident"
+version = "1.0.27"

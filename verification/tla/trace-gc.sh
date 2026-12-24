@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks KILN_TRACE logs of `kiln gc` against StoreGc.tla. Usage: trace-gc.sh <log>...
+# Checks CHUGUN_TRACE logs of `chugun gc` against StoreGc.tla. Usage: trace-gc.sh <log>...
 # A good log must be accepted. A log under negative/ must be rejected.
 # An empty log, a TLC error or an unexpected verdict fails the script.
 set -euo pipefail

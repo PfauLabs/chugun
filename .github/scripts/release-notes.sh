@@ -4,7 +4,7 @@
 # the compare link the changelog already records for it.
 #
 # GitHub's --generate-notes lists merged pull request titles. That says what landed but
-# not what changed for anyone installing kiln, and it appends a "New Contributors"
+# not what changed for anyone installing chugun, and it appends a "New Contributors"
 # block that is noise on a small repository. The changelog already describes the
 # change properly, so the release quotes it instead of telling a second, thinner story.
 #

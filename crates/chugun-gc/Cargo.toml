@@ -1,0 +1,23 @@
+[package]
+name = "chugun-gc"
+description = "Garbage collector for the chugun store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chugun-action = { path = "../chugun-action" }
+chugun-compact = { path = "../chugun-compact" }
+chugun-store = { path = "../chugun-store" }
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+tempfile = "3"
+
+[lints]
+workspace = true

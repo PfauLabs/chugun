@@ -1,54 +1,54 @@
 # <critical path prefix> <artifact path prefix>...
 # A staged change under a critical path needs a staged change under one of its artifacts.
-crates/kiln-action/src/coord/ verification/tla/
-crates/kiln-rustc/src/wrapper.rs verification/tla/
-crates/kiln-action/src/run.rs verification/tla/
-crates/kiln-action/src/state/record.rs verification/tla/ crates/kiln-action/src/proofs.rs
-crates/kiln-action/src/state/digest.rs crates/kiln-action/src/proofs.rs crates/kiln-rustc/src/proofs/key.rs
-crates/kiln-rustc/src/key.rs crates/kiln-rustc/src/proofs/key.rs
-crates/kiln-action/src/state/snapshot.rs crates/kiln-action/src/proofs.rs
-crates/kiln-action/src/state/roots.rs crates/kiln-action/src/proofs.rs
-crates/kiln-action/src/state/retention.rs crates/kiln-action/src/proofs.rs
-crates/kiln-action/src/hit.rs crates/kiln-action/src/proofs.rs crates/kiln-store/tests/store.rs verification/structure.sh
-crates/kiln-store/src/store.rs crates/kiln-store/tests/store.rs verification/structure.sh
-crates/kiln-rustc/src/args.rs crates/kiln-rustc/src/proofs/parsers.rs
-crates/kiln-rustc/src/depinfo.rs crates/kiln-rustc/src/proofs/parsers.rs
-crates/kiln-rustc/src/link_report.rs crates/kiln-rustc/src/proofs/parsers.rs
-crates/kiln-sweep/src/plan.rs crates/kiln-sweep/src/proofs.rs crates/kiln-sweep/proptest-regressions/
-crates/kiln-sweep/src/scan.rs crates/kiln-sweep/src/proofs.rs
-crates/kiln-sweep/src/lock.rs crates/kiln-sweep/tests/sweep.rs
-crates/kiln-sweep/src/delete.rs crates/kiln-sweep/tests/sweep.rs
-crates/kiln-sweep/src/profile.rs crates/kiln-sweep/tests/sweep.rs
-crates/kiln-rustc/src/publish.rs verification/tla/ crates/kiln-rustc/src/proofs/
-crates/kiln-gc/src/plan.rs crates/kiln-gc/src/proofs.rs verification/tla/StoreGc.tla
-crates/kiln-gc/src/collect.rs verification/tla/StoreGc.tla crates/kiln/tests/gc.rs
-crates/kiln-action/src/coord/gc.rs verification/tla/StoreGc.tla
-crates/kiln-action/src/worktree.rs verification/tla/StoreGc.tla crates/kiln/tests/gc.rs
-crates/kiln-action/src/swap.rs crates/kiln-action/src/proofs.rs
-crates/kiln-sweep/src/leases.rs crates/kiln-sweep/tests/sweep.rs
-crates/kiln-rustc/src/call/clippy.rs crates/kiln/tests/clippy.rs
-crates/kiln-rustc/src/call/spool.rs crates/kiln-rustc/src/proofs/parsers.rs
-crates/kiln-spec/src/plan.rs crates/kiln-spec/src/proofs.rs
-crates/kiln-spec/src/run.rs verification/tla/Speculation.tla
-crates/kiln-spec/src/cancel.rs verification/tla/Speculation.tla
-crates/kiln-rustc/src/call/sandbox.rs crates/kiln/tests/clippy.rs
-crates/kiln-fence/src/profile/ crates/kiln-fence/src/profile/proofs.rs crates/kiln-fence/tests/fence.rs
-crates/kiln-fence/src/run.rs crates/kiln-fence/tests/fence.rs
-crates/kiln-test/src/key.rs crates/kiln-test/src/key.rs crates/kiln/tests/testcache.rs
-crates/kiln-test/src/policy.rs crates/kiln-test/src/policy.rs crates/kiln/tests/testcache.rs
-crates/kiln-test/src/runner.rs crates/kiln/tests/testcache.rs
-crates/kiln-facts/src/codec.rs crates/kiln-facts/src/proofs.rs
-crates/kiln-facts/src/model.rs crates/kiln-facts/src/proofs.rs
-crates/kiln-facts/src/index.rs crates/kiln-facts/src/index_tests.rs
-crates/kiln-facts/src/query.rs crates/kiln/tests/oindex.rs
-crates/kiln-facts/src/session.rs crates/kiln/tests/oindex.rs
-crates/kiln-rustc/src/call/workspace.rs crates/kiln/tests/workspace_wrapper.rs
-crates/kiln-rustc/src/call/members.rs crates/kiln/tests/workspace_wrapper.rs
-crates/kiln-seccomp/src/ crates/kiln-fence/tests/seccomp.rs docs/FENCE.md
-crates/kiln-rustc/src/incremental/ crates/kiln/tests/wrapper.rs docs/VERIFICATION.md
-crates/kiln-rustc/src/path_mode.rs crates/kiln/tests/wrapper.rs crates/kiln-rustc/src/proofs/
-crates/kiln-rustc/src/lineage.rs crates/kiln/tests/wrapper.rs docs/VERIFICATION.md
-crates/kiln-rustc/src/macros/scan.rs crates/kiln-rustc/src/loader.rs crates/kiln/tests/wrapper.rs docs/ZERO_CONFIG.md
-crates/kiln-watch/src/ crates/kiln/tests/wrapper.rs crates/kiln-watch/src/imports.rs
-crates/kiln-rustc/src/macros/observe.rs crates/kiln/tests/wrapper.rs docs/VERIFICATION.md
-crates/kiln-compact/src/ crates/kiln/tests/compact.rs docs/VERIFICATION.md
+crates/chugun-action/src/coord/ verification/tla/
+crates/chugun-rustc/src/wrapper.rs verification/tla/
+crates/chugun-action/src/run.rs verification/tla/
+crates/chugun-action/src/state/record.rs verification/tla/ crates/chugun-action/src/proofs.rs
+crates/chugun-action/src/state/digest.rs crates/chugun-action/src/proofs.rs crates/chugun-rustc/src/proofs/key.rs
+crates/chugun-rustc/src/key.rs crates/chugun-rustc/src/proofs/key.rs
+crates/chugun-action/src/state/snapshot.rs crates/chugun-action/src/proofs.rs
+crates/chugun-action/src/state/roots.rs crates/chugun-action/src/proofs.rs
+crates/chugun-action/src/state/retention.rs crates/chugun-action/src/proofs.rs
+crates/chugun-action/src/hit.rs crates/chugun-action/src/proofs.rs crates/chugun-store/tests/store.rs verification/structure.sh
+crates/chugun-store/src/store.rs crates/chugun-store/tests/store.rs verification/structure.sh
+crates/chugun-rustc/src/args.rs crates/chugun-rustc/src/proofs/parsers.rs
+crates/chugun-rustc/src/depinfo.rs crates/chugun-rustc/src/proofs/parsers.rs
+crates/chugun-rustc/src/link_report.rs crates/chugun-rustc/src/proofs/parsers.rs
+crates/chugun-sweep/src/plan.rs crates/chugun-sweep/src/proofs.rs crates/chugun-sweep/proptest-regressions/
+crates/chugun-sweep/src/scan.rs crates/chugun-sweep/src/proofs.rs
+crates/chugun-sweep/src/lock.rs crates/chugun-sweep/tests/sweep.rs
+crates/chugun-sweep/src/delete.rs crates/chugun-sweep/tests/sweep.rs
+crates/chugun-sweep/src/profile.rs crates/chugun-sweep/tests/sweep.rs
+crates/chugun-rustc/src/publish.rs verification/tla/ crates/chugun-rustc/src/proofs/
+crates/chugun-gc/src/plan.rs crates/chugun-gc/src/proofs.rs verification/tla/StoreGc.tla
+crates/chugun-gc/src/collect.rs verification/tla/StoreGc.tla crates/chugun/tests/gc.rs
+crates/chugun-action/src/coord/gc.rs verification/tla/StoreGc.tla
+crates/chugun-action/src/worktree.rs verification/tla/StoreGc.tla crates/chugun/tests/gc.rs
+crates/chugun-action/src/swap.rs crates/chugun-action/src/proofs.rs
+crates/chugun-sweep/src/leases.rs crates/chugun-sweep/tests/sweep.rs
+crates/chugun-rustc/src/call/clippy.rs crates/chugun/tests/clippy.rs
+crates/chugun-rustc/src/call/spool.rs crates/chugun-rustc/src/proofs/parsers.rs
+crates/chugun-spec/src/plan.rs crates/chugun-spec/src/proofs.rs
+crates/chugun-spec/src/run.rs verification/tla/Speculation.tla
+crates/chugun-spec/src/cancel.rs verification/tla/Speculation.tla
+crates/chugun-rustc/src/call/sandbox.rs crates/chugun/tests/clippy.rs
+crates/chugun-fence/src/profile/ crates/chugun-fence/src/profile/proofs.rs crates/chugun-fence/tests/fence.rs
+crates/chugun-fence/src/run.rs crates/chugun-fence/tests/fence.rs
+crates/chugun-test/src/key.rs crates/chugun-test/src/key.rs crates/chugun/tests/testcache.rs
+crates/chugun-test/src/policy.rs crates/chugun-test/src/policy.rs crates/chugun/tests/testcache.rs
+crates/chugun-test/src/runner.rs crates/chugun/tests/testcache.rs
+crates/chugun-facts/src/codec.rs crates/chugun-facts/src/proofs.rs
+crates/chugun-facts/src/model.rs crates/chugun-facts/src/proofs.rs
+crates/chugun-facts/src/index.rs crates/chugun-facts/src/index_tests.rs
+crates/chugun-facts/src/query.rs crates/chugun/tests/oindex.rs
+crates/chugun-facts/src/session.rs crates/chugun/tests/oindex.rs
+crates/chugun-rustc/src/call/workspace.rs crates/chugun/tests/workspace_wrapper.rs
+crates/chugun-rustc/src/call/members.rs crates/chugun/tests/workspace_wrapper.rs
+crates/chugun-seccomp/src/ crates/chugun-fence/tests/seccomp.rs docs/FENCE.md
+crates/chugun-rustc/src/incremental/ crates/chugun/tests/wrapper.rs docs/VERIFICATION.md
+crates/chugun-rustc/src/path_mode.rs crates/chugun/tests/wrapper.rs crates/chugun-rustc/src/proofs/
+crates/chugun-rustc/src/lineage.rs crates/chugun/tests/wrapper.rs docs/VERIFICATION.md
+crates/chugun-rustc/src/macros/scan.rs crates/chugun-rustc/src/loader.rs crates/chugun/tests/wrapper.rs docs/ZERO_CONFIG.md
+crates/chugun-watch/src/ crates/chugun/tests/wrapper.rs crates/chugun-watch/src/imports.rs
+crates/chugun-rustc/src/macros/observe.rs crates/chugun/tests/wrapper.rs docs/VERIFICATION.md
+crates/chugun-compact/src/ crates/chugun/tests/compact.rs docs/VERIFICATION.md

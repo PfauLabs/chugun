@@ -1,17 +1,17 @@
 # Test cache
 
-`kiln test` runs `cargo nextest` with `kiln test-runner` as the runner of each test binary. The runner keeps the result of a test and replays it when every input of the test is unchanged.
+`chugun test` runs `cargo nextest` with `chugun test-runner` as the runner of each test binary. The runner keeps the result of a test and replays it when every input of the test is unchanged.
 
 ## Switch
 
-The cache is off by default. When `KILN_TEST_PUBLISH` is not `1`, the runner starts the binary with `exec` and does not read or write the cache. When it is `1`, the runner reads records and writes records.
+The cache is off by default. When `CHUGUN_TEST_PUBLISH` is not `1`, the runner starts the binary with `exec` and does not read or write the cache. When it is `1`, the runner reads records and writes records.
 
 | Variable | Meaning |
 | --- | --- |
-| `KILN_TEST_PUBLISH=1` | Turns the cache on. |
-| `KILN_AUDIT=1` | Runs a plain test on each hit and compares the normal form. A difference logs `audit-mismatch` and keeps the plain result. `KILN_TEST_AUDIT` is a synonym. |
-| `KILN_TEST_RERUN=1` | Skips the replay of a record. |
-| `KILN_STORE` | Store directory. The cache lives in `<store>/tests`. |
+| `CHUGUN_TEST_PUBLISH=1` | Turns the cache on. |
+| `CHUGUN_AUDIT=1` | Runs a plain test on each hit and compares the normal form. A difference logs `audit-mismatch` and keeps the plain result. `CHUGUN_TEST_AUDIT` is a synonym. |
+| `CHUGUN_TEST_RERUN=1` | Skips the replay of a record. |
+| `CHUGUN_STORE` | Store directory. The cache lives in `<store>/tests`. |
 
 ## Key
 
@@ -25,7 +25,7 @@ The key of a test holds these fields:
 - the value of each allowed `sysctl` name and the OS build (`kern.osversion`). On Linux, the key holds `kernel.osrelease`, `kernel.ostype` and `kernel.version` from `/proc/sys/kernel` and the number of CPUs that the process can use;
 - the keyed environment.
 
-The key does not hold the removed and the not-keyed environment. `TERM`, `PWD`, `OLDPWD`, `SHLVL`, `_`, `TERM_SESSION_ID`, `RUST_BACKTRACE`, `RUST_LIB_BACKTRACE` and `SSH_*` are removed from the child. The nextest run identifiers and the `KILN_*` switches are not keyed. The paths of the package, the temporary root and the store are tokens.
+The key does not hold the removed and the not-keyed environment. `TERM`, `PWD`, `OLDPWD`, `SHLVL`, `_`, `TERM_SESSION_ID`, `RUST_BACKTRACE`, `RUST_LIB_BACKTRACE` and `SSH_*` are removed from the child. The nextest run identifiers and the `CHUGUN_*` switches are not keyed. The paths of the package, the temporary root and the store are tokens.
 
 The mtime of a file is not part of its root digest. A file that is touched but equal gives a hit. The cache rests on three givens:
 
@@ -59,7 +59,7 @@ The list cache stores the output of `--list` under the full key of a test record
 
 ## Workspace skip
 
-`kiln test` lists the binaries with `cargo nextest list`. It skips each binary whose tests all have a kept successful record. The user filter options `-E` and `--filterset` turn the skip off.
+`chugun test` lists the binaries with `cargo nextest list`. It skips each binary whose tests all have a kept successful record. The user filter options `-E` and `--filterset` turn the skip off.
 
 ## Limits
 

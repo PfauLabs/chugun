@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks KILN_TRACE logs against Coordinator.tla. Usage: trace.sh <log>...
+# Checks CHUGUN_TRACE logs against Coordinator.tla. Usage: trace.sh <log>...
 # A good log must be accepted. A log under negative/ must be rejected.
 # An empty log, a TLC error or an unexpected verdict fails the script.
 set -euo pipefail

@@ -1,0 +1,137 @@
+//! The files of a Cargo target directory that a compressed copy can replace.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, Metadata};
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use chugun_action::files::present;
+use chugun_action::worktree::Manifest;
+
+use crate::disk;
+use crate::place::Loose;
+
+/// The directories of a profile where Cargo and rustc put what they make.
+const OWN: [&str; 4] = ["build", "deps", "examples", "incremental"];
+
+/// The names of what rustc makes. A test can write its own files beside its program.
+const MADE: [&str; 6] = ["a", "d", "dylib", "o", "rlib", "rmeta"];
+
+/// The profile directories in which chugun served a unit.
+#[must_use]
+pub fn profiles(manifest: &Manifest) -> BTreeSet<PathBuf> {
+    let profile = |unit: &String| {
+        let above = Path::new(unit).ancestors();
+        let layout = above
+            .filter(|a| a.ends_with("build") || a.ends_with("deps"))
+            .last()?;
+        Some(manifest.target.join(layout.parent()?))
+    };
+    manifest.present.iter().filter_map(profile).collect()
+}
+
+/// What a profile holds.
+pub struct Contents {
+    /// The files that rustc made.
+    own: Vec<(PathBuf, Metadata)>,
+    /// The files beside their directories. Cargo puts a program there, as a link or as a copy.
+    /// Any other file can belong to a program that writes to it now.
+    top: Vec<(PathBuf, Metadata)>,
+}
+
+impl Contents {
+    /// # Errors
+    /// Returns an error when a directory cannot be listed.
+    pub fn of(profile: &Path) -> io::Result<Self> {
+        let (mut own, mut top) = (Vec::new(), Vec::new());
+        let mut dirs: Vec<PathBuf> = OWN.iter().map(|dir| profile.join(dir)).collect();
+        while let Some(dir) = dirs.pop() {
+            if !is_out_dir(&dir) {
+                list(&dir, &mut own, &mut dirs)?;
+            }
+        }
+        let sessions = profile.join("incremental");
+        own.retain(|(path, meta)| path.starts_with(&sessions) || is_made(path, meta));
+        list(profile, &mut top, &mut Vec::new())?;
+        Ok(Self { own, top })
+    }
+
+    /// The files that are worth a compressed copy, with all their names. A file with a name
+    /// outside the profile stays as it is, because two copies would take more space than one.
+    pub fn loose(&self) -> Vec<Loose> {
+        let mut inodes: BTreeMap<(u64, u64), (&Metadata, BTreeSet<&PathBuf>)> = BTreeMap::new();
+        for (path, meta) in &self.own {
+            let inode = (meta.dev(), meta.ino());
+            let (_, names) = inodes.entry(inode).or_insert((meta, BTreeSet::new()));
+            names.insert(path);
+        }
+        for (path, meta) in &self.top {
+            if let Some((_, names)) = inodes.get_mut(&(meta.dev(), meta.ino())) {
+                names.insert(path);
+            }
+        }
+        let mut found = Vec::new();
+        for (meta, mut names) in inodes.into_values() {
+            let complete = u64::try_from(names.len()).is_ok_and(|n| n == meta.nlink());
+            if disk::is_loose(meta)
+                && complete
+                && let Some(path) = names.pop_first()
+            {
+                found.push(Loose {
+                    path: path.clone(),
+                    other_names: names.into_iter().cloned().collect(),
+                });
+            }
+        }
+        found
+    }
+
+    /// The files at the top, each with the made files that it could be a copy of.
+    pub fn copies(&self) -> Vec<(Loose, Vec<&Path>)> {
+        let single = |(_, meta): &&(PathBuf, Metadata)| disk::is_loose(meta) && meta.nlink() == 1;
+        self.top
+            .iter()
+            .filter(single)
+            .map(|(path, meta)| {
+                let same_length = self.own.iter().filter(|(_, own)| own.len() == meta.len());
+                let file = Loose {
+                    path: path.clone(),
+                    other_names: Vec::new(),
+                };
+                (file, same_length.map(|(own, _)| own.as_path()).collect())
+            })
+            .collect()
+    }
+}
+
+/// The `OUT_DIR` of a build script: `build/<unit>/out`, or `build/<package>/<hash>/out` beside a
+/// directory `run`. A program can write to a file there while it runs, and Cargo looks at the
+/// time of a directory there when a build script asks for it.
+fn is_out_dir(dir: &Path) -> bool {
+    let Some(unit) = dir.parent().filter(|_| dir.ends_with("out")) else {
+        return false;
+    };
+    unit.parent().is_some_and(|above| above.ends_with("build")) || unit.join("run").is_dir()
+}
+
+fn is_made(path: &Path, meta: &Metadata) -> bool {
+    let kind = path.extension().and_then(|kind| kind.to_str());
+    meta.mode() & 0o111 != 0 || kind.is_some_and(|kind| MADE.contains(&kind))
+}
+
+fn list(
+    dir: &Path,
+    files: &mut Vec<(PathBuf, Metadata)>,
+    dirs: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    for entry in present(fs::read_dir(dir))?.into_iter().flatten() {
+        let path = entry?.path();
+        match present(fs::symlink_metadata(&path))? {
+            Some(meta) if meta.is_dir() => dirs.push(path),
+            Some(meta) => files.push((path, meta)),
+            None => {}
+        }
+    }
+    Ok(())
+}

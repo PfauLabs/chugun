@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when a staged change touches a critical component but none of its specs or proofs.
-# The pairs are in critical.txt. KILN_SPEC_UNCHANGED=1 accepts a change that keeps every
+# The pairs are in critical.txt. CHUGUN_SPEC_UNCHANGED=1 accepts a change that keeps every
 # modelled property; state the reason in the commit message.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,8 +20,8 @@ while read -r critical artifacts; do
     failed=1
   fi
 done < verification/critical.txt
-if [ $failed = 1 ] && [ "${KILN_SPEC_UNCHANGED:-}" = 1 ]; then
-  echo "KILN_SPEC_UNCHANGED=1: accepted without a spec or proof change"
+if [ $failed = 1 ] && [ "${CHUGUN_SPEC_UNCHANGED:-}" = 1 ]; then
+  echo "CHUGUN_SPEC_UNCHANGED=1: accepted without a spec or proof change"
   exit 0
 fi
 exit $failed

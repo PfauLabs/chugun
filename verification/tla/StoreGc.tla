@@ -1,7 +1,7 @@
 ---- MODULE StoreGc ----
 (***************************************************************************)
-(* The kiln store collector: crates/kiln-gc and the lock that the wrapper  *)
-(* takes in crates/kiln-action/src/coord/gc.rs. docs/STORE_GC.md describes *)
+(* The chugun store collector: crates/chugun-gc and the lock that the wrapper  *)
+(* takes in crates/chugun-action/src/coord/gc.rs. docs/STORE_GC.md describes *)
 (* the protocol. docs/VERIFICATION.md maps each property to the code.      *)
 (*                                                                         *)
 (* A record is named by its key. A session holds a lease on one key and    *)
@@ -22,7 +22,7 @@
 (* one switch off, and TLC must find a violation.                          *)
 (*                                                                         *)
 (* With Tracing = TRUE, each collector step matches the next line of a     *)
-(* KILN_TRACE log. TraceGc.tla checks a log against this model.            *)
+(* CHUGUN_TRACE log. TraceGc.tla checks a log against this model.            *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, Sequences
 
