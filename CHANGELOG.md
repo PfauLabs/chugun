@@ -12,6 +12,7 @@ All notable changes to `chugun` are documented here. The format follows
 - On macOS, `cargo clippy` caches crates whose macros read files, such as `sol!` of alloy. clippy checked them again on every run.
 - On macOS, a workspace crate that uses the derive macros of bevy 0.20 is shared between worktrees. The watch of the macros tied it to the path of its `Cargo.toml`.
 - On a nightly toolchain with incremental compilation, a workspace crate that depends on another one is cached. chugun took the link that rustc makes to the metadata file for a change of the input, and did not store the crate.
+- `cargo clippy` in a workspace with a `clippy.toml` uses the cache in another worktree. The dep-info of clippy names the file by its full path, and that tied each crate to one worktree.
 - `cargo clippy` in a worktree at another directory depth uses the cache. The search for `clippy.toml` counted the directories above the worktree.
 
 ## [0.2.0] - 2026-12-24

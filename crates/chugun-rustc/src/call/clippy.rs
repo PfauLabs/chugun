@@ -119,6 +119,13 @@ pub fn source_names_cargo_lint(text: &str) -> bool {
     names_cargo_lint(text)
 }
 
+/// True for a file that clippy can read its configuration from.
+#[must_use]
+pub fn is_conf(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| CONF_NAMES.iter().any(|conf| name == *conf))
+}
+
 /// Where clippy starts to look for a configuration file.
 pub fn start_dir(cwd: &Path) -> PathBuf {
     let from_env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());

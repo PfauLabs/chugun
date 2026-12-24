@@ -127,6 +127,73 @@ fn replayed_clippy_answer_equals_a_real_run_in_another_worktree() {
     assert!(events.contains(&"hit a".to_owned()), "{events:?}");
 }
 
+/// clippy names its configuration file by the full path in the dep-info.
+#[test]
+fn a_configuration_file_in_the_workspace_is_read_in_each_worktree() {
+    let (_dir, base, store) = fixture();
+    let source =
+        "#![warn(clippy::too_many_lines)]\npub fn a() -> u32 {\n    let x = 1;\n    x + 1\n}\n";
+    for tree in ["one", "some/more/dirs/two", "literal"] {
+        workspace(&base.join(tree), source);
+        write(
+            &base.join(tree),
+            "clippy.toml",
+            "too-many-lines-threshold = 1\n",
+        );
+    }
+    let clippy = |tree: &str| {
+        let root = base.join(tree);
+        let before = events(&store).len();
+        let run = cargo(&root, Some(&store), &["clippy"]);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        let dep_info: String = walk(&root.join("target"))
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "d"))
+            .map(|p| fs::read_to_string(p).unwrap())
+            .collect();
+        fs::remove_dir_all(root.join("target")).unwrap();
+        let new = events(&store)[before..].to_vec();
+        let event = new.into_iter().find(|e| e.ends_with(" a")).unwrap();
+        (event, run.stderr.contains("too_many_lines"), dep_info)
+    };
+    let (event, warns, _) = clippy("one");
+    assert_eq!((event.as_str(), warns), ("miss-published a", true));
+    let (event, warns, dep_info) = clippy("some/more/dirs/two");
+    assert_eq!((event.as_str(), warns), ("hit a", true));
+    let own = base.join("some/more/dirs/two/clippy.toml");
+    assert!(dep_info.contains(own.to_str().unwrap()), "{dep_info}");
+    assert!(!dep_info.contains("/one/"), "{dep_info}");
+
+    write(
+        &base,
+        "some/more/dirs/two/clippy.toml",
+        "too-many-lines-threshold = 9\n",
+    );
+    let (event, warns, _) = clippy("some/more/dirs/two");
+    assert_eq!((event.as_str(), warns), ("miss-published a", false));
+
+    let text = base.join("one/text.txt");
+    write(&base, "one/text.txt", "text");
+    for tree in ["one", "literal"] {
+        let source = format!("pub fn a() -> &'static str {{ include_str!({text:?}) }}\n");
+        write(&base.join(tree), "a/src/lib.rs", &source);
+        write(&base.join(tree), "b/src/lib.rs", "pub fn b() {}\n");
+    }
+    assert_eq!(clippy("one").0, "miss-published a");
+    assert_ne!(
+        clippy("literal").0,
+        "hit a",
+        "a source names the other worktree"
+    );
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    entries
+        .flat_map(|p| if p.is_dir() { walk(&p) } else { vec![p] })
+        .collect()
+}
+
 #[test]
 fn a_worktree_at_another_depth_replays_clippy() {
     let (_dir, base, store) = fixture();

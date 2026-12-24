@@ -231,7 +231,7 @@ pub fn publish(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Result<Published> {
     let _store = Coord::open(&s.services.root)?.gc_shared()?;
     let roots = s.roots.clone().all_paths();
     let located = s.with_roots(&roots);
-    let s = if locates_only(s, m) { &located } else { s };
+    let s = if names_own_files(s, m) { &located } else { s };
     match build_record(s, k1, m) {
         Ok(record) => {
             s.services.actions.publish(&record)?;
@@ -720,16 +720,19 @@ fn locates(s: &Session<'_>, m: &Miss<'_>, image: &Path) -> bool {
 }
 
 /// True when each absolute path below the working directory comes from `CARGO_MANIFEST_DIR`, so
-/// the same source names another file in another worktree. A literal path in a source names the
+/// the same source names another file in another worktree. A reviewed macro makes such a path,
+/// and clippy does for its configuration file. A literal path in a source names the
 /// same file in each worktree, and then the unit keeps its paths.
-fn locates_only(s: &Session<'_>, m: &Miss<'_>) -> bool {
+fn names_own_files(s: &Session<'_>, m: &Miss<'_>) -> bool {
+    if s.path_mode != PathMode::Remapped {
+        return false;
+    }
     let reads_dir = |e: &&Event| e.access == manifest_dir_read();
     let events = m.watched.as_deref().unwrap_or_default();
     let images: BTreeSet<&PathBuf> = events.iter().filter(reads_dir).map(|e| &e.image).collect();
-    if s.path_mode != PathMode::Remapped
-        || images.is_empty()
-        || !images.iter().all(|image| locates(s, m, image))
-    {
+    let manifests = manifest_macros(s, m);
+    let is_reviewed = |image: &&PathBuf| manifests.contains_key(*image) || locates(s, m, image);
+    if !images.iter().all(is_reviewed) {
         return false;
     }
     let Some(info) = fs::read(s.out_dir.join(dep_info_name(s)))
@@ -738,6 +741,10 @@ fn locates_only(s: &Session<'_>, m: &Miss<'_>) -> bool {
     else {
         return false;
     };
+    let names_conf = m.clippy_conf.is_some() && info.files().iter().any(|f| clippy::is_conf(f));
+    if images.is_empty() && !names_conf {
+        return false;
+    }
     let cwd = [RootName::new(session::CWD)];
     info.files().iter().filter(|f| !is_library(f)).all(|file| {
         fs::read(absolute(s.cwd, file)).is_ok_and(|text| !s.roots.contains_root_text(&text, &cwd))
