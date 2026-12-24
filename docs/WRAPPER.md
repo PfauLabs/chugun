@@ -210,7 +210,7 @@ The wrapper publishes a result only when all of these hold.
 1. rustc exited with status 0.
 2. The dep-info file parses, and every file in it can be hashed.
 3. Each `# checksum:` line equals the digest that chugun computes. Only `sha256` is supported.
-4. Each file in dep-info has the same stat fingerprint (device, inode, size, mtime, ctime) before and after the run. A file that was not known before the run needs a `ctime` older than the run start.
+4. Each file in dep-info has the same stat fingerprint (device, inode, size, mtime, ctime) before and after the run. A file that was not known before the run needs a `ctime` older than the run start. A library can also have only a new `ctime`, see "Read answers and races".
 5. All expected outputs exist.
 6. The captured stdout and stderr hold no token separator byte (0x1f).
 7. On nightly: dep-info lists at least one library file, which shows that the flag had effect (an `--extern` file that rustc never loaded is not listed, and it stays a key input), and every dynamic library outside the sysroot passes the allowlist. See "Proc macros".
@@ -317,7 +317,7 @@ A macro that neither list names passes when a source check accepts it. The check
 
 A hit does not look at the allowlist again. K1 therefore holds the digest of the allowlist texts. A change of a list, such as the removal of a macro, gives new keys, and old records cannot hit.
 
-A macro of class `manifest` reads `Cargo.toml`. The record then holds a `derived` read. The wrapper uses the projection spec of the allowlist entry, or the digest of `Cargo.toml` and `Cargo.toml.orig` when the spec does not apply. A unit with such a macro needs `CARGO_MANIFEST_DIR`; without it the result is not published.
+A macro of class `manifest` reads `Cargo.toml`. The record then holds a `derived` read. The wrapper uses the projection spec of the allowlist entry, or the digest of `Cargo.toml` and `Cargo.toml.orig` when the spec does not apply. A unit with such a macro needs `CARGO_MANIFEST_DIR`; without it the result is not published. This also applies to a run with a watch: the projection replaces the reads of `CARGO_MANIFEST_DIR` and of the manifest that the watch saw from this macro. Each other call of the macro stays a read. So the derive macros of bevy do not tie a workspace unit to its worktree.
 
 A macro of class `package` reads `CARGO_MANIFEST_DIR` joined with its string literal argument, and nothing else. `wayland-scanner` 0.31.11 is on the list with this class: it reads a protocol XML file of the package that invokes it. Rustc does not list such a file in dep-info. The record then holds the `derived` read `package-files/1`: the digest of every file of the package, by relative path and content. The read applies only to a package in `$CARGO_HOME/registry/src`, whose sources fix the literal arguments. A Rust source of the package must not hold `"/`, `"..` or `/..`, so each literal names a file inside the package. A symbolic link in the package, a package outside the registry, or a source with such a pattern stops the publish with the reason `a macro reads package files`.
 
@@ -332,6 +332,8 @@ An entry can list `forbid_literals`. The wrapper reads the macro dylib and attes
 A read of a file has one of three answers: `Have(digest)`, `Absent` or `Refused(kind)`. An unreadable file is `Refused`, never `Absent`. At lookup, a `Refused` read makes the record fail, so the call is a miss. At publish, a `Refused` input stops the publish. The log has `reason=refused:<kind>`, and the counter file has the same key.
 
 After rustc exits, the wrapper reads each declared input again: the root source, the `--extern` files and the library files in the search directories. It also checks the stat data of each file in the read set. If one digest moved during the run, the wrapper publishes nothing and does not run rustc again. The user gets the real rustc output. The log has `miss-unpublished` with `reason=raced`, and the counter file has `raced`.
+
+At the end of an incremental compile, rustc links the metadata file into the state directory as `metadata.rmeta`. Cargo starts the dependents before that, at the notice of the metadata, so the link moves the `ctime` of the file while they run. The wrapper accepts a library with a new `ctime` only when the device, the inode, the size and the `mtime` stayed, and when its digest after the run is the digest from before the run. That digest comes from the key for an `--extern` file. For a library that another one was compiled with, it comes from the `externs` entry of that library. Without the entry, the result has `reason=raced`.
 
 ## Audit
 

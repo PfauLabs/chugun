@@ -210,6 +210,24 @@ impl Snapshot {
             None => after.ctime_ns() < run_start.0,
         }
     }
+
+    /// True when nothing but the `ctime` of the file moved, as when another name was linked to
+    /// it. A write that puts the old `mtime` back looks the same, so the caller must also know
+    /// the content from before the run.
+    #[must_use]
+    pub fn kept_its_data(&self, path: &Path, after: Fingerprint, run_start: Nanos) -> bool {
+        match self.before.get(path) {
+            Some(Some(before)) => {
+                let ctime_ns = after.ctime_ns;
+                Fingerprint {
+                    ctime_ns,
+                    ..*before
+                } == after
+            }
+            Some(None) => false,
+            None => after.mtime_ns < run_start.0,
+        }
+    }
 }
 
 /// The stat fingerprint of a file, taken before its content is read. A later equal

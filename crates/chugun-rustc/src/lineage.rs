@@ -192,6 +192,25 @@ pub fn closure(unit: &Unit, cwd: &Path, services: &Services) -> Option<BTreeSet<
     Some(seen)
 }
 
+/// `direct`, and each library that one of them was compiled with, as far as the entries tell.
+/// Each digest is the content that the library had when a compile before this one read it.
+#[must_use]
+pub fn compiled_with(direct: &[Dependency], lineage: &Lineage) -> HashMap<String, Vec<Digest>> {
+    let mut found: HashMap<String, Vec<Digest>> = HashMap::new();
+    let mut pending = direct.to_vec();
+    while let Some(library) = pending.pop() {
+        let digests = found.entry(library.file.clone()).or_default();
+        if digests.contains(&library.digest) {
+            continue;
+        }
+        digests.push(library.digest);
+        if !library.is_macro() {
+            pending.extend(lineage.dependencies(&library.digest).unwrap_or_default());
+        }
+    }
+    found
+}
+
 /// The library files in the `-L dependency` directories by stem. An `.rmeta` stands for its
 /// `.rlib`, which another process may still write.
 fn libraries(unit: &Unit, cwd: &Path) -> BTreeMap<String, Vec<PathBuf>> {

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::cell::LazyCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -11,7 +12,7 @@ use crate::args::{self, Emit, Opt, UnitKind};
 use crate::clippy;
 use crate::depinfo::{self, ChecksumFault, DepInfo};
 use crate::key;
-use crate::lineage::{self, Dependency, Lineage, Sources, is_library};
+use crate::lineage::{self, Dependency, Lineage, Sources, compiled_with, is_library};
 use crate::link_report::LinkReport;
 use crate::macros::observe::{self, Fault};
 use crate::macros::scan;
@@ -263,8 +264,10 @@ fn build_record(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Gate<Record> {
         return Err(Unpublished::Edited.into());
     }
     link_reads(s, m, &mut reads)?;
-    let readers = macro_readers(s, m, dep_info, &read_digests)?;
-    reads.extend(observed_reads(s, m)?);
+    let mut readers = macro_readers(s, m, dep_info, &read_digests)?;
+    let manifests = manifest_macros(s, m);
+    reads.extend(observed_reads(s, m, &manifests)?);
+    readers.extend(manifests.into_values());
     reads.extend(twin_absence(s, dep_info));
     reads.extend(absence_facts(s, dep_info));
     reads.extend(env_facts(s, dep_info));
@@ -471,6 +474,7 @@ fn file_reads(
     })?;
     let mut reads = Vec::new();
     let mut digests = HashMap::new();
+    let known = LazyCell::new(|| compiled_with(m.dependencies, &Lineage::new(s.services)));
     for file in info.files() {
         let path = absolute(s.cwd, file);
         let (answer, after) = answers
@@ -481,7 +485,7 @@ fn file_reads(
             Some(after) => m.snapshot.unchanged_at(&path, after, m.run_start),
             None => m.snapshot.unchanged(&path, m.run_start),
         };
-        if !unchanged {
+        if !unchanged && !only_linked(m, &path, answer, &known) {
             return Err(Unpublished::Raced(path).into());
         }
         let digest = match answer {
@@ -497,6 +501,25 @@ fn file_reads(
     }
     batch.save();
     Ok((reads, digests))
+}
+
+/// rustc links the metadata of an incremental compile into the state directory when the compile
+/// ends. Cargo has started the dependents by then, so the `ctime` of the file moves while they
+/// run. The digest from before the run shows that the content stayed.
+fn only_linked(
+    m: &Miss<'_>,
+    path: &Path,
+    after: Answer,
+    known: &HashMap<String, Vec<Digest>>,
+) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let before = name.and_then(|name| known.get(name));
+    let Answer::Have(digest) = after else {
+        return false;
+    };
+    is_library(path)
+        && before.is_some_and(|digests| digests.contains(&digest))
+        && Fingerprint::of(path).is_ok_and(|fp| m.snapshot.kept_its_data(path, fp, m.run_start))
 }
 
 /// Keeps what the libraries of this run were compiled from. It comes before the gates that can
@@ -601,12 +624,62 @@ fn observable(lineage: &Lineage, dylib: &Path, digest: &Digest) -> bool {
     })
 }
 
+/// The macros of class `manifest` that read `CARGO_MANIFEST_DIR` in this run, each with its
+/// projection spec. The review of such a macro bounds what reaches the output, so the record
+/// holds the projection in place of the path and the bytes of the manifest.
+fn manifest_macros(s: &Session<'_>, m: &Miss<'_>) -> BTreeMap<PathBuf, String> {
+    let events = m.watched.as_deref().unwrap_or_default();
+    let images: BTreeSet<&PathBuf> = events
+        .iter()
+        .filter(|e| s.path_mode == PathMode::Remapped && e.access == manifest_dir_read())
+        .map(|e| &e.image)
+        .collect();
+    let reader = |image: &Path| {
+        let digest = s.services.digests.answer(image).have(image).ok()?;
+        let attested = m.allowlist.attest(&Macro {
+            dylib: image,
+            digest,
+            cwd: s.cwd,
+            lineage: &Lineage::new(s.services),
+        });
+        attested.ok()?.reader.filter(|r| r != manifest::PACKAGE)
+    };
+    images
+        .into_iter()
+        .filter_map(|image| Some((image.clone(), reader(image)?)))
+        .collect()
+}
+
+fn manifest_dir_read() -> Access {
+    Access::Env("CARGO_MANIFEST_DIR".into())
+}
+
 /// The reads that the macros of this run made. A macro that did nothing in this unit has none,
-/// whatever its code could do.
-fn observed_reads(s: &Session<'_>, m: &Miss<'_>) -> Gate<Vec<Read>> {
+/// whatever its code could do. What a macro in `manifests` read of the manifest has no read
+/// here, because the projection stands for it.
+fn observed_reads(
+    s: &Session<'_>,
+    m: &Miss<'_>,
+    manifests: &BTreeMap<PathBuf, String>,
+) -> Gate<Vec<Read>> {
     let Some(events) = &m.watched else {
         return Ok(Vec::new());
     };
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").map(|d| Path::new(&d).join("Cargo.toml"));
+    let is_projected = |event: &Event| match &event.access {
+        access @ Access::Env(_) => *access == manifest_dir_read(),
+        Access::Open(path) | Access::Stat(path) => Some(path) == manifest.as_ref(),
+        _ => false,
+    };
+    let (projected, events): (Vec<Event>, Vec<Event>) = events
+        .iter()
+        .cloned()
+        .partition(|e| manifests.contains_key(&e.image) && is_projected(e));
+    if let Some(manifest) = manifest.filter(|_| !projected.is_empty())
+        && !m.snapshot.unchanged(&manifest, m.run_start)
+    {
+        return Err(Unpublished::Raced(manifest).into());
+    }
     let lineage = Lineage::new(s.services);
     let scene = observe::Scene {
         services: s.services,
@@ -625,7 +698,7 @@ fn observed_reads(s: &Session<'_>, m: &Miss<'_>) -> Gate<Vec<Read>> {
         },
         locates_only: &|image| s.path_mode == PathMode::Remapped && locates(s, m, image),
     };
-    observe::reads(events, &scene).map_err(|fault| match fault {
+    observe::reads(&events, &scene).map_err(|fault| match fault {
         Fault::Effect { image, what } => Unpublished::MacroEffect { image, what }.into(),
         Fault::Raced(path) => Unpublished::Raced(path).into(),
         Fault::Unreadable(path) => Unpublished::FileUnreadable(path).into(),
@@ -650,7 +723,7 @@ fn locates(s: &Session<'_>, m: &Miss<'_>, image: &Path) -> bool {
 /// the same source names another file in another worktree. A literal path in a source names the
 /// same file in each worktree, and then the unit keeps its paths.
 fn locates_only(s: &Session<'_>, m: &Miss<'_>) -> bool {
-    let reads_dir = |e: &&Event| e.access == Access::Env("CARGO_MANIFEST_DIR".into());
+    let reads_dir = |e: &&Event| e.access == manifest_dir_read();
     let events = m.watched.as_deref().unwrap_or_default();
     let images: BTreeSet<&PathBuf> = events.iter().filter(reads_dir).map(|e| &e.image).collect();
     if s.path_mode != PathMode::Remapped

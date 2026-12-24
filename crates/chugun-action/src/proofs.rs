@@ -430,7 +430,7 @@ mod stamps {
         use proptest::prelude::*;
 
         use crate::digest::Digest;
-        use crate::snapshot::{Answer, DigestCache, Fingerprint, Nanos, Stamp};
+        use crate::snapshot::{Answer, DigestCache, Fingerprint, Nanos, Snapshot, Stamp};
 
         const MARGIN_NS: i128 = 3_000_000_000;
 
@@ -459,6 +459,38 @@ mod stamps {
                     File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
                 }
                 prop_assert!(!stamp.unchanged(&path));
+            }
+
+            /// A new name keeps the data of a file, seen before the run or not. A write and a
+            /// replaced file do not.
+            #[test]
+            fn only_a_new_name_keeps_the_data(
+                bytes in vec(any::<u8>(), 1..64),
+                seen in any::<bool>(),
+                replace in any::<bool>(),
+            ) {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("input");
+                fs::write(&path, &bytes).unwrap();
+                let mut snapshot = Snapshot::default();
+                if seen {
+                    snapshot.record(&path);
+                }
+                let start = Nanos::now();
+                let kept = || {
+                    let after = Fingerprint::of(&path).unwrap();
+                    (snapshot.unchanged(&path, start), snapshot.kept_its_data(&path, after, start))
+                };
+                fs::hard_link(&path, dir.path().join("name")).unwrap();
+                prop_assert_eq!(kept(), (false, true));
+                if replace {
+                    let other = dir.path().join("other");
+                    fs::write(&other, &bytes).unwrap();
+                    fs::rename(&other, &path).unwrap();
+                } else {
+                    fs::write(&path, &bytes).unwrap();
+                }
+                prop_assert_eq!(kept(), (false, false));
             }
 
             /// A batch entry answers for a file only while its fingerprint holds. The entry is

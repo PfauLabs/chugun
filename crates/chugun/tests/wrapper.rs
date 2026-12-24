@@ -1523,6 +1523,75 @@ fn manifest_reading_macro_keys_on_the_manifest() {
     assert_eq!(app().run().event, "hit");
 }
 
+/// The derive macros of bevy work like this macro: they look up a name in the manifest. The path
+/// of the manifest does not reach the output, so two worktrees share the unit.
+#[test]
+fn a_reviewed_reader_of_the_manifest_does_not_tie_the_unit_to_its_worktree() {
+    for lab in watched_labs() {
+        let pm = lab.registry_package("pm", "1.0.0");
+        fs::create_dir_all(pm.join("src")).unwrap();
+        fs::write(
+            pm.join("src/lib.rs"),
+            "extern crate proc_macro;\nuse proc_macro::TokenStream;\n#[proc_macro]\n\
+             pub fn size(_: TokenStream) -> TokenStream {\n\
+             let dir = std::path::PathBuf::from(std::env::var_os(\"CARGO_MANIFEST_DIR\").unwrap());\n\
+             if let Ok(extra) = std::env::var(\"EXTRA\") { std::fs::read(extra).unwrap(); }\n\
+             let size = std::fs::read(dir.join(\"Cargo.toml\")).unwrap().len();\n\
+             size.to_string().parse().unwrap() }\n",
+        )
+        .unwrap();
+        lab.unit("pm")
+            .proc_macro()
+            .source(&pm.join("src/lib.rs"))
+            .run();
+        let listed = write_registry_allowlist(&lab, "manifest");
+        let build = |tree: &str, env: &[(&str, &str)]| {
+            let root = lab.work().join(tree);
+            let mut unit = lab
+                .unit("app")
+                .externs("pm", "pm", "dylib")
+                .source(Path::new("src/lib.rs"))
+                .cwd(&root)
+                .out(&root.join("target/debug/deps"))
+                .env("CARGO_MANIFEST_DIR", root.to_str().unwrap())
+                .env("CHUGUN_ALLOWLIST", &listed);
+            for (k, v) in env {
+                unit = unit.env(k, v);
+            }
+            let ran = unit.run();
+            assert!(ran.ok, "{}", ran.stderr);
+            ran.event
+        };
+        for tree in ["one", "two", "three"] {
+            lab.write(
+                &format!("{tree}/src/lib.rs"),
+                "pub fn f() -> usize { pm::size!() }\n",
+            );
+            lab.write(&format!("{tree}/Cargo.toml"), "[package]\nname = \"app\"\n");
+        }
+        lab.write("three/Cargo.toml", "[package]\nname = \"another\"\n");
+        assert_eq!(build("one", &[]), "miss-published");
+        assert_eq!(build("two", &[]), "hit", "an equal manifest");
+        assert_eq!(build("three", &[]), "miss-published", "another manifest");
+
+        let extra = lab.work().join("one/extra.txt");
+        lab.write("one/extra.txt", "a");
+        let env = [("EXTRA", extra.to_str().unwrap())];
+        assert_eq!(build("one", &env), "miss-published");
+        assert_eq!(build("one", &env), "hit");
+        lab.write("one/extra.txt", "b");
+        assert_eq!(
+            build("one", &env),
+            "miss-published",
+            "a read outside the review"
+        );
+
+        fs::write(&listed, "").unwrap();
+        assert_eq!(build("one", &[]), "miss-published");
+        assert_ne!(build("two", &[]), "hit", "without a review");
+    }
+}
+
 #[test]
 fn registry_unit_shares_across_target_directories() {
     let lab = stable_lab();
@@ -1674,6 +1743,61 @@ fn input_that_moves_during_the_run_is_raced_and_never_published() {
     assert!(!lab.store().join("actions").exists() || walk(&lab.store().join("actions")).is_empty());
     let counters = fs::read_to_string(lab.store().join("stats/fallbacks")).unwrap();
     assert_eq!(counters, "raced\n");
+}
+
+/// rustc links the metadata of an incremental compile into the state directory when the compile
+/// ends, and by then Cargo has started the dependents.
+#[test]
+fn a_library_that_gets_another_name_during_the_run_did_not_move() {
+    let Some(real) = rustc(NIGHTLY) else {
+        return;
+    };
+    for moved in ["mid", "base"] {
+        let lab = Lab::new(real.clone());
+        lab.write("base/src/lib.rs", "pub fn one() -> u32 { 1 }\n");
+        lab.write(
+            "mid/src/lib.rs",
+            "pub fn two() -> u32 { base::one() + 1 }\n",
+        );
+        lab.write("w/src/lib.rs", "pub fn f() -> u32 { mid::two() }\n");
+        lab.unit("base").run();
+        lab.unit("mid").externs("base", "base", "rmeta").run();
+        let shim = shim(&lab);
+        let library = lab.out(moved).join(format!("lib{moved}-{moved}.rmeta"));
+        let library = library.display();
+        let build = |command: &str| {
+            let ran = lab
+                .unit("w")
+                .externs("mid", "mid", "rmeta")
+                .search("base")
+                .rustc(&shim)
+                .env("CHUGUN_TEST_REAL_RUSTC", real.to_str().unwrap())
+                .env("CHUGUN_TEST_AFTER", command)
+                .run();
+            assert!(ran.ok, "{}", ran.stderr);
+            (ran.event, ran.detail)
+        };
+        let keep_time = format!("cp -p {library} {library}.old");
+        let write = format!(
+            "{keep_time}; printf X | dd of={library} bs=1 seek=40 conv=notrunc 2>/dev/null; \
+             touch -r {library}.old {library}"
+        );
+        let (event, detail) = build(&write);
+        assert_eq!(event, "miss-unpublished", "a write to {moved}");
+        assert!(detail.contains("reason=raced"), "{detail}");
+        let restore = format!("cat {library}.old > {library}");
+        assert!(
+            std::process::Command::new("sh")
+                .args(["-c", &restore])
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let (event, detail) = build(&format!("ln {library} {library}.link"));
+        assert_eq!(event, "miss-published", "a link to {moved}: {detail}");
+        assert_eq!(build("true").0, "hit", "{moved}");
+    }
 }
 
 #[test]
