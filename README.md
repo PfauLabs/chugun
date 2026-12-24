@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="kiln: compile once, every worktree gets a copy" width="900">
+  <img src="assets/banner.jpg" alt="kiln: one Rust build for all your git worktrees" width="900">
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@ kiln is a rustc wrapper that keeps the result of each compile in a store on your
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/story-dark.png">
-    <img src="assets/story-light.png" width="860" alt="Plain Cargo runs rustc in each worktree. With kiln, rustc runs once, the result goes to the store, and each worktree gets a clone.">
+    <img src="assets/story-light.png" width="860" alt="Without kiln, three worktrees need three compiles and three copies on disk. With kiln, rustc runs once, the result is saved in the kiln store, and each worktree gets a clone of it.">
   </picture>
 </p>
 
