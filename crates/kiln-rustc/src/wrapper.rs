@@ -784,10 +784,9 @@ fn keep_dependencies(s: &Session<'_>, line: &[u8], found: &[Dependency]) {
 
 fn publish_miss(s: &Session<'_>, p: &Prepared<'_>, miss: &Miss<'_>, status: Status) -> Outcome {
     let log = s.services.log();
-    start_collection(p.coord, &log);
     let label = s.unit.crate_name.to_string();
     let result = panic::catch_unwind(AssertUnwindSafe(|| publish::publish(s, &p.k1, miss)));
-    match result {
+    let outcome = match result {
         Ok(Ok(Published::Yes(record))) => {
             root_unit(s, p.coord, Some(&record));
             coord::trace::event(format_args!("publish"));
@@ -804,7 +803,10 @@ fn publish_miss(s: &Session<'_>, p: &Prepared<'_>, miss: &Miss<'_>, status: Stat
             status,
             Error::new("panic while publishing").at(Stage::Publish),
         ),
-    }
+    };
+    // The collector takes the lock of the store, so it starts after the publish.
+    start_collection(p.coord, &log);
+    outcome
 }
 
 /// The fresh output stays in place and goes to the caller. The cached record only serves as

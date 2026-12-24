@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
@@ -6,6 +7,7 @@ use std::time::Duration;
 use kiln_action::log::{Event, Log};
 use kiln_action::run::in_background;
 use kiln_action::services::store_root;
+use kiln_compact::Saved;
 
 use crate::collect::{Options, collect};
 use crate::config::Config;
@@ -137,18 +139,28 @@ fn collected(root: &Path, config: &Config) -> Result<String, String> {
 /// build that started this process often still runs, so its directory gets more than one try.
 fn compacted(root: &Path) -> Result<String, String> {
     in_background().map_err(|e| e.to_string())?;
-    let (mut files, mut before, mut after) = (0, 0, 0);
-    for tries in 1.. {
-        let report = kiln_compact::run(root).map_err(|e| e.to_string())?;
-        for saved in [report.store, report.targets] {
-            files += saved.files;
-            before += saved.before;
-            after += saved.after;
-        }
-        if report.busy == 0 || tries == TRIES {
+    let mut report = kiln_compact::run(root).map_err(|e| e.to_string())?;
+    let mut saved = report.store;
+    saved.join(report.targets);
+    let mut problems = report.problems;
+    for _ in 1..TRIES {
+        if report.busy.is_empty() {
             break;
         }
         thread::sleep(PAUSE);
+        report = kiln_compact::run_again(root, &report.busy).map_err(|e| e.to_string())?;
+        saved.join(report.store);
+        saved.join(report.targets);
+        problems.append(&mut report.problems);
     }
-    Ok(format!("files={files} bytes={before} now={after}"))
+    let Saved {
+        files,
+        before,
+        after,
+    } = saved;
+    let mut line = format!("files={files} bytes={before} now={after}");
+    if let Some(first) = problems.first() {
+        let _ = write!(line, " problems={} first={first}", problems.len());
+    }
+    Ok(line)
 }

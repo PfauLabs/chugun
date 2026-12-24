@@ -30,16 +30,19 @@ impl Coord {
     /// # Errors
     /// Returns an error when the lease file cannot be created or locked.
     pub fn lease(&self) -> Result<Lease> {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let path = self
-            .root
-            .join("leases")
-            .join(format!("{}-{nanos}", process::id()));
-        let file = open_lock_file(&path)?;
-        file.lock().context("lease lock")?;
-        Ok(Lease { file, path })
+        loop {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let path = self
+                .root
+                .join("leases")
+                .join(format!("{}-{nanos}", process::id()));
+            let file = open_lock_file(&path)?;
+            if let Some(lease) = Lease::lock(file, path)? {
+                return Ok(lease);
+            }
+        }
     }
 
     /// Lists the keys of live leases. A lease whose lock is free belongs to a dead
@@ -84,6 +87,14 @@ impl Coord {
 }
 
 impl Lease {
+    /// `None` when a scan took the new file for the one of a dead session, because nothing
+    /// held its lock yet. A scan that opens the file later finds the lock held.
+    fn lock(file: File, path: PathBuf) -> Result<Option<Self>> {
+        file.lock().context("lease lock")?;
+        let here = present(fs::metadata(&path)).context(path.display())?;
+        Ok(here.is_some().then_some(Self { file, path }))
+    }
+
     /// Records `k1` in the lease. Call it before the lookup of the key.
     ///
     /// # Errors
@@ -113,5 +124,40 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scan_before_the_lock_costs_the_lease_its_file_and_not_its_protection() {
+        let store = tempfile::tempdir().unwrap();
+        let coord = Coord::open(store.path()).unwrap();
+        let path = store.path().join("coord/leases/1-1");
+        let file = open_lock_file(&path).unwrap();
+        assert_eq!(coord.scan_leases().unwrap().reaped, 1);
+        assert!(Lease::lock(file, path.clone()).unwrap().is_none());
+
+        let file = open_lock_file(&path).unwrap();
+        let _lease = Lease::lock(file, path).unwrap().unwrap();
+        let scan = coord.scan_leases().unwrap();
+        assert_eq!((scan.live, scan.reaped), (1, 0));
+    }
+
+    #[test]
+    fn every_lease_of_a_busy_store_is_seen() {
+        let store = tempfile::tempdir().unwrap();
+        let coord = Coord::open(store.path()).unwrap();
+        std::thread::scope(|threads| {
+            let scans = threads.spawn(|| (0..2000).for_each(|_| drop(coord.scan_leases())));
+            while !scans.is_finished() {
+                let mut lease = coord.lease().unwrap();
+                lease.hold_path(Path::new("/held")).unwrap();
+                let scan = coord.scan_leases().unwrap();
+                assert!(scan.paths.contains(Path::new("/held")));
+            }
+        });
     }
 }

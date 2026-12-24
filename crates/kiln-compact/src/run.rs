@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -15,23 +16,26 @@ use kiln_action::snapshot::Fingerprint;
 use kiln_action::worktree::{Manifest, Manifests};
 use kiln_store::{ContentKey, Store, Verify, clone_file};
 use kiln_sweep::{ProfileLock, lock_profile};
-use rustix::process::{Pid, test_kill_process};
 
 use crate::disk;
 use crate::place::{Loose, Ready, settle};
-use crate::press::{STAGE_NAME, Stage};
+use crate::press::Stage;
 use crate::target::{self, Contents};
 
-/// One batch needs the space of its files a second time.
-const BATCH_BYTES: u64 = 256 << 20;
+/// One batch needs the space of its files a second time. A build that starts before the batch is
+/// ready makes its work useless, so a batch is small.
+const BATCH_BYTES: u64 = 32 << 20;
 const BATCH_FILES: usize = 512;
+
+/// The number of problems that the text of a report names.
+const NAMED: usize = 10;
 
 const HELP: &str = "\
 Usage: kiln compact
 
 Compresses the store and the target directories that kiln knows, with the compression of
-the file system. Each program still reads the plain bytes, and Cargo sees no change. kiln does
-this by itself after builds, unless ~/.config/kiln/config.toml has `compress = false`.
+the file system. Each program still reads the plain bytes, and Cargo builds nothing again. kiln
+does this by itself after builds, unless ~/.config/kiln/config.toml has `compress = false`.
 ";
 
 /// Files that got a compressed copy, with the space that each one took and takes alone.
@@ -42,12 +46,28 @@ pub struct Saved {
     pub after: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub store: Saved,
     pub targets: Saved,
     /// Profile directories that a build used.
-    pub busy: u64,
+    pub busy: BTreeSet<PathBuf>,
+    /// What stayed as it was because of an error.
+    pub problems: Vec<String>,
+}
+
+impl Report {
+    /// The value, or `None` after an error. A file that is gone is no problem: a build or the
+    /// user can delete it at any time.
+    fn keep<T>(&mut self, path: &Path, result: io::Result<T>) -> Option<T> {
+        match present(result) {
+            Ok(value) => value,
+            Err(e) => {
+                self.problems.push(format!("{}: {e}", path.display()));
+                None
+            }
+        }
+    }
 }
 
 impl Saved {
@@ -55,6 +75,12 @@ impl Saved {
         self.files += 1;
         self.before += before;
         self.after += after;
+    }
+
+    pub fn join(&mut self, other: Self) {
+        self.files += other.files;
+        self.before += other.before;
+        self.after += other.after;
     }
 }
 
@@ -66,6 +92,12 @@ pub fn main(args: &[String]) -> ExitCode {
     match store_root().and_then(|root| run(&root)) {
         Ok(report) => {
             print!("{}", text(&report));
+            for problem in report.problems.iter().take(NAMED) {
+                eprintln!("kiln compact: {problem}");
+            }
+            if let Some(more @ 1..) = report.problems.len().checked_sub(NAMED) {
+                eprintln!("kiln compact: {more} more files or directories stay as they are");
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -89,8 +121,8 @@ fn text(report: &Report) -> String {
             saved.after >> 20
         );
     }
-    if report.busy > 0 {
-        let _ = writeln!(out, "{} profiles are in use and wait", report.busy);
+    if !report.busy.is_empty() {
+        let _ = writeln!(out, "{} profiles are in use and wait", report.busy.len());
     }
     out
 }
@@ -98,9 +130,21 @@ fn text(report: &Report) -> String {
 /// Compresses each file of the store and of the known target directories. Only one run works on a store at a time, and another one returns at once.
 ///
 /// # Errors
-/// Returns an error when the store cannot be read, or when a file cannot be copied. Each file
-/// that was replaced until then is complete.
+/// Returns an error when the store cannot be read. What goes wrong in one file or one directory
+/// is in the report, and the others go on.
 pub fn run(root: &Path) -> Result<Report> {
+    work(root, None)
+}
+
+/// Compresses the store and only `profiles`, which a build used during the run before.
+///
+/// # Errors
+/// See [`run`].
+pub fn run_again(root: &Path, profiles: &BTreeSet<PathBuf>) -> Result<Report> {
+    work(root, Some(profiles))
+}
+
+fn work(root: &Path, only: Option<&BTreeSet<PathBuf>>) -> Result<Report> {
     let mut report = Report::default();
     if !cfg!(target_os = "macos") {
         return Ok(report);
@@ -121,13 +165,17 @@ pub fn run(root: &Path) -> Result<Report> {
     for manifest in Manifests::new(root).read_all() {
         let blobs = blobs(&manifest, &records);
         for profile in target::profiles(&manifest) {
+            if only.is_some_and(|only| !only.contains(&profile)) {
+                continue;
+            }
             let job = Profile {
                 dir: &profile,
                 store: &store,
                 blobs: &blobs,
                 coord: &coord,
             };
-            job.press(&mut report).context(profile.display())?;
+            let done = job.press(&mut report);
+            report.keep(&profile, done);
         }
     }
     Ok(report)
@@ -137,7 +185,7 @@ fn press_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> 
     let mut loose = Vec::new();
     for key in store.keys()? {
         let path = store.object_path(&key);
-        let meta = present(fs::symlink_metadata(&path)).context(path.display())?;
+        let meta = report.keep(&path, fs::symlink_metadata(&path));
         if meta.is_some_and(|meta| disk::is_loose(&meta)) {
             loose.push(Loose {
                 path,
@@ -145,16 +193,21 @@ fn press_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> 
             });
         }
     }
-    let staging = store.root().join("staging");
+    let staging = staging(store);
     for batch in batches(loose) {
         let stage = Stage::new(&staging).context(staging.display())?;
-        let ready = pressed(&stage, &batch).context("compress the store")?;
+        let ready = pressed(&stage, &batch, report).context("compress the store")?;
         settle(&ready).context("write the store")?;
         // The collector deletes no object while the lock is held.
         let _shared = coord.gc_shared()?;
-        place(ready, &mut report.store).context("replace an object")?;
+        let saved = place(ready, report);
+        report.store.join(saved);
     }
     Ok(())
+}
+
+fn staging(store: &Store) -> PathBuf {
+    store.root().join("staging")
 }
 
 /// The object that each output of a present unit came from.
@@ -181,56 +234,76 @@ struct Profile<'a> {
 
 impl Profile<'_> {
     fn press(&self, report: &mut Report) -> io::Result<()> {
-        match lock_profile(self.dir)? {
-            ProfileLock::Acquired(_) => {}
-            ProfileLock::Held => {
-                report.busy += 1;
+        let contents = {
+            // No build script runs, so each `OUT_DIR` looks like one.
+            let Some(_build_lock) = self.lock(report)? else {
                 return Ok(());
-            }
-            ProfileLock::NoLockFile => return Ok(()),
+            };
+            Contents::of(self.dir)?
+        };
+        let staging = staging(self.store);
+        if fs::metadata(self.dir)?.dev() != fs::metadata(&staging)?.dev() {
+            return Err(io::Error::other("not on the volume of the store"));
         }
-        remove_dead_stages(self.dir)?;
-        for batch in batches(Contents::of(self.dir)?.loose()) {
-            let stage = Stage::new(self.dir)?;
+        for batch in batches(contents.loose()) {
+            let stage = Stage::new(&staging)?;
             let (mut ready, mut rest) = (Vec::new(), Vec::new());
             for file in &batch {
                 let object = file.names().find_map(|name| self.blobs.get(name));
                 let object = object.map(|key| self.store.object_path(key));
-                match clone_of(&stage, file, object.as_deref())? {
+                // The file shares the space of the object. The next run compresses both.
+                if object.as_deref().is_some_and(is_loose) {
+                    continue;
+                }
+                let clone = clone_of(&stage, file, object.as_deref());
+                match report.keep(&file.path, clone).flatten() {
                     Some(copy) => ready.push(copy),
                     None => rest.push(file),
                 }
             }
-            ready.extend(pressed(&stage, rest)?);
+            ready.extend(pressed(&stage, rest, report)?);
             if !self.place(ready, report)? {
                 return Ok(());
             }
         }
-        let contents = Contents::of(self.dir)?;
         let copies = contents.copies();
-        let stage = Stage::new(self.dir)?;
+        let stage = Stage::new(&staging)?;
         let mut ready = Vec::new();
         for (file, sources) in &copies {
-            ready.extend(clone_of(&stage, file, sources.iter().copied())?);
+            let clone = clone_of(&stage, file, sources.iter().copied());
+            ready.extend(report.keep(&file.path, clone).flatten());
         }
         self.place(ready, report)?;
         Ok(())
     }
 
-    /// Only this part needs the lock of Cargo, and it is short, so a build does not wait for the
-    /// compression. False when a build runs.
+    /// The lock of Cargo. `None` when a build has it, or when the directory is gone.
+    fn lock(&self, report: &mut Report) -> io::Result<Option<ProfileLock>> {
+        let lock = lock_profile(self.dir)?;
+        if matches!(lock, ProfileLock::Held) {
+            report.busy.insert(self.dir.to_owned());
+        }
+        Ok(matches!(lock, ProfileLock::Acquired(_)).then_some(lock))
+    }
+
+    /// Only this part and the listing need the lock of Cargo, and both are short, so a build does
+    /// not wait for the compression. False when a build runs.
     fn place(&self, mut ready: Vec<Ready<'_>>, report: &mut Report) -> io::Result<bool> {
         settle(&ready)?;
+        let Some(_build_lock) = self.lock(report)? else {
+            return Ok(false);
+        };
         let sessions = self.coord.scan_leases();
         let held = sessions.map_err(io::Error::other)?.paths;
         ready.retain(|copy| !held.iter().any(|dir| copy.path().starts_with(dir)));
-        let ProfileLock::Acquired(_build_lock) = lock_profile(self.dir)? else {
-            report.busy += 1;
-            return Ok(false);
-        };
-        place(ready, &mut report.targets)?;
+        let saved = place(ready, report);
+        report.targets.join(saved);
         Ok(true)
     }
+}
+
+fn is_loose(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| disk::is_loose(&meta))
 }
 
 /// A clone of the first compressed file among `sources` that has the bytes of `file`. It takes
@@ -240,23 +313,20 @@ fn clone_of<'f, 's>(
     file: &'f Loose,
     sources: impl IntoIterator<Item = &'s Path>,
 ) -> io::Result<Option<Ready<'f>>> {
-    let Some(meta) = present(fs::metadata(&file.path))? else {
-        return Ok(None);
-    };
+    let before = Fingerprint::of(&file.path)?;
+    let length = fs::metadata(&file.path)?.len();
     for source in sources {
         let Some(from) = present(fs::metadata(source))? else {
             continue;
         };
         let clone = stage.free();
-        // A store on another volume cannot share its space.
-        if !disk::is_loose(&from) && from.len() == meta.len() && clone_file(source, &clone).is_ok()
+        // The collector can delete the source after this look at it.
+        if disk::is_compressed(&from)
+            && from.len() == length
+            && present(clone_file(source, &clone))?.is_some()
+            && let Some(copy) = Ready::check(file, clone, before)?
         {
-            let Some(before) = present(Fingerprint::of(&file.path))? else {
-                return Ok(None);
-            };
-            if let Some(copy) = Ready::check(file, clone, before)? {
-                return Ok(Some(copy));
-            }
+            return Ok(Some(copy));
         }
     }
     Ok(None)
@@ -265,36 +335,35 @@ fn clone_of<'f, 's>(
 fn pressed<'f>(
     stage: &Stage,
     files: impl IntoIterator<Item = &'f Loose>,
+    report: &mut Report,
 ) -> io::Result<Vec<Ready<'f>>> {
     let mut before = Vec::new();
     for file in files {
-        // A file that is gone has nothing to compress.
-        if let Some(fingerprint) = present(Fingerprint::of(&file.path))? {
-            before.push((file, fingerprint));
-        }
+        let fingerprint = Fingerprint::of(&file.path);
+        before.extend(report.keep(&file.path, fingerprint).map(|now| (file, now)));
     }
     let paths: Vec<&Path> = before.iter().map(|(file, _)| file.path.as_path()).collect();
     let copies = stage.press(&paths)?;
     let mut ready = Vec::new();
     for ((file, before), copy) in before.into_iter().zip(copies) {
-        if let Some(copy) = copy {
-            ready.extend(Ready::check(file, copy, before)?);
+        if let Some(copy) = report.keep(&file.path, copy).flatten() {
+            let checked = Ready::check(file, copy, before);
+            ready.extend(report.keep(&file.path, checked).flatten());
         }
     }
     Ok(ready)
 }
 
-fn place(ready: Vec<Ready<'_>>, saved: &mut Saved) -> io::Result<()> {
+fn place(ready: Vec<Ready<'_>>, report: &mut Report) -> Saved {
+    let mut saved = Saved::default();
     for copy in ready {
-        // A build that ended before this lock can have removed the file.
-        let Some((before, after)) = present(copy.space())? else {
-            continue;
-        };
-        if copy.place()? {
+        let path = copy.path().to_owned();
+        let done = copy.space().and_then(|space| Ok((space, copy.place()?)));
+        if let Some(((before, after), true)) = report.keep(&path, done) {
             saved.add(before, after);
         }
     }
-    Ok(())
+    saved
 }
 
 fn batches(files: Vec<Loose>) -> Vec<Vec<Loose>> {
@@ -313,24 +382,4 @@ fn batches(files: Vec<Loose>) -> Vec<Vec<Loose>> {
         out.push(batch);
     }
     out
-}
-
-/// A run that was killed leaves its stage in the profile. The name holds the process.
-fn remove_dead_stages(profile: &Path) -> io::Result<()> {
-    let mut dead = BTreeSet::new();
-    for entry in fs::read_dir(profile)? {
-        let path = entry?.path();
-        let name = path.file_name().and_then(|name| name.to_str());
-        let Some((pid, _)) = name
-            .and_then(|name| name.strip_prefix(STAGE_NAME))
-            .and_then(|rest| rest.split_once('-'))
-        else {
-            continue;
-        };
-        let pid = pid.parse().ok().and_then(Pid::from_raw);
-        if pid.is_some_and(|pid| test_kill_process(pid).is_err()) {
-            dead.insert(path);
-        }
-    }
-    dead.iter().try_for_each(fs::remove_dir_all)
 }

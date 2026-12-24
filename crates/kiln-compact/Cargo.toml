@@ -10,7 +10,7 @@ publish.workspace = true
 kiln-action = { path = "../kiln-action" }
 kiln-store = { path = "../kiln-store" }
 kiln-sweep = { path = "../kiln-sweep" }
-rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 
 [dev-dependencies]
 tempfile = "3"

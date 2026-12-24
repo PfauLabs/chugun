@@ -10,22 +10,30 @@ const BUFFER: usize = 1 << 20;
 /// A smaller file saves less than its handling costs.
 const WORTH: u64 = 16 << 10;
 
+const COMPRESSED: u32 = 0x20;
+
 #[cfg(target_os = "macos")]
-fn is_compressed(meta: &fs::Metadata) -> bool {
+fn flags(meta: &fs::Metadata) -> u32 {
     use std::os::macos::fs::MetadataExt as _;
-    const UF_COMPRESSED: u32 = 0x20;
-    meta.st_flags() & UF_COMPRESSED != 0
+    meta.st_flags()
 }
 
 #[cfg(not(target_os = "macos"))]
-fn is_compressed(_meta: &fs::Metadata) -> bool {
-    false
+fn flags(_meta: &fs::Metadata) -> u32 {
+    0
 }
 
-/// True for a plain file that a compressed copy could replace.
+/// True for a compressed file with no other flag, so that a clone of it can be changed.
+#[must_use]
+pub fn is_compressed(meta: &fs::Metadata) -> bool {
+    flags(meta) == COMPRESSED
+}
+
+/// True for a plain file that a compressed copy could replace. A file with a flag, such as the
+/// one that locks it, stays as it is.
 #[must_use]
 pub fn is_loose(meta: &fs::Metadata) -> bool {
-    meta.is_file() && meta.len() >= WORTH && !is_compressed(meta)
+    meta.is_file() && meta.len() >= WORTH && flags(meta) == 0
 }
 
 /// The bytes that the file takes on the disk, without regard to clones.

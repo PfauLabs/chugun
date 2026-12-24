@@ -1,11 +1,11 @@
 #![cfg(target_os = "macos")]
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, Permissions};
 use std::os::macos::fs::MetadataExt as _;
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
 const COMPRESSED: u32 = 0x20;
@@ -85,6 +85,12 @@ impl Fixture {
         let program = self.path(tree).join("target/debug/app");
         let out = succeeded(Command::new(program).output().unwrap());
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn library(&self, tree: &str) -> PathBuf {
+        let mut found = files(&self.path(tree).join("target/debug/build"));
+        found.retain(|p| p.extension().is_some_and(|e| e == "rlib"));
+        found.pop().unwrap()
     }
 
     fn seen(&self, dir: &str) -> BTreeMap<PathBuf, Seen> {
@@ -232,21 +238,15 @@ fn a_file_with_a_name_elsewhere_and_a_foreign_file_stay_as_they_are() {
     for path in [&foreign, &own] {
         fs::write(path, vec![0u8; 1 << 20]).unwrap();
     }
-    let library = |f: &Fixture| {
-        let mut found = files(&f.path("one/target/debug/build"));
-        found.retain(|p| p.extension().is_some_and(|e| e == "rlib"));
-        found.pop().unwrap()
-    };
-    let rlib = library(&f);
+    let rlib = f.library("one");
     fs::write(&rlib, vec![1u8; 1 << 20]).unwrap();
     fs::hard_link(&rlib, f.path("elsewhere")).unwrap();
-    let dead = f.path("one/target/debug/.kiln-compact-999999999-0");
-    fs::create_dir_all(&dead).unwrap();
+    let beside = rlib.with_file_name("written-by-a-test.db");
+    fs::write(&beside, vec![0u8; 1 << 20]).unwrap();
     f.compact();
-    for path in [&rlib, &own, &foreign] {
+    for path in [&rlib, &own, &foreign, &beside] {
         assert!(!is_compressed(path), "{}", path.display());
     }
-    assert!(!dead.exists(), "the stage of a dead run is gone");
 }
 
 #[test]
@@ -268,4 +268,137 @@ fn the_background_run_compresses_unless_the_user_stops_it() {
     fs::remove_file(f.path("config.toml")).unwrap();
     assert!(run());
     assert!(large(&build).iter().all(|path| is_compressed(path)));
+}
+
+#[test]
+fn an_out_dir_stays_as_it_is_and_cargo_builds_nothing_again() {
+    let f = Fixture::new();
+    let write = |name: &str, text: &str| {
+        let path = f.path("one").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "maker/Cargo.toml",
+        "[package]\nname = \"maker\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlinks = \"maker\"\n",
+    );
+    write("maker/src/lib.rs", "");
+    write(
+        "maker/build.rs",
+        r#"fn main() {
+            let include = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("include");
+            std::fs::create_dir_all(&include).unwrap();
+            std::fs::write(include.join("large.a"), vec![7u8; 1 << 20]).unwrap();
+            println!("cargo::metadata=include={}", include.display());
+            println!("cargo::rerun-if-changed=build.rs");
+        }"#,
+    );
+    write(
+        "build.rs",
+        r#"fn main() {
+            println!("cargo::rerun-if-changed={}", std::env::var("DEP_MAKER_INCLUDE").unwrap());
+        }"#,
+    );
+    let manifest = fs::read_to_string(f.path("one/Cargo.toml")).unwrap();
+    write(
+        "Cargo.toml",
+        &format!("{manifest}[dependencies]\nmaker = {{ path = \"maker\" }}\n"),
+    );
+    // The directory of the headers is newer than the first run of the script that looks at it.
+    f.build("one");
+    f.build("one");
+    let mut made = files(&f.path("one/target"));
+    made.retain(|path| path.ends_with("large.a"));
+    assert_eq!(made.len(), 1);
+    f.compact();
+    assert!(!is_compressed(&made[0]));
+    let log = f.build("one");
+    assert!(!log.contains("Dirty") && log.contains("Fresh app"), "{log}");
+}
+
+#[test]
+fn what_cannot_be_read_or_replaced_stops_no_other_file() {
+    let f = Fixture::new();
+    f.build("one");
+    f.build("two");
+    // Other bytes, so that the store has no copy.
+    let (closed, locked) = (f.library("one"), f.library("two"));
+    for path in [&closed, &locked] {
+        fs::write(path, vec![1u8; 1 << 20]).unwrap();
+    }
+    fs::set_permissions(&closed, Permissions::from_mode(0o200)).unwrap();
+    let chflags = |flag: &str| {
+        let status = Command::new("chflags").arg(flag).arg(&locked).status();
+        assert!(status.unwrap().success());
+    };
+    chflags("uchg");
+    let mut kiln = f.command(env!("CARGO_BIN_EXE_kiln"));
+    let out = succeeded(kiln.arg("compact").output().unwrap());
+    let problems = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        problems.contains(closed.to_str().unwrap()) && problems.lines().count() == 1,
+        "{problems}"
+    );
+    for tree in ["one", "two"] {
+        let others = large(&f.path(tree).join("target/debug/build"));
+        for path in others
+            .iter()
+            .filter(|path| ![&closed, &locked].contains(path))
+        {
+            assert!(is_compressed(path), "{}", path.display());
+        }
+    }
+    assert!(!is_compressed(&closed) && !is_compressed(&locked));
+    chflags("nouchg");
+    let staging = fs::read_dir(f.path("store/staging")).unwrap();
+    assert_eq!(staging.count(), 0);
+}
+
+#[test]
+fn a_target_directory_that_the_user_deletes_does_not_come_back() {
+    let f = Fixture::new();
+    let (target, debug) = (f.path("one/target"), f.path("one/target/debug"));
+    let names = || -> Vec<PathBuf> {
+        let entries = fs::read_dir(&debug).unwrap();
+        entries.map(|entry| entry.unwrap().path()).collect()
+    };
+    for round in 0..6 {
+        f.build("one");
+        let before = names();
+        let mut kiln = f.command(env!("CARGO_BIN_EXE_kiln"));
+        let compact = kiln.arg("compact").stdout(Stdio::null()).spawn();
+        for _ in 0..round * 1000 {
+            assert_eq!(names().len(), before.len(), "a directory of kiln");
+        }
+        // A replacement in the directory that is listed now can hide a name from the list.
+        while target.exists() {
+            let _ = fs::remove_dir_all(&target);
+        }
+        assert!(compact.unwrap().wait().unwrap().success());
+        assert!(!target.exists(), "round {round}");
+    }
+}
+
+#[test]
+fn a_file_waits_for_the_object_that_it_shares_its_space_with() {
+    let f = Fixture::new();
+    f.build("one");
+    let objects = files(&f.path("store/objects"));
+    let stored: Vec<Vec<u8>> = objects.iter().map(|o| fs::read(o).unwrap()).collect();
+    let mut shared = large(&f.path("one/target/debug/build"));
+    shared.retain(|path| stored.contains(&fs::read(path).unwrap()));
+    assert_ne!(shared, Vec::<PathBuf>::new());
+    let set_mode = |mode: u32| {
+        for object in &objects {
+            fs::set_permissions(object, Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    set_mode(0o000);
+    f.compact();
+    for path in &shared {
+        assert!(!is_compressed(path), "{} is a second copy", path.display());
+    }
+    set_mode(0o444);
+    f.compact();
+    assert!(shared.iter().all(|path| is_compressed(path)));
 }

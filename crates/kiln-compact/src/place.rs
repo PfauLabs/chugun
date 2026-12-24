@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use kiln_action::files::present;
 use kiln_action::snapshot::Fingerprint;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 
 use crate::disk;
 
@@ -67,7 +68,7 @@ impl<'a> Ready<'a> {
     /// Returns false when the file changed since the check.
     ///
     /// # Errors
-    /// Returns an error when a rename fails. Each name then has the old file or the new one.
+    /// Returns an error when an exchange fails. Each name then has the old file or the new one.
     pub fn place(self) -> io::Result<bool> {
         let unchanged = |path: &Path| Fingerprint::of(path).is_ok_and(|now| now == self.before);
         if !self.file.names().all(|path| unchanged(path)) {
@@ -76,11 +77,16 @@ impl<'a> Ready<'a> {
         for (i, name) in self.file.other_names.iter().enumerate() {
             let link = self.copy.with_extension(format!("link{i}"));
             fs::hard_link(&self.copy, &link)?;
-            fs::rename(&link, name)?;
+            exchange(&link, name)?;
         }
-        fs::rename(&self.copy, &self.file.path)?;
+        exchange(&self.copy, &self.file.path)?;
         Ok(true)
     }
+}
+
+/// A plain rename would bring back a file that `rm` or `cargo clean` deleted a moment ago.
+fn exchange(copy: &Path, name: &Path) -> io::Result<()> {
+    Ok(renameat_with(CWD, copy, CWD, name, RenameFlags::EXCHANGE)?)
 }
 
 /// Brings the copies to the disk, so that a power loss after the rename leaves no empty file.
@@ -176,6 +182,9 @@ mod tests {
         let ready = Ready::check(&case.file, case.copy("bytes"), before).unwrap();
         assert!(ready.is_none(), "a write since the first look");
         fs::remove_file(&case.file.path).unwrap();
+        let gone = exchange(&case.copy("bytes"), &case.file.path).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+        assert!(!case.file.path.exists());
         assert!(
             Ready::check(&case.file, case.copy("bytes"), before)
                 .unwrap()

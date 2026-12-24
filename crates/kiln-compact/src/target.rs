@@ -12,8 +12,11 @@ use kiln_action::worktree::Manifest;
 use crate::disk;
 use crate::place::Loose;
 
-/// The directories of a profile that hold only what Cargo and rustc made.
+/// The directories of a profile where Cargo and rustc put what they make.
 const OWN: [&str; 4] = ["build", "deps", "examples", "incremental"];
+
+/// The names of what rustc makes. A test can write its own files beside its program.
+const MADE: [&str; 6] = ["a", "d", "dylib", "o", "rlib", "rmeta"];
 
 /// The profile directories in which kiln served a unit.
 #[must_use]
@@ -30,7 +33,7 @@ pub fn profiles(manifest: &Manifest) -> BTreeSet<PathBuf> {
 
 /// What a profile holds.
 pub struct Contents {
-    /// The files that Cargo and rustc made.
+    /// The files that rustc made.
     own: Vec<(PathBuf, Metadata)>,
     /// The files beside their directories. Cargo puts a program there, as a link or as a copy.
     /// Any other file can belong to a program that writes to it now.
@@ -44,8 +47,12 @@ impl Contents {
         let (mut own, mut top) = (Vec::new(), Vec::new());
         let mut dirs: Vec<PathBuf> = OWN.iter().map(|dir| profile.join(dir)).collect();
         while let Some(dir) = dirs.pop() {
-            list(&dir, &mut own, &mut dirs)?;
+            if !is_out_dir(&dir) {
+                list(&dir, &mut own, &mut dirs)?;
+            }
         }
+        let sessions = profile.join("incremental");
+        own.retain(|(path, meta)| path.starts_with(&sessions) || is_made(path, meta));
         list(profile, &mut top, &mut Vec::new())?;
         Ok(Self { own, top })
     }
@@ -96,6 +103,21 @@ impl Contents {
             })
             .collect()
     }
+}
+
+/// The `OUT_DIR` of a build script: `build/<unit>/out`, or `build/<package>/<hash>/out` beside a
+/// directory `run`. A program can write to a file there while it runs, and Cargo looks at the
+/// time of a directory there when a build script asks for it.
+fn is_out_dir(dir: &Path) -> bool {
+    let Some(unit) = dir.parent().filter(|_| dir.ends_with("out")) else {
+        return false;
+    };
+    unit.parent().is_some_and(|above| above.ends_with("build")) || unit.join("run").is_dir()
+}
+
+fn is_made(path: &Path, meta: &Metadata) -> bool {
+    let kind = path.extension().and_then(|kind| kind.to_str());
+    meta.mode() & 0o111 != 0 || kind.is_some_and(|kind| MADE.contains(&kind))
 }
 
 fn list(

@@ -8,7 +8,7 @@ All notable changes to `kiln` are documented here. The format follows
 
 ### Added
 
-- On macOS, kiln compresses the store and the target directories in the background after builds, with the compression of APFS. Files keep their bytes and times, so Cargo sees no change. `kiln compact` does it at once, and `compress = false` in `config.toml` stops it.
+- On macOS, kiln compresses the store and the target directories in the background after builds, with the compression of APFS. Files keep their bytes and times, so Cargo builds nothing again. `kiln compact` does it at once, and `compress = false` in `config.toml` stops it.
 - On macOS, kiln watches what each proc macro reads during a compile and keys the unit on it. Macros need no list entry any more, and a macro that reads files or variables no longer stops the cache for every crate above it. `KILN_WATCH=off` turns this off.
 - Units with `-l static` are cached.
 - kiln collects its store by itself, at most once per hour after a build. A record stays while a target directory has a unit that came from it, and 3 days after its last use. `~/.config/kiln/config.toml` sets `auto`, `keep_days`, `cap_gb` and `floor_gb`.
@@ -35,6 +35,7 @@ All notable changes to `kiln` are documented here. The format follows
 - An edit that stayed out of the store kept the record of the version before it for as long as the worktree was in use.
 - A proc macro could hide a file or environment read from the source check behind a quote in a char literal, such as `'\''|'"'`, or behind a literal suffix. A unit that used the macro then hit after the file changed. The check now uses the lexer of rustc, and records of older versions no longer hit.
 - `kiln gc` and `kiln sweep --delete` stop when a lease cannot be read. Before, an unreadable lease counted as no lease, so a collection could delete records that a live build held.
+- `kiln status` or `kiln sweep` could delete the lease of a build that started at the same instant, so a collection did not see what that build used. A lease now looks for its file after it has the lock.
 - `kiln test` runs a test plain when a directory that the test can read cannot be read by kiln. Before, such a directory counted as absent, so a later run could replay a result of other content.
 - A `Cargo.toml` that kiln cannot read stops the publish of a unit that loads a package-class macro through a dependency.
 - `kiln test` reports a contradicted result that it cannot delete.
