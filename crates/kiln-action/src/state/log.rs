@@ -24,6 +24,7 @@ pub enum Event {
     Collected,
     Compacted,
     Degraded,
+    Seeded,
 }
 
 impl Event {
@@ -44,6 +45,7 @@ impl Event {
             Self::Collected => "collected",
             Self::Compacted => "compacted",
             Self::Degraded => "degraded",
+            Self::Seeded => "seeded",
         }
     }
 }

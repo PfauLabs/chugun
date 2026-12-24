@@ -134,6 +134,33 @@ pub fn without_files(text: &[u8], drop: impl Fn(&Path) -> bool) -> Vec<u8> {
     out
 }
 
+/// The text that rustc writes when it gets the full path of the output directory. It names an
+/// output at the start of a dep-info rule and in an artifact notice. A path with a character that
+/// one of the two forms escapes stays as it is.
+#[must_use]
+pub fn with_full_out_dir(text: &[u8], dir: &Path, full: &Path) -> Vec<u8> {
+    const NOTICE: &[u8] = b"{\"$message_type\":\"artifact\",\"artifact\":\"";
+    let full = full.join("").into_os_string().into_vec();
+    let dir = dir.join("").into_os_string().into_vec();
+    if full
+        .iter()
+        .any(|b| b" \\\"".contains(b) || b.is_ascii_control())
+    {
+        return text.to_vec();
+    }
+    let lines = text.split(|b| *b == b'\n').map(|line| {
+        let (before, named) = match line.strip_prefix(NOTICE) {
+            Some(named) => (NOTICE, named),
+            None => (&[][..], line),
+        };
+        match named.strip_prefix(dir.as_slice()) {
+            Some(rest) => [before, &full, rest].concat(),
+            None => line.to_vec(),
+        }
+    });
+    lines.collect::<Vec<_>>().join(&b'\n')
+}
+
 fn kept_line(line: &[u8], drop: &impl Fn(&Path) -> bool) -> Option<Vec<u8>> {
     if let Some(rest) = line.strip_prefix(CHECKSUM_PREFIX) {
         return match parse_checksum(rest) {

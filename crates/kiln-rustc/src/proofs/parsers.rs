@@ -1,13 +1,15 @@
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kiln_action::roots::{RootName, Roots};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
 use crate::args;
-use crate::depinfo::{DepInfo, escape_env, expand_template, unescape_env, without_files};
+use crate::depinfo::{
+    DepInfo, escape_env, expand_template, unescape_env, with_full_out_dir, without_files,
+};
 use crate::link_report::{INPUT, LinkReport, NOT_FOUND, OUTPUT, VERSION};
 
 /// The escaping of `escape_dep_filename` in `rustc_interface/src/passes.rs`.
@@ -30,7 +32,7 @@ fn rustc_escape_env(value: &str) -> String {
 
 fn roots(target: &str) -> Roots {
     Roots::new(
-        std::path::Path::new("/cwd"),
+        Path::new("/cwd"),
         vec![(RootName::new("TARGET"), PathBuf::from(target))],
     )
 }
@@ -224,6 +226,39 @@ proptest! {
         let shown = without_files(text.as_bytes(), |p| dropped.iter().any(|d| d.as_os_str() == p.as_os_str()));
         prop_assert_eq!(String::from_utf8_lossy(&shown), rustc_text(&kept));
         prop_assert_eq!(without_files(text.as_bytes(), |_| false), text.as_bytes());
+    }
+
+    /// The texts of a run with a relative output directory become the texts of a run with the
+    /// full path. A line of a source or of a diagnostic keeps its bytes.
+    #[test]
+    fn the_full_out_dir_gives_the_text_that_rustc_writes_for_it(
+        lines in vec((0..4usize, "[a-z.]{1,4}"), 0..8),
+    ) {
+        let text = |dir: &str| {
+            let line = |(kind, name): &(usize, String)| match kind {
+                0 => format!("{dir}/{name}: src/lib.rs t/o/{name}"),
+                1 => format!(r#"{{"$message_type":"artifact","artifact":"{dir}/{name}","emit":"link"}}"#),
+                2 => format!("src/{name}:"),
+                _ => format!(r#"{{"$message_type":"diagnostic","message":"t/o/{name}"}}"#),
+            };
+            lines.iter().map(line).collect::<Vec<_>>().join("\n")
+        };
+        let full = with_full_out_dir(text("t/o").as_bytes(), Path::new("t/o"), Path::new("/w/t/o"));
+        prop_assert_eq!(String::from_utf8_lossy(&full), text("/w/t/o"));
+    }
+
+    /// Only the output directory changes, in both spellings of the option.
+    #[test]
+    fn another_out_dir_changes_no_other_argument(
+        before in vec("--cfg=[a-z]{1,3}", 0..3),
+        after in vec("-C[a-z]{1,3}", 0..3),
+        joined in any::<bool>(),
+    ) {
+        let argv = |dir: &str, joined: bool| -> Vec<OsString> {
+            let own = if joined { vec![format!("--out-dir={dir}")] } else { vec!["--out-dir".into(), dir.into()] };
+            before.iter().cloned().chain(own).chain(after.iter().cloned()).map(OsString::from).collect()
+        };
+        prop_assert_eq!(args::with_out_dir(&argv("/w/o", joined), Path::new("o")), argv("o", false));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::key::{
 use crate::lineage::{self, Dependency, is_dylib};
 use crate::link::LinkInput;
 use crate::loader;
-use crate::path_mode::PathMode;
+use crate::path_mode::{CwdRemap, PathMode};
 use crate::session;
 use crate::toolchain::{Channel, Toolchain};
 use kiln_action::digest::{Digest, EnvName, hash_file};
@@ -63,6 +63,7 @@ pub struct Gather<'a> {
     pub allowlist: &'a Allowlist,
     pub cwd: &'a Path,
     pub path_mode: PathMode,
+    pub cwd_remap: Option<&'a CwdRemap>,
     pub link: Option<&'a LinkInput>,
     pub driver: Option<DriverKey>,
 }
@@ -124,7 +125,9 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
         sysroot: g.toolchain.sysroot.clone(),
         target_spec: target_spec(g)?,
         roots: g.roots.digest_of(roots_pinned),
-        path_mode: g.path_mode,
+        path_marker: g
+            .cwd_remap
+            .map_or_else(|| g.path_mode.key_marker(), |r| r.key_marker().to_owned()),
         proof,
         allowlist: g.allowlist.identity(),
         opts: args::split_rendering(&g.unit.opts).keyed,

@@ -13,7 +13,6 @@ use crate::key::{
     ClosureProof, DriverKey, DriverKind, EnvInput, ExternInput, KeyInput, LinkDirInput, LinkKey,
     SearchFile, TargetSpec, fields,
 };
-use crate::path_mode::PathMode;
 
 /// What K1 must distinguish. The loader override is left out: `check_policy` refuses it before
 /// a key exists. An ambiguous target is refused the same way.
@@ -22,7 +21,7 @@ struct Normal {
     toolchain: Vec<u8>,
     roots: Vec<u8>,
     sysroot: Vec<u8>,
-    path_mode: Vec<u8>,
+    path_marker: Vec<u8>,
     proof: (Vec<u8>, Vec<u8>),
     target: (String, Vec<u8>),
     link: Option<(Vec<u8>, Vec<u8>)>,
@@ -65,7 +64,7 @@ fn normalize(input: &KeyInput) -> Normal {
         toolchain: d(&input.toolchain),
         roots: d(&input.roots),
         sysroot: input.sysroot.as_os_str().as_bytes().to_vec(),
-        path_mode: s(&input.path_mode.key_marker()),
+        path_marker: s(&input.path_marker),
         // Its own names, so that two variants with one name in the key fail the test.
         proof: match input.proof {
             ClosureProof::Argv => (s("argv"), d(&input.allowlist)),
@@ -124,7 +123,7 @@ fn decode(fields: &[(String, Vec<u8>)]) -> Option<Normal> {
     n.toolchain = take("toolchain")?;
     n.roots = take("roots")?;
     n.sysroot = take("sysroot")?;
-    n.path_mode = take("path-mode")?;
+    n.path_marker = take("path-mode")?;
     let rest: Vec<&(String, Vec<u8>)> = it.collect();
     let mut i = 0;
     let tag = |i: usize| rest.get(i).map(|(t, _)| t.as_str());
@@ -237,7 +236,7 @@ fn key_input() -> impl Strategy<Value = KeyInput> {
     let head = (
         digest(),
         text(),
-        prop_oneof![Just(PathMode::Remapped), Just(PathMode::Pinned)],
+        text(),
         (
             prop_oneof![
                 Just(ClosureProof::Argv),
@@ -272,14 +271,14 @@ fn key_input() -> impl Strategy<Value = KeyInput> {
     );
     (head, tail).prop_map(
         |(
-            (toolchain, sysroot, path_mode, (proof, allowlist), target_spec, link, opts, input),
+            (toolchain, sysroot, path_marker, (proof, allowlist), target_spec, link, opts, input),
             (externs, link_dirs, search_files, env, roots, root_source, driver),
         )| KeyInput {
             toolchain,
             sysroot: PathBuf::from(sysroot),
             target_spec,
             roots,
-            path_mode,
+            path_marker,
             proof,
             allowlist,
             opts,

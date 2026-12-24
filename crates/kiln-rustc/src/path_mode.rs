@@ -1,7 +1,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::args::Opt;
+use kiln_action::worktree::target_dir;
+
+use crate::args::{Opt, Unit, UnitKind};
 
 pub const CWD_TOKEN: &str = "/kiln/cwd";
 pub const TARGET_TOKEN: &str = "/kiln/target";
@@ -50,6 +52,65 @@ impl PathMode {
             Self::Remapped => format!("remap/v2 {CWD_TOKEN} {TARGET_TOKEN}"),
             Self::Pinned => format!("pinned/v2 {TARGET_TOKEN}"),
         }
+    }
+}
+
+/// The remap of a unit with incremental state. `--remap-path-prefix` names the worktree, and
+/// rustc drops a state that it made with another value. `-Zremap-cwd-prefix` names only the
+/// token. The outputs hold the same paths wherever the target directory is.
+pub struct CwdRemap {
+    flags: Vec<OsString>,
+    marker: String,
+}
+
+impl CwdRemap {
+    /// Only for a rustc that `Toolchain::shares_incremental_state` accepts. `None` for a unit without
+    /// incremental state, and when the call sets an option that the flag or
+    /// the state of another worktree does not agree with: a remap of the caller, which has to
+    /// win, and `-Z cache-proc-macros`, which keeps what a macro read in the other worktree.
+    /// A proc macro has the same flags when it passes through, so it keeps the older remap.
+    #[must_use]
+    pub fn choose(
+        unit: &Unit,
+        (cwd, alias): (&Path, Option<&Path>),
+        target: &Path,
+    ) -> Option<Self> {
+        unit.incremental_dir()?;
+        let conflict = unit.opts.iter().any(|o| {
+            o.flag == "--remap-path-prefix"
+                || o.flag == "-Z" && o.value_str().starts_with("cache-proc-macros")
+        });
+        if conflict || unit.kind == UnitKind::ProcMacro {
+            return None;
+        }
+        let mut flags = vec![OsString::from(format!("-Zremap-cwd-prefix={CWD_TOKEN}"))];
+        flags.extend(alias.map(|dir| remap_flag(dir, CWD_TOKEN)));
+        let token = if let Ok(inside) = target.strip_prefix(cwd) {
+            format!("{CWD_TOKEN}/{}", inside.to_str()?)
+        } else {
+            let inside = target.strip_prefix(target_dir(target)?).ok()?;
+            let token = format!("{CWD_TOKEN}/target/{}", inside.to_str()?);
+            flags.push(remap_flag(target, &token));
+            token
+        };
+        let marker = format!("remap-cwd/v1 {CWD_TOKEN} {token}");
+        Some(Self { flags, marker })
+    }
+
+    #[must_use]
+    pub fn flags(&self) -> &[OsString] {
+        &self.flags
+    }
+
+    /// True when no flag names a path of this worktree.
+    #[must_use]
+    pub fn is_portable(&self) -> bool {
+        self.flags.len() == 1
+    }
+
+    #[must_use]
+    pub fn key_marker(&self) -> &str {
+        &self.marker
     }
 }
 

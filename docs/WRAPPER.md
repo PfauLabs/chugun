@@ -30,6 +30,7 @@ The log has one line per wrapper decision: `<ms> pid=<pid> <event> label=<name> 
 | `miss-error` | rustc ran. A store write failed. The build result is valid, unless `KILN_STRICT=1`. |
 | `passthrough` | Policy: the call is not cacheable. Detail has `reason=policy:<name>`. |
 | `audit-ok` | `KILN_AUDIT=1`: rustc ran and its outputs equal the cached ones. |
+| `seeded` | An edited unit starts from the incremental state of another target directory. Detail names that directory. The next line of the unit is the result. |
 | `degraded` | The build result is right, but a later step failed. Detail names the step. It costs a later hit or disk space. |
 | `collected` | A collection ran in the background. Detail is what it deleted, or why it failed. |
 | `audit-failure` | `KILN_AUDIT=1`: an output differs. Detail names the first file and byte. |
@@ -124,7 +125,7 @@ There are two kinds of reason.
 - `policy:*` means that kiln decided not to cache the call. Examples: `policy:unsupported-codegen-option`, `policy:proc-macro-not-allowlisted`. The log event is `passthrough`. These decisions never fail a build.
 - `internal:<stage>` means a kiln error. The stage is `setup`, `key`, `lookup`, `deliver` or `publish`. The log event is `fallback`.
 
-An internal error before rustc starts leads to plain rustc with the original arguments. A panic does the same. After rustc starts, kiln never runs it again. A publish error goes to the log as `miss-error`, and the exit status of rustc stays. A hit that fails part way also runs plain rustc, which overwrites the partial files.
+An internal error before rustc starts leads to plain rustc with the original arguments. A panic does the same. After rustc starts, kiln never runs it again, except after a break that a state from another worktree can cause (see "State from another worktree"). A publish error goes to the log as `miss-error`, and the exit status of rustc stays. A hit that fails part way also runs plain rustc, which overwrites the partial files.
 
 With `KILN_STRICT=1`, an internal error fails the call: kiln prints the reason on stderr and exits with status 70. A `miss-error` also fails the call. Policy reasons stay non-fatal.
 
@@ -159,7 +160,33 @@ A unit with `-C incremental` is looked up like any other unit. K1 holds the opti
 - On a miss, rustc runs with incremental compilation, as with plain Cargo. kiln gives each unit its own state directory, `<incremental directory of Cargo>/<crate><extra-filename>/`, by a last `-C incremental` option. `cargo clean -p` removes it, because its name starts with the crate name.
 - kiln publishes the result only when the unit has no state in this target directory. The compile then reuses nothing, so its result depends only on the inputs that the key and the record hold. A session that a kill cut short does not count as state, because rustc never reads it.
 - After a hit, kiln puts a mark into the state directory. The next miss there follows an edit, and its result is not published. An edit thus adds nothing to the store, and the log has `miss-unpublished an incremental compile after an edit`.
-- The first edit of a delivered unit compiles the whole crate, because a hit brings no state. Each later edit is incremental.
+- A hit brings no state. The first edit of a delivered unit starts from the state of another target directory, when rustc can use it. See "State from another worktree". Without such a state, it compiles the whole crate. Each later edit is incremental.
+
+### State from another worktree
+
+rustc keeps a hash of its options in the state, and it drops a state with another hash. `--remap-path-prefix` puts the path of the worktree into this hash. From 1.98, `-Zremap-cwd-prefix` does not (rust-lang/rust#157348). So this feature needs a toolchain that takes `-Z` flags, version 1.98 or later: a nightly toolchain, or a caller that sets `RUSTC_BOOTSTRAP=1`. kiln never sets that variable, because it lets a crate use unstable features. A stable toolchain has no flag for this.
+
+For a unit with `-C incremental` on such a toolchain, kiln changes two arguments. This also applies to a compile that kiln publishes.
+
+- `-Zremap-cwd-prefix=/kiln/cwd` replaces the two `--remap-path-prefix` flags. A target directory below the working directory gets the path that follows from it, such as `/kiln/cwd/target/debug`. For a target directory outside the working directory, kiln adds `--remap-path-prefix=<$TARGET>=/kiln/cwd/target/<profile>`, so the outputs hold the same paths and one record serves both. K1 holds the path that stands for `$TARGET`.
+- `--out-dir` gets the path relative to the working directory. Each object file depends on the text of `--out-dir`, so with the full path rustc would compile all of them again. The outputs do not change. kiln writes the full path into the dep-info file and into the notices of the record. Cargo reads a notice while rustc runs, with the relative path. It uses only the end of that path.
+
+The first edit of a delivered unit then does these steps before rustc starts.
+
+1. kiln looks for the state directory of the unit in each other target directory of `<store>/targets/`. A directory counts only when its last compile named no path of its worktree in an option. The file `portable` in the directory states this.
+2. It takes the newest session that rustc finished, for each crate id. It takes the shared lock of the session, as rustc does to read one, so no rustc removes the session.
+3. It clones each file into `seeding/`, and reads the list of files again. A changed list means that another process deletes the session, and kiln leaves it out.
+4. It writes the lock file of the session and renames `seeding/` to the name of the session. rustc reads no other name, so a crash leaves nothing that rustc can read.
+
+- A clone has its own inode. rustc makes hard links between its sessions and its outputs, and none of them reaches the donor.
+- kiln never copies bytes for this. On a file system without clones, or on another volume, the unit compiles without state.
+- rustc decides whether the state fits. It compares its version and the hash of its options, and then each input. The result is the one that an edit in the other worktree gives.
+- The result is never published, because the unit came from the store in this target directory.
+- An error here goes to the log as `degraded`, and the unit compiles without state. rustc has no checksum for its state, so a damaged one can break it. When rustc ends with a status other than 0 and 1, kiln removes the state and runs rustc again. It does not run rustc again when Cargo already has the notice of the metadata file. That call then fails, and the next one starts without state.
+- A proc macro, a call with its own `--remap-path-prefix` and a call with `-Z cache-proc-macros` keep the older flags and get no state. A call with a target directory outside the working directory, or whose `PWD` names the working directory by another path, shares records but gets no state.
+- `KILN_SEED=off` turns this off.
+
+The metadata of an incremental compile can differ from the metadata of a compile without state: rustc writes some tables in another order. This is so with plain Cargo too. The object files are equal. With `-C embed-bitcode=yes`, the bitcode in an unchanged object can hold the checksum of an earlier version of its source file, as after each incremental compile. Cargo passes `-C embed-bitcode=no` unless the profile uses LTO.
 
 ## Lineage
 
@@ -198,6 +225,7 @@ If an output holds the text of `$TARGET`, the record gets a `roots` read. A cons
 The wrapper has two path modes for the working directory.
 
 - `remapped`: the input path is relative, the working directory is outside the Cargo home, and the caller gave no `--remap-path-scope`. The wrapper puts `--remap-path-prefix=<cwd>=/kiln/cwd` before the caller arguments, for the working directory and for the `PWD` spelling of it. A later caller flag wins. K1 holds the token and not the working directory, so workspace members share across worktrees. Cargo gives a relative input path to workspace members only.
+- A `remapped` unit with incremental state gets other flags on some toolchains, see "State from another worktree".
 - `pinned`: all other calls, such as registry crates. K1 holds the working directory and the Cargo home, as before. Registry crates run in their package directory, so they share across worktrees in any case.
 
 The wrapper also puts `--remap-path-prefix=<$TARGET>=/kiln/target` after the working directory flag in both modes. Rustc uses the last mapping that matches, so a target directory inside the working directory maps to the target token. A generated file that a unit includes by path (for example under `$OUT_DIR`) then leaves no target path in the rlib or rmeta. Dep-info is not remapped by rustc: it keeps the real paths, and a hit writes the real paths of the new call. An `env!("OUT_DIR")` read still gives an `env` read with the real value, because the value can reach the output as text or as a length. Such a unit shares only within one target directory.

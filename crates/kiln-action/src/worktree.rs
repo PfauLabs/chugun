@@ -5,12 +5,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::digest::{Digest, K2};
 use crate::error::{Context, Result};
+use crate::files::present;
 use crate::hit::replace_file;
 
 /// Cargo writes this file into each target directory before the first compile.
@@ -85,6 +86,34 @@ impl Manifests {
             line
         };
         out.write_all(text.as_bytes()).context(file.display())
+    }
+
+    /// The same path in each other target directory that the store knows. A manifest that
+    /// another process creates now can have no first line yet, and does not count.
+    ///
+    /// # Errors
+    /// Returns an error when a manifest that exists cannot be read.
+    pub fn counterparts(&self, path: &Path) -> Result<Vec<PathBuf>> {
+        let Some((target, inside)) =
+            target_dir(path).and_then(|t| Some((t, path.strip_prefix(t).ok()?)))
+        else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        let listing = present(fs::read_dir(&self.dir)).context(self.dir.display())?;
+        for entry in listing.into_iter().flatten() {
+            let file = entry.context(self.dir.display())?.path();
+            let Some(manifest) = present(fs::File::open(&file)).context(file.display())? else {
+                continue;
+            };
+            let mut first = String::new();
+            BufReader::new(manifest)
+                .read_line(&mut first)
+                .context(file.display())?;
+            let other = first.strip_suffix('\n').and_then(parse_header);
+            found.extend(other.filter(|o| o != target).map(|o| o.join(inside)));
+        }
+        Ok(found)
     }
 
     /// Every manifest that can be read. A line of another shape is skipped.
@@ -168,15 +197,18 @@ pub fn older(at: SystemTime, now: SystemTime, keep: Duration) -> bool {
     now.duration_since(at).is_ok_and(|age| age >= keep)
 }
 
+/// The target directory of Cargo that holds `path`.
+#[must_use]
+pub fn target_dir(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|a| a.join(CARGO_TAG).is_file())
+}
+
 /// The target directory of a dep-info file, and the path of the file in it. Without a tag of
 /// Cargo, the directory of the file stands for the target directory. `None` when a line of a
 /// manifest cannot hold the paths.
 fn split(dep_info: &Path) -> Option<(&Path, &str)> {
     let dir = dep_info.parent()?;
-    let target = dir
-        .ancestors()
-        .find(|a| a.join(CARGO_TAG).is_file())
-        .unwrap_or(dir);
+    let target = target_dir(dir).unwrap_or(dir);
     let unit = dep_info.strip_prefix(target).ok()?.to_str()?;
     let fits = |text: &str| !text.contains('\n');
     (fits(unit) && target.to_str().is_some_and(fits)).then_some((target, unit))
@@ -184,6 +216,10 @@ fn split(dep_info: &Path) -> Option<(&Path, &str)> {
 
 fn header(target: &Path) -> String {
     format!("# {}\n", target.display())
+}
+
+fn parse_header(line: &str) -> Option<PathBuf> {
+    line.strip_prefix("# ").map(PathBuf::from)
 }
 
 fn line(used: &Use) -> String {
@@ -213,7 +249,7 @@ fn parse(line: &str) -> Option<Use> {
 fn read_manifest(file: &Path) -> Option<Manifest> {
     let text = fs::read_to_string(file).ok()?;
     let (first, rest) = text.split_once('\n')?;
-    let target = PathBuf::from(first.strip_prefix("# ")?);
+    let target = parse_header(first)?;
     let uses: Vec<Use> = rest.lines().filter_map(parse).collect();
     let units: BTreeSet<&str> = uses.iter().map(|u| u.unit.as_str()).collect();
     let present = units

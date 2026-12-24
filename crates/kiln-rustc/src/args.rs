@@ -2,7 +2,7 @@ use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::policy::Unsupported;
 
@@ -197,6 +197,23 @@ pub fn serial_frontend(args: &[OsString]) -> Vec<OsString> {
             continue;
         }
         out.push(arg.clone());
+    }
+    out
+}
+
+/// The arguments with another spelling of the output directory.
+#[must_use]
+pub fn with_out_dir(args: &[OsString], dir: &Path) -> Vec<OsString> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--out-dir" {
+            it.next();
+        } else if !arg.as_bytes().starts_with(b"--out-dir=") {
+            out.push(arg.clone());
+            continue;
+        }
+        out.extend(["--out-dir".into(), dir.into()]);
     }
     out
 }
@@ -484,6 +501,15 @@ fn is_builtin_backend(setting: &str) -> bool {
 }
 
 impl Unit {
+    /// The directory that Cargo gives for incremental state. `None` when it asks for none.
+    #[must_use]
+    pub fn incremental_dir(&self) -> Option<&Path> {
+        let mut from_last = self.opts.iter().rev().filter(|o| o.flag == "-C");
+        from_last
+            .find_map(|o| o.value_str().strip_prefix("incremental="))
+            .map(Path::new)
+    }
+
     #[must_use]
     pub fn is_executable(&self) -> bool {
         matches!(self.kind, UnitKind::Executable { .. })

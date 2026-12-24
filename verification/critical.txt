@@ -45,7 +45,8 @@ crates/kiln-facts/src/session.rs crates/kiln/tests/oindex.rs
 crates/kiln-rustc/src/call/workspace.rs crates/kiln/tests/workspace_wrapper.rs
 crates/kiln-rustc/src/call/members.rs crates/kiln/tests/workspace_wrapper.rs
 crates/kiln-seccomp/src/ crates/kiln-fence/tests/seccomp.rs docs/FENCE.md
-crates/kiln-rustc/src/incremental.rs crates/kiln/tests/wrapper.rs docs/VERIFICATION.md
+crates/kiln-rustc/src/incremental/ crates/kiln/tests/wrapper.rs docs/VERIFICATION.md
+crates/kiln-rustc/src/path_mode.rs crates/kiln/tests/wrapper.rs crates/kiln-rustc/src/proofs/
 crates/kiln-rustc/src/lineage.rs crates/kiln/tests/wrapper.rs docs/VERIFICATION.md
 crates/kiln-rustc/src/macros/scan.rs crates/kiln-rustc/src/loader.rs crates/kiln/tests/wrapper.rs docs/ZERO_CONFIG.md
 crates/kiln-watch/src/ crates/kiln/tests/wrapper.rs crates/kiln-watch/src/imports.rs

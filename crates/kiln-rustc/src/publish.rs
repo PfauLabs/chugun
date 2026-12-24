@@ -365,7 +365,10 @@ pub fn hide_added_libraries(s: &Session<'_>) -> Result<Option<Vec<u8>>> {
     let path = s.out_dir.join(dep_info_name(s));
     let text = fs::read(&path).context(path.display())?;
     let added = AddedLibraries::of(s);
-    let shown = depinfo::without_files(&text, |file| added.holds(file));
+    let mut shown = depinfo::without_files(&text, |file| added.holds(file));
+    if let Some(dir) = s.portable_out_dir() {
+        shown = depinfo::with_full_out_dir(&shown, dir, &s.out_dir);
+    }
     if shown == text {
         return Ok(None);
     }

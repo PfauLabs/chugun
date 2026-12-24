@@ -6,7 +6,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use crate::args::Opt;
-use crate::path_mode::PathMode;
 use crate::policy::RustcPolicy;
 use kiln_action::digest::{ActionKind, Digest, EnvDigest, EnvName, K1, KeyHasher};
 
@@ -98,7 +97,8 @@ pub struct KeyInput {
     pub sysroot: PathBuf,
     pub target_spec: TargetSpec,
     pub roots: Digest,
-    pub path_mode: PathMode,
+    /// The tokens that stand for the paths of the worktree in the outputs.
+    pub path_marker: String,
     pub proof: ClosureProof,
     /// The lists that judged the macros.
     pub allowlist: Digest,
@@ -154,7 +154,7 @@ pub fn fields(input: &KeyInput, field: &mut dyn FnMut(&str, &[u8])) {
     field("toolchain", input.toolchain.as_bytes());
     field("roots", input.roots.as_bytes());
     field("sysroot", input.sysroot.as_os_str().as_bytes());
-    field("path-mode", input.path_mode.key_marker().as_bytes());
+    field("path-mode", input.path_marker.as_bytes());
     field("closure-proof", input.proof.name().as_bytes());
     field("allowlist", input.allowlist.as_bytes());
     match &input.target_spec {
@@ -248,7 +248,7 @@ mod tests {
             sysroot: PathBuf::from("/sysroot"),
             target_spec: TargetSpec::Unspecified,
             roots: digest("roots"),
-            path_mode: PathMode::Remapped,
+            path_marker: String::new(),
             proof: ClosureProof::Argv,
             allowlist: digest("allowlist"),
             opts: Vec::new(),

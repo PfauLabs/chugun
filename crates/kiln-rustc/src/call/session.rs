@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::args::Unit;
 use crate::incremental::State;
-use crate::path_mode::PathMode;
+use crate::path_mode::{CwdRemap, PathMode};
 use crate::toolchain::Toolchain;
 use kiln_action::log::Event;
 use kiln_action::roots::Roots;
@@ -27,6 +27,8 @@ pub struct Session<'a> {
     pub cargo_home: Option<&'a Path>,
     pub out_dir: PathBuf,
     pub path_mode: PathMode,
+    /// Set when the unit takes its remap flags from it, and not from `path_mode`.
+    pub cwd_remap: Option<&'a CwdRemap>,
     /// Set when Cargo asks for incremental compilation.
     pub incremental: Option<State>,
     /// The extension of the side file of a declared workspace wrapper.
@@ -53,6 +55,15 @@ impl Session<'_> {
             incremental: self.incremental.clone(),
             ..*self
         }
+    }
+
+    /// The output directory as a path below the working directory, for a compile whose state
+    /// another worktree can use. Each object file depends on the text of `--out-dir`, so with
+    /// the full path rustc would compile all of them again.
+    #[must_use]
+    pub fn portable_out_dir(&self) -> Option<&Path> {
+        self.cwd_remap.filter(|r| r.is_portable())?;
+        self.out_dir.strip_prefix(self.cwd).ok()
     }
 
     /// The side file sits next to the metadata path of the unit, whatever the unit emits.

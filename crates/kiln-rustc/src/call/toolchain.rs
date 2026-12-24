@@ -75,6 +75,19 @@ impl Toolchain {
         })
     }
 
+    /// True when rustc accepts incremental state from another working directory. From 1.98, it
+    /// keeps the directory that `-Zremap-cwd-prefix` maps out of the hash of its options
+    /// (rust-lang/rust#157348).
+    #[must_use]
+    pub fn shares_incremental_state(&self) -> bool {
+        let release = self
+            .version_text
+            .lines()
+            .find_map(|l| l.strip_prefix("release: 1."))
+            .and_then(|minor| minor.split('.').next()?.parse::<u32>().ok());
+        self.channel == Channel::Unstable && release.is_some_and(|minor| minor >= 98)
+    }
+
     /// Digest of the rustc driver, the standard library files and the code generation backends
     /// for the host and the target. A memo under `memo_dir` keeps the digest for the stat
     /// fingerprints of these files, when each file was older than the racy margin. An equal

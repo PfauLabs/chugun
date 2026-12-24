@@ -24,7 +24,7 @@ use kiln_watch::Watch;
 use crate::allowlist::Allowlist;
 use crate::args::{self, Emit, UnitKind};
 use crate::clippy;
-use crate::depinfo::expand_template;
+use crate::depinfo::{self, expand_template};
 use crate::gather::{self, Gather, Gathered};
 use crate::incremental::State;
 use crate::key::{self, DriverKey, DriverKind};
@@ -34,7 +34,7 @@ use crate::link_report::Scratch;
 use crate::macros::observe;
 use crate::manifest;
 use crate::members;
-use crate::path_mode::PathMode;
+use crate::path_mode::{CwdRemap, PathMode};
 use crate::policy::RustcPolicy;
 use crate::publish::{self, Miss, Published, Unpublished};
 use crate::sandbox;
@@ -202,6 +202,7 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     link::check_static_libraries(&unit, &cwd)?;
     let link = link_input(&unit, &toolchain, &cwd, &out_dir, &services)?;
     let allowlist = Allowlist::load(&cwd, cargo_home.clone()).map_err(internal(Stage::Setup))?;
+    let cwd_remap = cwd_remap(&unit, &toolchain, path_mode, (&cwd, &out_dir));
     let gathered = gather::gather(&Gather {
         unit: &unit,
         toolchain: &toolchain,
@@ -210,6 +211,7 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
         allowlist: &allowlist,
         cwd: &cwd,
         path_mode,
+        cwd_remap: cwd_remap.as_ref(),
         link: link.as_ref(),
         driver: setup.key,
     })
@@ -225,6 +227,7 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
         cargo_home: cargo_home.as_deref(),
         out_dir,
         path_mode,
+        cwd_remap: cwd_remap.as_ref(),
         incremental: State::of(&unit, &cwd),
         sidecar: setup.declared.as_ref().and_then(|d| d.sidecar.as_deref()),
     };
@@ -345,10 +348,14 @@ struct Prepared<'a> {
 
 /// Flags that the wrapper adds to a compile. They sit before the caller flags.
 fn injected_args(s: &Session<'_>) -> Vec<OsString> {
-    let mut spellings = vec![s.cwd.to_path_buf()];
-    spellings.extend(pwd_alias(s.cwd));
     let target = s.roots.root(&RootName::new(session::TARGET));
-    let mut flags = s.path_mode.flags(&spellings, target);
+    let mut flags = if let Some(remap) = s.cwd_remap {
+        remap.flags().to_vec()
+    } else {
+        let mut spellings = vec![s.cwd.to_path_buf()];
+        spellings.extend(pwd_alias(s.cwd));
+        s.path_mode.flags(&spellings, target)
+    };
     match (s.unit.kind, target) {
         (UnitKind::Executable { .. }, Some(target)) => flags.push(oso_prefix(target)),
         (UnitKind::ProcMacro, Some(target)) => {
@@ -357,6 +364,97 @@ fn injected_args(s: &Session<'_>) -> Vec<OsString> {
         _ => {}
     }
     flags
+}
+
+fn cwd_remap(
+    unit: &args::Unit,
+    toolchain: &Toolchain,
+    path_mode: PathMode,
+    (cwd, out_dir): (&Path, &Path),
+) -> Option<CwdRemap> {
+    if path_mode != PathMode::Remapped || !toolchain.shares_incremental_state() {
+        return None;
+    }
+    let (alias, target) = (pwd_alias(cwd), target_root(out_dir)?);
+    CwdRemap::choose(unit, (cwd, alias.as_deref()), &target)
+}
+
+/// The arguments of the compile after the path of rustc.
+fn compile_args(s: &Session<'_>, rest: &[OsString], scratch: Option<&Scratch>) -> Vec<OsString> {
+    let mut args = injected_args(s);
+    args.extend(scratch.map(Scratch::flag));
+    args.extend(
+        s.portable_out_dir()
+            .map_or_else(|| rest.to_vec(), |dir| args::with_out_dir(rest, dir)),
+    );
+    args.extend(added_binary_dep_flag(s));
+    args.extend(s.incremental.as_ref().map(State::flag));
+    args
+}
+
+/// Starts an edited unit from the state of another worktree. Without one, the compile starts from
+/// nothing, as it would without this step.
+fn seed_state(s: &Session<'_>) -> bool {
+    let Some(state) = s.incremental.as_ref() else {
+        return false;
+    };
+    let portable = s.portable_out_dir().is_some();
+    if !portable {
+        s.note("mark the incremental state", state.mark_portable(false));
+    }
+    let off = std::env::var_os("KILN_SEED").is_some_and(|v| v == "off");
+    let Some(dir) = state.unseeded().filter(|_| portable && !off) else {
+        return false;
+    };
+    let seeded = Manifests::new(&s.services.root)
+        .counterparts(dir)
+        .and_then(|others| state.seed(others).context(dir.display()));
+    let from = match seeded {
+        Ok(from) => from,
+        Err(e) => {
+            s.note("start from the state of another worktree", Err(e));
+            return state.has_sessions();
+        }
+    };
+    if let Some(from) = &from {
+        let label = s.unit.crate_name.to_string();
+        let detail = format_args!("from {}", from.display());
+        s.services.log().event(Event::Seeded, &label, &detail);
+    }
+    from.is_some()
+}
+
+/// Runs a compile with the state of the unit. rustc ends with 0 or 1 unless it broke. After a
+/// break, the state of another worktree goes and rustc starts again from nothing, but not when
+/// Cargo already read the notice of the metadata: its dependents then use the first file.
+fn run_with_state(
+    s: &Session<'_>,
+    may_seed: bool,
+    compile: &mut dyn FnMut() -> Result<run::Run>,
+) -> Result<run::Run> {
+    let seeded = may_seed && seed_state(s);
+    let mut run = compile()?;
+    let Some(state) = s.incremental.as_ref() else {
+        return Ok(run);
+    };
+    if seeded && !matches!(run.code, Some(0 | 1)) {
+        let code = run.code.map_or("a signal".to_owned(), |c| c.to_string());
+        let broke = format!("rustc ended with {code}");
+        s.note("use the state of another worktree", Err(broke));
+        s.note("drop the incremental state", state.drop_sessions());
+        let text = run.stderr.as_deref().unwrap_or_default();
+        if !text.split(|b| *b == b'\n').any(is_metadata_notice) {
+            run = compile()?;
+        }
+    }
+    if let Some(dir) = s.portable_out_dir() {
+        let full = |text: Vec<u8>| depinfo::with_full_out_dir(&text, dir, &s.out_dir);
+        run.stderr = run.stderr.map(full);
+        if run.code == Some(0) {
+            s.note("mark the incremental state", state.mark_portable(true));
+        }
+    }
+    Ok(run)
 }
 
 /// The linker writes the output path into a dylib as its install name and the path of each
@@ -644,16 +742,12 @@ fn run_and_publish(
         snapshot.record(file);
     }
     let mut run_args: Vec<OsString> = p.driver.map(|_| rustc.clone()).into_iter().collect();
-    run_args.extend(injected_args(s));
     let scratch = s
         .unit
         .is_linked()
         .then(|| Scratch::create(&s.services.root))
         .transpose()?;
-    run_args.extend(scratch.iter().map(Scratch::flag));
-    run_args.extend_from_slice(rest);
-    run_args.extend(added_binary_dep_flag(s));
-    run_args.extend(s.incremental.as_ref().map(State::flag));
+    run_args.extend(compile_args(s, rest, scratch.as_ref()));
     let run_start = Nanos::now();
     let program = p.driver.unwrap_or(rustc);
     let clippy = p.driver.filter(|_| !p.workspace_driver);
@@ -668,19 +762,19 @@ fn run_and_publish(
         run::tee(program, &run_args, env, stdin, slot, &before_line).context("start rustc")
     };
     let watch = watch(s, fence.is_none())?;
-    let run = if let Some((program, args)) = &fence {
+    let run = run_with_state(s, p.audited.is_none(), &mut || {
+        let Some((program, args)) = &fence else {
+            return run_watched(watch.as_ref(), tool);
+        };
         let run = run::capture(program, args, stdin_of(p)?, p.slot.handover()?)
             .context("start clippy-driver")?;
-        if run.code.is_some() {
-            forward_captured(&run);
-            run
-        } else {
+        if run.code.is_none() {
             unpublished = Some(Unpublished::ClippyForked);
-            tool(&[])?
+            return tool(&[]);
         }
-    } else {
-        run_watched(watch.as_ref(), tool)?
-    };
+        forward_captured(&run);
+        Ok(run)
+    })?;
     let exit = if run.code == Some(0) { "ok" } else { "fail" };
     coord::trace::event(format_args!("exit {exit}"));
     let Some(code) = run.code else {
@@ -765,12 +859,15 @@ fn watch(s: &Session<'_>, unfenced: bool) -> Result<Option<Watch>> {
     Watch::prepare(root, &s.toolchain.sysroot, &s.toolchain.host).context("watch the macros")
 }
 
+fn is_metadata_notice(line: &[u8]) -> bool {
+    line.starts_with(b"{\"$message_type\":\"artifact\"")
+        && line.ends_with(b"\"emit\":\"metadata\"}")
+}
+
 /// Cargo starts the dependents of a library when it reads the notice of its metadata, while the
 /// compile still runs. The notice waits until the dependencies of the metadata are known.
 fn keep_dependencies(s: &Session<'_>, line: &[u8], found: &[Dependency]) {
-    let is_notice = line.starts_with(b"{\"$message_type\":\"artifact\"")
-        && line.ends_with(b"\"emit\":\"metadata\"}");
-    if !is_notice {
+    if !is_metadata_notice(line) {
         return;
     }
     let metadata = s.unit.output_names().into_iter();

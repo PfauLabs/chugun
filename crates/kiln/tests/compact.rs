@@ -402,3 +402,27 @@ fn a_file_waits_for_the_object_that_it_shares_its_space_with() {
     f.compact();
     assert!(shared.iter().all(|path| is_compressed(path)));
 }
+
+#[test]
+fn a_compressed_worktree_gives_its_incremental_state_to_another_one() {
+    let f = Fixture::new();
+    // rustc takes the state of another worktree only with an unstable flag.
+    let build = |tree: &str| {
+        let mut cargo = f.command("cargo");
+        cargo.arg("build").current_dir(f.path(tree));
+        succeeded(cargo.env("RUSTC_BOOTSTRAP", "1").output().unwrap());
+    };
+    build("one");
+    build("two");
+    f.compact();
+    let state = f.path("one/target/debug/incremental");
+    assert!(large(&state).iter().all(|path| is_compressed(path)));
+    let before = f.seen("one/target");
+    fs::write(f.path("two/src/lib.rs"), "pub fn n() -> u32 { 3 }\n").unwrap();
+    build("two");
+    assert_eq!(f.answer("two"), "answer 3\n");
+    let log = fs::read_to_string(f.path("store/kiln.log")).unwrap();
+    assert!(log.contains(" seeded label=app "), "{log}");
+    assert!(!log.contains("degraded"), "{log}");
+    assert!(before == f.seen("one/target"), "the donor changed");
+}
