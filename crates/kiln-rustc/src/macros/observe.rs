@@ -39,6 +39,8 @@ pub struct Scene<'a> {
     pub services: &'a Services,
     pub roots: &'a Roots,
     pub cwd: &'a Path,
+    /// True when the key of the unit holds the working directory.
+    pub cwd_is_keyed: bool,
     /// True when a file did not change since the run started.
     pub unchanged: &'a dyn Fn(&Path) -> bool,
     /// True when the code of a dylib asks for more of a file than its content and its kind.
@@ -57,6 +59,7 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
     let mut seen = BTreeSet::new();
     for event in events {
         match &event.access {
+            Access::Effect(what) if what == "getcwd" && scene.cwd_is_keyed => {}
             Access::Effect(what) => {
                 return Err(Fault::Effect {
                     image: event.image.clone(),

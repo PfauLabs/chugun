@@ -285,7 +285,8 @@ On a miss, kiln puts a small library into the rustc process with `DYLD_INSERT_LI
 | lists a directory | names and kinds (`macro-list/1`) |
 | resolves links | the resulting path (`macro-real/1`) |
 | opens a file, in a macro whose sources name a detail such as `modified` | also size, mode and time (`macro-details/1`) |
-| writes, starts a process, reads the clock, lists all variables | none. The unit is not published, with the reason `the macro ... calls ...` |
+| asks for the working directory, in a `pinned` unit | none is needed, because K1 holds the directory |
+| asks for the working directory in a `remapped` unit, writes, starts a process, reads the clock, lists all variables | none. The unit is not published, with the reason `the macro ... calls ...` |
 
 - A unit that loads a macro and never calls its reading part has no such read. It is cached, whatever the code of the macro could do.
 - The lines are complete, because a dylib reaches the world only through functions that it imports. kiln reads the symbol table of each loaded macro. Each import must be watched or be on the list of harmless functions (`crates/kiln-watch/src/imports.rs`). For another import, a stripped table or a direct system call, the macro must pass the allowlist.
@@ -338,7 +339,7 @@ An incremental compile puts a random id of the run into the name of each object 
 - No difference: the log has `audit-ok`.
 - A difference: the log has `audit-failure`, and the counter file has `audit-failure`. With `KILN_STRICT=1` the call exits with status 70. Otherwise the exit status of rustc stays.
 
-An audit can also report an `.rmeta` that differs in one short range at the same length. rustc 1.95 writes the link definitions of doc comments in an order that can change from build to build. Three builds of defi-edges with plain Cargo gave 2 to 4 such files of 461, and four audits gave 3 to 17 of about 500 hits. The crates differ from run to run. One rustc call that runs alone gives the same bytes each time. Compare the two files before you call such a report a false hit.
+An audit can also report an `.rmeta` that differs in one short range at the same length. rustc 1.95 writes the link definitions of doc comments in an order that can change from build to build. Three builds of a large workspace with plain Cargo gave 2 to 4 such files of 461, and four audits gave 3 to 17 of about 500 hits. The crates differ from run to run. One rustc call that runs alone gives the same bytes each time. Compare the two files before you call such a report a false hit.
 
 ## Check and clippy
 

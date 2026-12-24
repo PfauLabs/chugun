@@ -1095,6 +1095,40 @@ fn a_macro_that_looks_at_the_clock_or_writes_is_cached_only_where_it_stays_idle(
     }
 }
 
+#[test]
+fn a_macro_that_asks_for_the_working_directory_is_cached_where_the_key_holds_it() {
+    let body = "std::env::current_dir().unwrap().to_str().unwrap().len()";
+    for lab in watched_labs() {
+        lab.write("pm/src/lib.rs", &reading_macro(body));
+        lab.unit("pm").proc_macro().run();
+        let (reader, _) = run_reader(&lab, &[]);
+        assert_eq!(reader, "miss-unpublished", "the key has no directory");
+
+        let build = |version: &str, tree: &str| {
+            let package = lab.registry_package("app", version);
+            fs::create_dir_all(package.join("src")).unwrap();
+            let source = package.join("src/lib.rs");
+            fs::write(&source, "pub fn f() -> usize { pm::read!() }\n").unwrap();
+            let ran = lab
+                .unit("app")
+                .externs("pm", "pm", "dylib")
+                .source(&source)
+                .cwd(&package)
+                .out(&lab.work().join(tree).join("target/debug/deps"))
+                .run();
+            assert!(ran.ok, "{}", ran.stderr);
+            ran.event
+        };
+        assert_eq!(build("1.0.0", "one"), "miss-published");
+        assert_eq!(build("1.0.0", "two"), "hit");
+        assert_eq!(
+            build("1.0.0-beta", "two"),
+            "miss-published",
+            "another directory"
+        );
+    }
+}
+
 /// `sol!` of alloy works like this macro: it finds a file from `CARGO_MANIFEST_DIR` and names it
 /// to rustc by its full path. Two worktrees share the unit only when their own files are equal.
 #[test]

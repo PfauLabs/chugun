@@ -610,6 +610,7 @@ fn observed_reads(s: &Session<'_>, m: &Miss<'_>) -> Gate<Vec<Read>> {
         services: s.services,
         roots: s.roots,
         cwd: s.cwd,
+        cwd_is_keyed: s.path_mode == PathMode::Pinned,
         unchanged: &|path| m.snapshot.unchanged(path, m.run_start),
         reads_details: &|image| {
             let digest = s.services.digests.answer(image);

@@ -13,6 +13,7 @@ All notable changes to `kiln` are documented here. The format follows
 - The first edit in a new worktree starts from the incremental state that another worktree has for the crate, and takes as long as an edit there. This needs a nightly toolchain, version 1.98 or later, and a file system with clones. `KILN_SEED=off` turns it off.
 - On macOS, kiln watches what each proc macro reads during a compile and keys the unit on it. Macros need no list entry any more, and a macro that reads files or variables no longer stops the cache for every crate above it. `KILN_WATCH=off` turns this off.
 - Units with `-l static` are cached.
+- A registry crate with a macro that asks for the working directory is cached on macOS. `pest_derive` does this, so `insta` and each test that uses it compiled again in every worktree.
 - kiln collects its store by itself, at most once per hour after a build. A record stays while a target directory has a unit that came from it, and 3 days after its last use. `~/.config/kiln/config.toml` sets `auto`, `keep_days`, `cap_gb` and `floor_gb`.
 - `kiln explain <crate>` lists the last compiles of a crate and the inputs that differ between its records.
 - `kiln sweep` reads the target layout of Cargo before 1.100, and removes the incremental state of units that are gone.
