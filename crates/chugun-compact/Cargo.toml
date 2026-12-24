@@ -3,13 +3,16 @@ name = "chugun-compact"
 description = "Compresses the store and the target directories with the file system"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-chugun-action = { path = "../chugun-action" }
-chugun-store = { path = "../chugun-store" }
-chugun-sweep = { path = "../chugun-sweep" }
+chugun-action.workspace = true
+chugun-store.workspace = true
+chugun-sweep.workspace = true
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 
 [dev-dependencies]

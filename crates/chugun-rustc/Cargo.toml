@@ -3,14 +3,17 @@ name = "chugun-rustc"
 description = "rustc and Cargo adapter for chugun"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-chugun-action = { path = "../chugun-action" }
-chugun-fence = { path = "../chugun-fence" }
-chugun-store = { path = "../chugun-store" }
-chugun-watch = { path = "../chugun-watch" }
+chugun-action.workspace = true
+chugun-fence.workspace = true
+chugun-store.workspace = true
+chugun-watch.workspace = true
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 memchr = "2"

@@ -3,8 +3,11 @@ name = "chugun-seccomp"
 description = "Seccomp supervisor of the Linux test fence, the only crate with unsafe code"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

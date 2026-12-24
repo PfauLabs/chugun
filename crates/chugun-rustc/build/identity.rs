@@ -38,20 +38,42 @@ pub const SOURCES: &[&str] = &[
     "chugun-watch/src/watch.c",
 ];
 
+fn hash_file(hasher: &mut Sha256, name: &str, path: &Path) -> io::Result<()> {
+    let bytes =
+        fs::read(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    hasher.update((name.len() as u64).to_le_bytes());
+    hasher.update(name.as_bytes());
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(&bytes);
+    Ok(())
+}
+
+fn hex_digest(hasher: Sha256) -> String {
+    hasher.finalize().iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
+}
+
 /// Hex SHA-256 over the name and the bytes of each file, length-prefixed.
 pub fn digest(crates: &Path, files: &[&str]) -> io::Result<String> {
     let mut hasher = Sha256::new();
     for name in files {
-        let path = crates.join(name);
-        let bytes = fs::read(&path)
-            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-        hasher.update((name.len() as u64).to_le_bytes());
-        hasher.update(name.as_bytes());
-        hasher.update((bytes.len() as u64).to_le_bytes());
-        hasher.update(&bytes);
+        hash_file(&mut hasher, name, &crates.join(name))?;
     }
-    Ok(hasher.finalize().iter().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    }))
+    Ok(hex_digest(hasher))
+}
+
+/// Hex SHA-256 for a standalone packaged crate where sibling workspace crates are absent.
+pub fn package_digest(manifest_dir: &Path, version: &str) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"crate-version\0");
+    hasher.update((version.len() as u64).to_le_bytes());
+    hasher.update(version.as_bytes());
+    for name in SOURCES {
+        if let Some(rel) = name.strip_prefix("chugun-rustc/") {
+            hash_file(&mut hasher, name, &manifest_dir.join(rel))?;
+        }
+    }
+    Ok(hex_digest(hasher))
 }

@@ -49,3 +49,18 @@ fn every_listed_source_exists_and_the_build_value_matches() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     assert_eq!(producer(crates), env!("CHUGUN_PRODUCER"));
 }
+
+#[test]
+fn package_digest_follows_version_and_crate_sources() {
+    let dir = tree();
+    let crate_dir = dir.path().join("chugun-rustc");
+    let v1 = identity::package_digest(&crate_dir, "0.1.0").unwrap();
+    let v2 = identity::package_digest(&crate_dir, "0.2.0").unwrap();
+    assert_ne!(v1, v2);
+    assert_eq!(v1.len(), 64);
+
+    let key = crate_dir.join("src/key.rs");
+    let text = fs::read_to_string(&key).unwrap();
+    fs::write(&key, format!("{text}// edit\n")).unwrap();
+    assert_ne!(identity::package_digest(&crate_dir, "0.1.0").unwrap(), v1);
+}

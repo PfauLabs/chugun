@@ -3,11 +3,14 @@ name = "chugun-spec"
 description = "Speculative pre-runs of the next Cargo command"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-chugun-action = { path = "../chugun-action" }
+chugun-action.workspace = true
 rustix = { version = "1", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]

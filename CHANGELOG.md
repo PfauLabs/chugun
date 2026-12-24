@@ -6,6 +6,11 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Nix flake (`flake.nix`) with the `pfaulabs` Cachix binary cache and CI checks on Linux and macOS.
+- Workspace metadata and standalone build support for publishing `chugun` to crates.io (`cargo install --locked chugun`).
+
 ### Changed
 
 - Rename the project, CLI, crates, environment variables, and configuration paths from `kiln` to `chugun`.

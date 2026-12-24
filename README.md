@@ -36,18 +36,28 @@ The first build is slower with chugun, because it hashes and stores everything i
 
 ## Install
 
-On a Mac with Apple silicon:
+On a Mac with Apple silicon (Homebrew):
 
 ```bash
 brew install PfauLabs/tap/chugun
 chugun init
 ```
 
-Anywhere else, build it with Rust 1.100 or later and then run `chugun init`:
+With Cargo (Rust 1.100 or later):
 
 ```bash
-cargo install --locked --git https://github.com/PfauLabs/chugun chugun
+cargo install --locked chugun
+chugun init
 ```
+
+With Nix (binary cache on `pfaulabs.cachix.org`):
+
+```bash
+nix profile install --accept-flake-config github:PfauLabs/chugun
+chugun init
+```
+
+Or run it directly with `nix run --accept-flake-config github:PfauLabs/chugun -- doctor`. If you use Cachix globally, run `cachix use pfaulabs` once so Nix pulls prebuilt binaries automatically.
 
 `chugun init` sets `build.rustc-wrapper` in your Cargo config. It stops if another wrapper such as sccache is already there. `chugun init --remove` takes the setting out again. Do that before you uninstall chugun, or Cargo will look for a wrapper that is gone.
 
