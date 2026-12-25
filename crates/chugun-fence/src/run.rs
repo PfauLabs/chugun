@@ -132,5 +132,5 @@ fn linux_fenced(spawn: &Spawn<'_>) -> Outcome {
     any(target_arch = "x86_64", target_arch = "aarch64")
 )))]
 fn linux_fenced(_spawn: &Spawn<'_>) -> Outcome {
-    Outcome::Unavailable("the seccomp fence supports only x86_64".into())
+    Outcome::Unavailable("the seccomp fence supports only x86_64 and aarch64 Linux".into())
 }

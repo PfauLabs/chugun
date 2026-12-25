@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod app;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,35 +19,17 @@ impl Fixture {
         let dir = TempDir::new().unwrap();
         let base = dir.path().canonicalize().unwrap();
         for tree in ["one", "two"] {
-            let root = base.join(tree);
-            fs::create_dir_all(root.join("src")).unwrap();
-            fs::write(
-                root.join("Cargo.toml"),
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-            )
-            .unwrap();
-            fs::write(root.join("src/lib.rs"), "pub fn n() -> u32 { 1 }\n").unwrap();
-            fs::write(
-                root.join("src/main.rs"),
-                "fn main() { println!(\"answer {}\", app::n()); }\n",
-            )
-            .unwrap();
+            app::write(&base.join(tree));
         }
         Self { _dir: dir, base }
     }
 
     fn run(&self, program: &str, args: &[&str], dir: &Path) -> String {
-        let out = Command::new(program)
+        let out = app::command(program, &self.base)
             .args(args)
             .current_dir(dir)
-            .env("RUSTC_WRAPPER", env!("CARGO_BIN_EXE_chugun"))
-            .env("CHUGUN_STORE", self.base.join("store"))
-            .env("CHUGUN_CONFIG", self.base.join("config.toml"))
             .env("CHUGUN_STRICT", "1")
-            .env("CHUGUN_STORE_FLOOR_GB", "0")
-            .env("CHUGUN_SPECULATE", "off")
             .env("CARGO_INCREMENTAL", "0")
-            .env_remove("CARGO_TARGET_DIR")
             .output()
             .unwrap();
         let errors = String::from_utf8_lossy(&out.stderr);

@@ -246,13 +246,7 @@ impl Store {
         })?;
         let mut hasher = Sha256::new();
         hasher.update(&bytes);
-        let actual = ContentKey::from_sha256(hasher);
-        if actual != *key {
-            return Err(StoreError::Corrupt {
-                expected: *key,
-                actual,
-            });
-        }
+        expect_key(ContentKey::from_sha256(hasher), key)?;
         Ok(bytes)
     }
 
@@ -304,15 +298,11 @@ impl Store {
             _ => StoreError::io("clone", dest, e),
         })?;
         make_writable(dest)?;
-        if self.verify == Verify::Full {
-            let actual = hash_file(dest)?;
-            if actual != *key {
-                let _ = fs::remove_file(dest);
-                return Err(StoreError::Corrupt {
-                    expected: *key,
-                    actual,
-                });
-            }
+        if self.verify == Verify::Full
+            && let Err(e) = expect_key(hash_file(dest)?, key)
+        {
+            let _ = fs::remove_file(dest);
+            return Err(e);
         }
         Ok(())
     }
@@ -392,7 +382,10 @@ fn check(packed: &Path, key: &ContentKey) -> Result<(), StoreError> {
     Plain::open(packed)
         .and_then(|mut plain| io::copy(&mut plain, &mut hasher))
         .map_err(|e| StoreError::io("unpack", packed, e))?;
-    let actual = ContentKey::from_sha256(hasher);
+    expect_key(ContentKey::from_sha256(hasher), key)
+}
+
+fn expect_key(actual: ContentKey, key: &ContentKey) -> Result<(), StoreError> {
     if actual == *key {
         Ok(())
     } else {

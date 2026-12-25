@@ -17,9 +17,47 @@ use std::process::{Command, Output};
 use std::sync::mpsc;
 use std::thread;
 
-use crate::Rules;
 use crate::filter;
-use crate::rules::Access;
+use crate::{Rules, WRITE_LITERALS};
+
+/// The kind of access that a system call makes to a path.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Access {
+    Read,
+    Write,
+    /// A metadata read or an existence check.
+    Exists,
+    /// An open of a directory to read its entries.
+    List,
+    Exec,
+}
+
+impl Rules {
+    /// Whether the fence lets a process make `access` to the absolute, resolved `path`.
+    fn allows(&self, path: &Path, access: Access) -> bool {
+        if self.denied_trees.iter().any(|t| path.starts_with(t))
+            || self.denied_files.iter().any(|f| path == f)
+        {
+            return false;
+        }
+        let writable = self.write_trees.iter().any(|t| path.starts_with(t))
+            || WRITE_LITERALS.iter().any(|l| path == Path::new(l));
+        let granted = writable
+            || self.read_literals.iter().any(|l| path == l)
+            || self.read_trees.iter().any(|t| path.starts_with(t));
+        // Another program reads files of its own.
+        let readable = granted || !self.deny_fork;
+        match access {
+            Access::Exec => path == self.exec || !self.deny_fork,
+            Access::Write => writable,
+            Access::Read => readable,
+            Access::List => writable || (readable && self.listing),
+            Access::Exists => {
+                granted || !self.deny_existence || self.exist_literals.iter().any(|l| path == l)
+            }
+        }
+    }
+}
 
 const PATH_MAX: usize = 4096;
 const POLL_MS: i32 = 50;
@@ -155,8 +193,6 @@ fn program(deny_fork: bool) -> Vec<libc::sock_filter> {
         for &n in KILLED {
             filter::answer(&mut p, n, filter::KILL);
         }
-    }
-    if deny_fork {
         filter::kill_forks(&mut p);
     }
     filter::allow_the_rest(&mut p);

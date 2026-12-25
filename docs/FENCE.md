@@ -2,7 +2,7 @@
 
 The fence is a Seatbelt profile that `sandbox-exec` applies to a test process. The profile denies by default. Each deny kills the process that makes the call. No denial returns an error to the test.
 
-The fence exists on macOS only. On another platform the runner finds no setup and runs each test plain, so the test cache keeps no record there.
+This part describes macOS. The section "Linux design" describes the fence of Linux. On another platform the runner finds no setup and runs each test plain, so the test cache keeps no record there.
 
 ## Profile
 
@@ -95,7 +95,6 @@ Gaps:
 - A `stat` of an ancestor of a granted path continues, so the test sees the metadata of the ancestor.
 - `realpath` and `canonicalize` continue on granted paths.
 - `openat2` is a write for the rules, because the supervisor does not read its flags from the `open_how` structure.
-- The prototype does not run on `aarch64`.
 
 ### Open points
 

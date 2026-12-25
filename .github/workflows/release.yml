@@ -87,7 +87,7 @@ jobs:
       - name: Write the checksums
         run: |
           cd dist
-          shasum -a 256 ./*.tar.gz | sed 's# \./# #' | tee SHA256SUMS.txt
+          shasum -a 256 chugun-*.tar.gz | tee SHA256SUMS.txt
           test "$(wc -l < SHA256SUMS.txt)" -eq 3
 
       - name: Commit and tag

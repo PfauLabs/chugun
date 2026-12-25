@@ -1,5 +1,7 @@
 #![cfg(target_os = "macos")]
 
+mod app;
+
 use std::collections::BTreeMap;
 use std::fs::{self, File, Permissions};
 use std::os::macos::fs::MetadataExt as _;
@@ -30,19 +32,7 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let fixture = Self { dir };
         for tree in ["one", "two", "three"] {
-            let root = fixture.path(tree);
-            fs::create_dir_all(root.join("src")).unwrap();
-            fs::write(
-                root.join("Cargo.toml"),
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-            )
-            .unwrap();
-            fs::write(root.join("src/lib.rs"), "pub fn n() -> u32 { 1 }\n").unwrap();
-            fs::write(
-                root.join("src/main.rs"),
-                "fn main() { println!(\"answer {}\", app::n()); }\n",
-            )
-            .unwrap();
+            app::write(&fixture.path(tree));
         }
         fixture
     }
@@ -52,16 +42,8 @@ impl Fixture {
     }
 
     fn command(&self, program: &str) -> Command {
-        let mut command = Command::new(program);
-        command
-            .env("RUSTC_WRAPPER", env!("CARGO_BIN_EXE_chugun"))
-            .env("CHUGUN_STORE", self.path("store"))
-            .env("CHUGUN_CONFIG", self.path("config.toml"))
-            .env("CHUGUN_STORE_FLOOR_GB", "0")
-            .env("CHUGUN_SPECULATE", "off")
-            .env("CARGO_INCREMENTAL", "1")
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("RUSTFLAGS");
+        let mut command = app::command(program, &self.path(""));
+        command.env("CARGO_INCREMENTAL", "1");
         command
     }
 
