@@ -26,8 +26,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use chugun_facts::codec::{TooLong, decode, encode};
-use chugun_facts::model::{Facts, FileRow, Header, InputRow, NONE, Names, UnitKind, sections};
+use chugun_facts::codec::{decode, encode};
+use chugun_facts::model::{Facts, Header, InputRow, NONE, Names, UnitKind, sections};
 use rustc_driver::Compilation;
 use rustc_hir::def_id::LOCAL_CRATE;
 use rustc_interface::interface::Compiler;
@@ -97,7 +97,7 @@ fn argv_hash(args: &[String]) -> String {
 }
 
 fn collect_inputs(tcx: TyCtxt<'_>) -> Vec<InputRow> {
-    let sysroot = tcx.sess.opts.sysroot.path().to_path_buf();
+    let sysroot = tcx.sess.opts.sysroot.path();
     let mut paths = BTreeSet::new();
     for cnum in tcx.crates(()) {
         let source = tcx.used_crate_source(*cnum);
@@ -105,7 +105,7 @@ fn collect_inputs(tcx: TyCtxt<'_>) -> Vec<InputRow> {
             .into_iter()
             .flatten()
         {
-            if !path.starts_with(&sysroot) {
+            if !path.starts_with(sysroot) {
                 paths.insert(path.clone());
             }
         }
@@ -120,9 +120,9 @@ fn collect_inputs(tcx: TyCtxt<'_>) -> Vec<InputRow> {
 }
 
 impl Rx {
-    fn facts(&self, tcx: TyCtxt<'_>) -> Result<Facts, TooLong> {
+    fn facts(&self, tcx: TyCtxt<'_>) -> std::io::Result<Facts> {
         let crate_name = tcx.crate_name(LOCAL_CRATE).to_string();
-        let cwd = env::current_dir().unwrap_or_default();
+        let cwd = env::current_dir()?;
         let mut names = Names::default();
         let mut files = files::Files::new(tcx.sess.source_map());
         let mut facts = Facts {
@@ -169,21 +169,7 @@ impl Rx {
         if self.sections & sections::KIR != 0 {
             (facts.instances, facts.layouts) = kir::build(tcx, &mut names);
         }
-        facts.files = files
-            .paths
-            .iter()
-            .map(|path| {
-                let bytes = fs::read(path).ok();
-                FileRow {
-                    path: path.clone(),
-                    digest: bytes.as_deref().map_or([0; 32], sha),
-                    len: bytes
-                        .as_ref()
-                        .map_or(0, |b| u32::try_from(b.len()).unwrap_or(u32::MAX)),
-                    external: bytes.is_none() || files::is_external(path, &cwd),
-                }
-            })
-            .collect();
+        facts.files = files.into_rows(&cwd);
         facts.names = names.into_table()?;
         Ok(facts)
     }

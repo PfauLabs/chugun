@@ -141,10 +141,9 @@ pub fn start_dir(cwd: &Path) -> PathBuf {
 /// into more of them and finds as little. `None` when a candidate exists but cannot be read.
 #[must_use]
 pub fn conf_digest(start: &Path, cache: &DigestCache) -> Option<Digest> {
-    let start = start.to_path_buf();
     let mut h = KeyHasher::new(CONF_SPEC);
-    let mut walks = vec![("lexical", start.clone())];
-    if let Ok(resolved) = fs::canonicalize(&start)
+    let mut walks = vec![("lexical", start.to_path_buf())];
+    if let Ok(resolved) = fs::canonicalize(start)
         && resolved != start
     {
         walks.push(("resolved", resolved));

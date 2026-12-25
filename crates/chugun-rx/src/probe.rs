@@ -183,9 +183,7 @@ pub fn run(tcx: TyCtxt<'_>, input: &Path, output: &Path) -> std::io::Result<()> 
             .find(|f| Files::path_of(f).is_some_and(|p| p == path))
             .cloned();
         let Some(file) = found else { continue };
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
+        let text = fs::read_to_string(path)?;
         let Some(offset) = byte_offset(&text, row, col) else {
             continue;
         };

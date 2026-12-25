@@ -295,10 +295,10 @@ fn alias_spelling(path: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 fn outermost(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let set: BTreeSet<&PathBuf> = paths.iter().collect();
+    let set: BTreeSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
     set.iter()
-        .filter(|p| !p.ancestors().skip(1).any(|a| set.contains(&a.to_owned())))
-        .map(|p| (*p).clone())
+        .filter(|p| !p.ancestors().skip(1).any(|a| set.contains(a)))
+        .map(|p| p.to_path_buf())
         .collect()
 }
 

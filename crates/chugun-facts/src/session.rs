@@ -6,9 +6,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use chugun_action::digest::{ActionKind, Digest, K1, K2, KeyHasher};
+use chugun_action::files::write_atomic;
 use chugun_action::record::{BlobKey, Exposure, FORMAT_VERSION, Form, Output, Read, Record, Role};
 use chugun_action::roots::{RootName, Roots};
 use chugun_action::services::Services;
@@ -28,7 +28,6 @@ pub fn services_at(root: &Path) -> Result<Services> {
 }
 
 pub const KIND: &str = "chugun-rx-facts/1";
-static TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 pub struct SessionError(pub String);
@@ -133,18 +132,6 @@ impl Workspace {
         )?;
         Ok(())
     }
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(
-        ".tmp-{}-{}",
-        std::process::id(),
-        TEMP.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path)
 }
 
 /// The unit label: crate, unit kind and a digest of the configuration that changes what the

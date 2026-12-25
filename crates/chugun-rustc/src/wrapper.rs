@@ -960,14 +960,8 @@ fn rustc_dep_info(s: &Session<'_>, code: i32) -> Result<Option<Vec<u8>>> {
 }
 
 fn added_binary_dep_flag(s: &Session<'_>) -> Option<OsString> {
-    (s.toolchain.channel == Channel::Unstable && !has_binary_dep_depinfo(s.unit))
+    (s.toolchain.channel == Channel::Unstable && !s.unit.has_unstable("binary-dep-depinfo"))
         .then(|| "-Zbinary-dep-depinfo".into())
-}
-
-fn has_binary_dep_depinfo(unit: &args::Unit) -> bool {
-    unit.opts.iter().any(|o| {
-        o.flag == "-Z" && o.value.as_deref().and_then(OsStr::to_str) == Some("binary-dep-depinfo")
-    })
 }
 
 fn log_unpublished(log: &Log, label: &str, why: &publish::Unpublished) {

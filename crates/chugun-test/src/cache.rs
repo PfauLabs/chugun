@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chugun_action::digest::Digest;
-use chugun_action::files::present;
+use chugun_action::files::{present, write_atomic};
 use chugun_store::{ContentKey, Store, Verify};
 use serde::{Deserialize, Serialize};
 
@@ -91,18 +91,6 @@ pub(crate) struct Cache {
     store: Store,
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    let temp = dir.join(format!(
-        ".tmp-{}-{}",
-        process::id(),
-        TEMP.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::write(&temp, bytes)?;
-    fs::rename(&temp, path)
-}
-
 impl Cache {
     /// # Errors
     /// Returns an error when the store cannot be opened.
@@ -153,7 +141,7 @@ impl Cache {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
         };
-        atomic_write(
+        write_atomic(
             &self.path(kind, key),
             &serde_json::to_vec(&document).map_err(io::Error::other)?,
         )
@@ -199,7 +187,7 @@ impl Cache {
     /// # Errors
     /// Returns an error when the mark cannot be written.
     pub fn save_mark(&self, mark: &Mark) -> io::Result<()> {
-        atomic_write(
+        write_atomic(
             &self.mark_path(&mark.binary_id, &mark.test),
             &serde_json::to_vec(mark).map_err(io::Error::other)?,
         )
@@ -216,7 +204,7 @@ impl Cache {
     /// Returns an error when the member file cannot be written.
     pub fn add_member(&self, set: &Digest, test: &str, key: &Digest) -> io::Result<()> {
         let name = Digest::of(test.as_bytes()).to_hex();
-        atomic_write(
+        write_atomic(
             &self.root.join("set").join(set.to_hex()).join(name),
             key.to_hex().as_bytes(),
         )
@@ -265,7 +253,7 @@ impl Cache {
         merged.manifest.clone_from(&entry.manifest);
         merged.out_dir.clone_from(&entry.out_dir);
         merged.binary_id.clone_from(&entry.binary_id);
-        atomic_write(
+        write_atomic(
             &path,
             &serde_json::to_vec(&merged).map_err(io::Error::other)?,
         )

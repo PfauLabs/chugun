@@ -1,13 +1,15 @@
 use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
 
+use chugun_facts::model::FileRow;
 use rustc_span::source_map::SourceMap;
 use rustc_span::{FileName, Span};
 
 pub struct Files<'a> {
     map: &'a SourceMap,
     index: HashMap<u32, u32>,
-    pub paths: Vec<String>,
+    paths: Vec<String>,
 }
 
 pub struct Loc {
@@ -53,9 +55,25 @@ impl<'a> Files<'a> {
             hi: hi.pos.0,
         })
     }
+
+    /// A row for each file that a location named, in the order of their numbers.
+    pub fn into_rows(self, cwd: &Path) -> Vec<FileRow> {
+        let row = |path: String| {
+            let bytes = fs::read(&path).ok();
+            FileRow {
+                digest: bytes.as_deref().map_or([0; 32], crate::sha),
+                len: bytes
+                    .as_ref()
+                    .map_or(0, |b| u32::try_from(b.len()).unwrap_or(u32::MAX)),
+                external: bytes.is_none() || is_external(&path, cwd),
+                path,
+            }
+        };
+        self.paths.into_iter().map(row).collect()
+    }
 }
 
-pub fn is_external(path: &str, cwd: &Path) -> bool {
+fn is_external(path: &str, cwd: &Path) -> bool {
     let path = Path::new(path);
     path.is_absolute() && !path.starts_with(cwd)
 }

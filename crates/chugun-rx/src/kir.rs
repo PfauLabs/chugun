@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 
 use crate::keys::{def_key, type_text};
 
-struct Collected {
-    instances: Vec<(String, Instance)>,
+struct Collected<'tcx> {
+    instances: Vec<(&'tcx str, Instance)>,
     layouts: BTreeMap<u32, LayoutRow>,
 }
 
@@ -94,7 +94,7 @@ fn layout_row<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, names: &mut Names) -> Optio
     })
 }
 
-fn collect(tcx: TyCtxt<'_>, names: &mut Names) -> Collected {
+fn collect<'tcx>(tcx: TyCtxt<'tcx>, names: &mut Names) -> Collected<'tcx> {
     let exported = tcx.reachable_non_generics(LOCAL_CRATE);
     let mut out = Collected {
         instances: Vec::new(),
@@ -108,7 +108,7 @@ fn collect(tcx: TyCtxt<'_>, names: &mut Names) -> Collected {
         match item {
             MonoItem::Fn(instance) => {
                 let did = instance.def_id();
-                let symbol = tcx.symbol_name(instance).name.to_string();
+                let symbol = tcx.symbol_name(instance).name;
                 let body = tcx.instance_mir(instance.def);
                 let (digest, positions) = body_digests(tcx, instance, body);
                 let mut flags = 0;
@@ -137,10 +137,10 @@ fn collect(tcx: TyCtxt<'_>, names: &mut Names) -> Collected {
                     .map(|b| b.statements.len() + 1)
                     .sum::<usize>();
                 out.instances.push((
-                    symbol.clone(),
+                    symbol,
                     Instance {
                         def: names.intern(&def_key(tcx, did)),
-                        symbol: names.intern(&symbol),
+                        symbol: names.intern(symbol),
                         kind: kind_of(tcx, instance),
                         flags,
                         abi,
@@ -153,12 +153,12 @@ fn collect(tcx: TyCtxt<'_>, names: &mut Names) -> Collected {
             }
             MonoItem::Static(did) => {
                 let instance = ty::Instance::mono(tcx, did);
-                let symbol = tcx.symbol_name(instance).name.to_string();
+                let symbol = tcx.symbol_name(instance).name;
                 out.instances.push((
-                    symbol.clone(),
+                    symbol,
                     Instance {
                         def: names.intern(&def_key(tcx, did)),
-                        symbol: names.intern(&symbol),
+                        symbol: names.intern(symbol),
                         kind: InstanceKind::Static,
                         flags: 0,
                         abi: chugun_facts::model::NONE,
@@ -175,7 +175,7 @@ fn collect(tcx: TyCtxt<'_>, names: &mut Names) -> Collected {
             MonoItem::GlobalAsm(_) => {}
         }
     }
-    out.instances.sort_by(|a, b| a.0.cmp(&b.0));
+    out.instances.sort_by(|a, b| a.0.cmp(b.0));
     out
 }
 

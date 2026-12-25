@@ -78,7 +78,8 @@ impl<'tcx, 'f> Ide<'tcx, 'f> {
     }
 
     fn ensure(&mut self, target: Target) -> u32 {
-        self.def(target).0
+        let (row, _) = self.def(target);
+        row
     }
 
     fn set_span(&mut self, target: Target, span: Span) {

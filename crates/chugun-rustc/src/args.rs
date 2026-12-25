@@ -549,10 +549,14 @@ impl Unit {
 
     #[must_use]
     pub fn keeps_metadata_separate(&self) -> bool {
-        self.opts.iter().any(|o| {
-            o.flag == "-Z"
-                && o.value.as_deref().and_then(OsStr::to_str) == Some("embed-metadata=no")
-        })
+        self.has_unstable("embed-metadata=no")
+    }
+
+    /// True for a unit with the option `-Z <value>`.
+    #[must_use]
+    pub fn has_unstable(&self, value: &str) -> bool {
+        let is_it = |o: &Opt| o.flag == "-Z" && o.value.as_deref() == Some(OsStr::new(value));
+        self.opts.iter().any(is_it)
     }
 
     #[must_use]

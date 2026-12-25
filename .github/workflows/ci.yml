@@ -127,7 +127,7 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install
 
-      - uses: PfauLabs/korsai@v0.18.1
+      - uses: PfauLabs/korsai@v0.21.0
 
   models:
     name: TLA+ models and traces

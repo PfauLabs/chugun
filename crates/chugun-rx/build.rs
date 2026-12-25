@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
@@ -17,14 +17,20 @@ fn main() {
         "cargo::rustc-env=CHUGUN_RX_RUSTC={}",
         sysroot.join("bin/rustc").display()
     );
-    let hir = sysroot.join("lib/rustlib/rustc-src/rust/compiler/rustc_hir/src/hir.rs");
-    let source = std::fs::read_to_string(&hir).unwrap_or_default();
-    let def = sysroot.join("lib/rustlib/rustc-src/rust/compiler/rustc_hir/src/def.rs");
-    if std::fs::read_to_string(def).is_ok_and(|s| s.contains("\n    Const {")) {
+    let hir = sysroot.join("lib/rustlib/rustc-src/rust/compiler/rustc_hir/src");
+    if source(&hir.join("def.rs")).contains("\n    Const {") {
         println!("cargo::rustc-cfg=rx_const_struct");
     }
-    if source.contains("pub struct UseTree<'hir>") {
+    if source(&hir.join("hir.rs")).contains("pub struct UseTree<'hir>") {
         println!("cargo::rustc-cfg=rx_use_tree");
     }
     println!("cargo::rerun-if-changed=build.rs");
+}
+
+/// Without the text, the build goes on for the older form of the compiler.
+fn source(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| {
+        println!("cargo::warning=cannot read {}: {e}", path.display());
+        String::new()
+    })
 }

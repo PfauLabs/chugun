@@ -52,7 +52,7 @@ Run `just hooks` once per clone to make git run the first tier. Merge a pull req
 
 Run `just verify-full` after a change to `verification/tla/Coordinator.tla` and before a release.
 
-`just quick` needs `just`, `korsai` 0.18.1 and `cargo-nextest`. `just check` also needs these tools:
+`just quick` needs `just`, `korsai` 0.21.0 and `cargo-nextest`. `just check` also needs these tools:
 
 - `cargo-kani` (the command is `cargo kani`).
 - `tlc` (TLA+ tools 1.8.0) and `sany` on `PATH`. They are global tools, not part of this repository.
