@@ -32,3 +32,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+
+# Each test has a store of its own, so chugun hashes the toolchain again in each one.
+[profile.dev.package]
+sha2 = { opt-level = 3 }
+digest = { opt-level = 3 }
+block-buffer = { opt-level = 3 }

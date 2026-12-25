@@ -1,6 +1,6 @@
 # Verification
 
-This document lists the critical properties of chugun and the evidence for each one. A change to a critical component updates its evidence in the same commit. `verification/guard.sh` enforces this rule in the gate.
+This document lists the critical properties of chugun and the evidence for each one. A change to a critical component updates its evidence in the same commit. `verification/guard.sh` enforces this rule before a commit.
 
 ## Methods
 
@@ -17,7 +17,8 @@ The fault model is a SIGKILL of any process at any step. A power loss is not par
 
 ## Gate tiers
 
-- **Fast**: `scripts/check.sh`, before every commit.
+- **Local**: `scripts/quick.sh`, before each commit that changes more than documents. It has the lints, the structural checks, the commit rule and the unit tests.
+- **Fast**: the CI jobs behind `gate`, before each merge. `scripts/check.sh` runs the same steps on one machine.
 - **On demand**: `scripts/verify-full.sh`. Run it before a release and after a change to `Coordinator.tla`.
 
 ## Properties
@@ -143,7 +144,7 @@ None. `verification/tla/check.sh` expects every property to hold for the code as
 | `verification/structure.sh`, `verification/guard.sh` | Structural checks and the commit rule | below 1 s |
 | `scripts/verify-full.sh` | 4 calls, 2 slots, 2 kills; 3-call liveness; the 16-process trace; 4096 cases | about 6 min |
 
-The verification steps add 10 to 15 s to `scripts/check.sh`: 43 s before, 53 to 58 s after, with a warm build. The model check runs in parallel with clippy and the tests. A cold Kani run, with `target/kani` removed, takes 6 s.
+The model check of `scripts/check.sh` runs in parallel with clippy and the tests. A cold Kani run, with `target/kani` removed, takes 6 s.
 
 Tools: `tlc` on `PATH` (TLA+ tools 1.8.0) and `cargo kani`. The gate fails when one of them is missing. `check.sh` compares the error lines of TLC word for word, and 1.8.0 names the violated temporal property, so an older version fails the gate. Install Kani with `cargo install --locked kani-verifier` and `cargo kani setup`.
 

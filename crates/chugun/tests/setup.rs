@@ -116,7 +116,7 @@ fn doctor_names_the_wrapper_and_sees_a_hit() {
     let out = f.run(&["doctor"]);
     assert!(out.status.success(), "{}", said(&out));
     assert!(said(&out).contains("wrapper: none"));
-    assert!(said(&out).contains("got every unit from the store"));
+    assert!(said(&out).contains("got every unit that chugun stores"));
     assert!(
         !f.path("store").exists(),
         "the test uses a store of its own"

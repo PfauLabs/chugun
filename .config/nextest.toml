@@ -1,0 +1,5 @@
+# The tests of the pre-runs and of the background compression start low-priority processes, which
+# get little of a busy machine. They start first, so that the end of a run does not wait for them.
+[[profile.default.overrides]]
+filter = 'binary(spec) | test(the_background_run_compresses_unless_the_user_stops_it) | test(a_build_collects_in_the_background_and_the_log_tells_so)'
+priority = 100

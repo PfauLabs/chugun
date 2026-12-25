@@ -200,15 +200,15 @@ fn probe(chugun: &Path) -> Result<String> {
     }
     let hits = seen.lines().filter(|line| is_hit(line)).count();
     if hits == UNITS {
-        return Ok("test build: the second directory got every unit from the store".to_owned());
+        return Ok("test build: the second directory got every unit that chugun stores".to_owned());
     }
     Err(Error::new(format!(
         "the second test build got {hits} of {UNITS} units from the store. Its log:\n{seen}"
     )))
 }
 
-/// The library and the program.
-const UNITS: usize = 2;
+/// The library, and on macOS the program too: elsewhere chugun does not store what a linker makes.
+const UNITS: usize = if cfg!(target_os = "macos") { 2 } else { 1 };
 
 fn is_hit(line: &str) -> bool {
     line.split_whitespace().any(|word| word == "hit")

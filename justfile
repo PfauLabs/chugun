@@ -2,7 +2,11 @@
 default:
     @just --list
 
-# The full gate, the same as the pre-commit hook
+# The local tier, the same as the pre-commit hook for a change of code
+quick:
+    scripts/quick.sh
+
+# The full gate, the same steps as CI
 check:
     scripts/check.sh
 
@@ -10,7 +14,7 @@ check:
 verify-full:
     scripts/verify-full.sh
 
-# Make git run the gate before each commit
+# Make git run the local tier before each commit
 hooks:
     scripts/install-hooks.sh
 
@@ -28,4 +32,4 @@ korsai:
 
 # Unit and integration tests
 test:
-    cargo test --workspace --locked
+    cargo nextest run --workspace --locked

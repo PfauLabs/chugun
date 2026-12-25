@@ -13,6 +13,14 @@ on:
       - .github/workflows/nix.yml
   push:
     branches: [main]
+    paths:
+      - flake.nix
+      - flake.lock
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - .github/workflows/nix.yml
   release:
     types: [published]
   workflow_dispatch:
@@ -20,19 +28,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nix-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: Nix build & check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.optional || false }}
+    # The macOS runners are scarce and the tests in ci.yml need them, so a push does not build there.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-          - os: ubuntu-24.04-arm
-          - os: macos-latest
-            optional: true
+        os: ${{ fromJSON(contains(fromJSON('["push", "pull_request"]'), github.event_name) && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@v7
 

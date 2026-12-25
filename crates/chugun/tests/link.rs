@@ -1,3 +1,5 @@
+#![cfg(target_os = "macos")]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -397,13 +399,8 @@ fn a_changed_framework_file_of_the_sdk_misses() {
     let root = base.join("ws");
     let store = base.join("store");
     let sdk = base.join("sdk");
-    let cloned = Command::new("cp")
-        .arg("-cR")
-        .arg(sdk_path().canonicalize().unwrap())
-        .arg(&sdk)
-        .status()
-        .unwrap();
-    assert!(cloned.success());
+    // One clone of the directory: a clone of each of its 50000 files takes half a minute.
+    chugun_store::clone_extents(&sdk_path().canonicalize().unwrap(), &sdk).unwrap();
     workspace(&root, 1);
     let cargo = Cargo {
         wrapper: chugun(),

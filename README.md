@@ -68,7 +68,7 @@ To see whether it works on your machine, let it build a small test project in tw
 $ chugun doctor
 wrapper: /opt/homebrew/bin/chugun, from /Users/you/.cargo/config.toml
 store: /Users/you/Library/Caches/chugun
-test build: the second directory got every unit from the store
+test build: the second directory got every unit that chugun stores
 ```
 
 Your `cargo` commands stay the same.
@@ -141,10 +141,11 @@ If you only ever work in one checkout, you'll notice chugun after `cargo clean` 
 
 ```bash
 just hooks   # once per clone
-just check   # lints, tests, proofs and models
+just quick   # lints and unit tests, before a commit
+just check   # all tests, proofs and models, the same as CI
 ```
 
-Start with [`docs/WRAPPER.md`](docs/WRAPPER.md) for the design. [`AGENTS.md`](AGENTS.md) has the coding rules, the crate map and the tools `just check` needs.
+Start with [`docs/WRAPPER.md`](docs/WRAPPER.md) for the design. [`AGENTS.md`](AGENTS.md) has the coding rules, the crate map and the tools that these commands need.
 
 ## License
 

@@ -8,15 +8,44 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
   CARGO_TERM_COLOR: always
+  # Many tests need this toolchain and do nothing without it.
+  NIGHTLY: nightly-2026-09-02
 
-# The integration tests need macOS (ld64, Seatbelt, APFS clones). The local gate, `just check`,
-# runs them together with Kani and TLC.
+# These jobs are the full gate, the same steps as `just check`. The job `gate` gives one result.
 jobs:
-  check:
-    name: fmt, clippy, unit tests
+  changes:
+    name: changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Look for more than documents
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          code=true
+          if changed="$(git diff --name-only --no-renames "$BASE...HEAD")"; then
+            echo "$changed"
+            scripts/needs-checks.sh <<<"$changed" || code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  lint:
+    name: fmt, clippy, structure
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -32,24 +61,24 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Unit tests
-        run: cargo test --workspace --lib --bins --locked
-
       - name: Structural checks
         run: verification/structure.sh
 
-  macos:
-    name: tests on macOS
-    runs-on: macos-latest
+  # The tests read the output of Cargo, so it has no color.
+  linux:
+    name: tests on Linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v7
 
-      # The `cargo` of the runner is a script of Homebrew, which the test fence kills (docs/FENCE.md).
-      - name: Install Rust toolchain
+      - name: Install Rust toolchains
         run: |
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          "$HOME/.cargo/bin/rustup" toolchain install
+          rustup toolchain install
+          rustup toolchain install "$NIGHTLY" --profile minimal
 
       - uses: Swatinem/rust-cache@v2
 
@@ -57,14 +86,40 @@ jobs:
         with:
           tool: cargo-nextest
 
-      # The tests read the output of Cargo.
       - name: Tests
-        env:
-          CARGO_TERM_COLOR: never
-        run: cargo test --workspace --locked --no-fail-fast
+        run: cargo nextest run --workspace --locked --no-fail-fast
+
+  macos:
+    name: tests on macOS
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+
+      # The `cargo` of the runner is a script of Homebrew, which the test fence kills (docs/FENCE.md).
+      - name: Install Rust toolchains
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+          "$HOME/.cargo/bin/rustup" toolchain install "$NIGHTLY" --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Tests
+        run: cargo nextest run --workspace --locked --no-fail-fast
 
   korsai:
     name: korsai
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -73,3 +128,117 @@ jobs:
         run: rustup toolchain install
 
       - uses: PfauLabs/korsai@v0.18.1
+
+  models:
+    name: TLA+ models and traces
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
+      CHUGUN_TRACE_DIR: ${{ github.workspace }}/target/chugun-traces
+      CHUGUN_GC_TRACE_DIR: ${{ github.workspace }}/target/chugun-gc-traces
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Install the TLA+ tools
+        run: |
+          mkdir -p "$HOME/tla"
+          curl -sSfL --retry 3 -o "$HOME/tla/tla2tools.jar" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          printf '#!/bin/sh\nexec java $TLA_JAVA_OPTS -cp "%s" tlc2.TLC "$@"\n' "$HOME/tla/tla2tools.jar" > "$HOME/tla/tlc"
+          chmod +x "$HOME/tla/tlc"
+          echo "$HOME/tla" >> "$GITHUB_PATH"
+
+      - name: Models
+        run: |
+          verification/tla/check.sh fast
+          verification/tla/check-spec.sh fast
+
+      - name: Traces of the tests
+        run: |
+          cargo nextest run --locked --no-fail-fast -p chugun --test coordinator --test gc
+          verification/traces.sh
+
+  kani:
+    name: Kani proofs
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      KANI_VERSION: 0.69.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        id: kani
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/kani
+            ~/.cargo/bin/cargo-kani
+          key: kani-${{ env.KANI_VERSION }}-${{ runner.os }}
+
+      - name: Install Kani
+        if: steps.kani.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup
+
+      - name: Install the toolchain of Kani
+        if: steps.kani.outputs.cache-hit == 'true'
+        run: rustup toolchain install "$(cat ~/.kani/kani-"$KANI_VERSION"/rust-toolchain-version)" --profile minimal
+
+      - name: Proofs
+        run: verification/kani.sh
+
+  rx:
+    name: chugun-rx
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchains
+        run: |
+          rustup toolchain install
+          rustup component add rustc-dev llvm-tools
+          rustup toolchain install "$NIGHTLY" --profile default --component rustc-dev,llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            crates/chugun-rx
+            crates/chugun-rx -> target-nightly
+
+      - name: Build, tests and the oracle
+        run: verification/rx.sh
+
+  gate:
+    name: gate
+    needs: [changes, lint, linux, macos, korsai, models, kani, rx]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Each job passed, or only documents changed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CODE: ${{ needs.changes.outputs.code }}
+        run: |
+          echo "code=$CODE: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || { [ "$CODE" = false ] && [ "$result" = skipped ]; } || exit 1
+          done

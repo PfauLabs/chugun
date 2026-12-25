@@ -1,6 +1,7 @@
 mod lab;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::env::consts::DLL_EXTENSION;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -525,6 +526,10 @@ fn files_below(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
+)]
 fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
     let trees = Trees::with_donor();
     let facts = |tree: &str| -> BTreeMap<PathBuf, (u64, i64, i64, Vec<u8>)> {
@@ -572,6 +577,10 @@ fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
 /// Both worktrees have the same source, which gives another value in each one. The state of the
 /// donor holds the values of the donor.
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
+)]
 fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
     let trees = Trees::with_donor();
     let dir = |tree: &str| trees.dir(tree).to_str().unwrap().to_owned();
@@ -599,8 +608,12 @@ fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
+)]
 fn a_donor_that_cannot_serve_gives_a_full_compile() {
-    type Damage<'a> = &'a dyn Fn(&Path);
+    type Damage<'a> = &'a (dyn Fn(&Path) + Sync);
     let truncate = |session: &Path| {
         let file = session.join("dep-graph.bin");
         let bytes = fs::read(&file).unwrap();
@@ -629,14 +642,18 @@ fn a_donor_that_cannot_serve_gives_a_full_compile() {
         }),
         ("gone", false, &|s| fs::remove_dir_all(s).unwrap()),
     ];
-    for (name, copied, damage) in cases {
-        let trees = Trees::with_donor();
-        damage(&trees.session("one"));
-        trees.edit("two", 3, "two");
-        assert_eq!(trees.event("two"), "miss-unpublished", "{name}");
-        assert_eq!(trees.seeded(), usize::from(copied), "{name}");
-        assert_eq!(trees.result("two"), trees.clean_result("two"), "{name}");
-    }
+    std::thread::scope(|scope| {
+        for (name, copied, damage) in cases {
+            scope.spawn(move || {
+                let trees = Trees::with_donor();
+                damage(&trees.session("one"));
+                trees.edit("two", 3, "two");
+                assert_eq!(trees.event("two"), "miss-unpublished", "{name}");
+                assert_eq!(trees.seeded(), usize::from(copied), "{name}");
+                assert_eq!(trees.result("two"), trees.clean_result("two"), "{name}");
+            });
+        }
+    });
 }
 
 #[test]
@@ -670,6 +687,10 @@ fn a_donor_that_rustc_deletes_now_is_left_alone() {
 
 /// rustc has no checksum for its state, so it reads a graph that is damaged in the middle.
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
+)]
 fn a_donor_that_breaks_rustc_gives_a_full_compile() {
     let trees = Trees::with_donor();
     trees.break_graph("one");
@@ -685,6 +706,10 @@ fn a_donor_that_breaks_rustc_gives_a_full_compile() {
 /// The user can have a type error in the first compile with a state. The state can break rustc
 /// only in a later one.
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
+)]
 fn a_borrowed_state_that_breaks_a_later_compile_goes_and_does_not_come_back() {
     let trees = Trees::with_donor();
     let unfinished = trees.state("two").join("seeding");
@@ -716,6 +741,10 @@ fn a_borrowed_state_that_breaks_a_later_compile_goes_and_does_not_come_back() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
+)]
 fn a_donor_that_cannot_be_read_does_not_hide_another_one() {
     let trees = Trees::with_donor();
     trees.add("three");
@@ -741,6 +770,10 @@ fn a_donor_that_cannot_be_read_does_not_hide_another_one() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
+)]
 fn rustc_drops_the_state_of_a_unit_with_other_options() {
     let trees = Trees::with_donor();
     trees.add("three");
@@ -962,7 +995,7 @@ fn chain(lab: &Lab, source: &str) {
     lab.write("re/src/lib.rs", "pub use pm::forty_two;\n");
     lab.write("app/src/lib.rs", "pub fn f() -> u32 { re::forty_two!() }\n");
     lab.unit("pm").proc_macro().run();
-    lab.unit("re").externs("pm", "pm", "dylib").run();
+    lab.unit("re").externs("pm", "pm", DLL_EXTENSION).run();
 }
 
 fn app_unit(lab: &Lab) -> lab::Unit<'_> {
@@ -970,6 +1003,10 @@ fn app_unit(lab: &Lab) -> lab::Unit<'_> {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
+)]
 fn a_pure_macro_is_cached_on_stable_and_an_impure_one_is_not() {
     let lab = stable_lab().unwatched();
     macro_chain(&lab);
@@ -987,12 +1024,16 @@ fn a_pure_macro_is_cached_on_stable_and_an_impure_one_is_not() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
+)]
 fn a_macro_that_plain_rustc_built_is_not_attested_by_the_source_check() {
     let lab = stable_lab().unwatched();
     lab.write("pm/src/lib.rs", &macro_source(42));
     lab.write("app/src/lib.rs", "pub fn f() -> u32 { pm::forty_two!() }\n");
     lab.unit("pm").proc_macro().build_plain();
-    let unit = lab.unit("app").externs("pm", "pm", "dylib");
+    let unit = lab.unit("app").externs("pm", "pm", DLL_EXTENSION);
     let unseen = unit.run();
     assert_eq!(unseen.event, "miss-unpublished");
     assert!(unseen.detail.contains("did not see"), "{}", unseen.detail);
@@ -1028,7 +1069,7 @@ fn run_reader(lab: &Lab, env: &[(&str, &str)]) -> (String, String) {
     lab.write("app/src/lib.rs", "pub fn f() -> usize { pm::read!() }\n");
     lab.write("idle/src/lib.rs", "pub fn f() -> usize { pm::idle!() }\n");
     let run = |name: &str| {
-        let mut unit = lab.unit(name).externs("pm", "pm", "dylib");
+        let mut unit = lab.unit(name).externs("pm", "pm", DLL_EXTENSION);
         for (k, v) in env {
             unit = unit.env(k, v);
         }
@@ -1115,7 +1156,7 @@ fn a_macro_that_asks_for_the_working_directory_is_cached_where_the_key_holds_it(
             fs::write(&source, "pub fn f() -> usize { pm::read!() }\n").unwrap();
             let ran = lab
                 .unit("app")
-                .externs("pm", "pm", "dylib")
+                .externs("pm", "pm", DLL_EXTENSION)
                 .source(&source)
                 .cwd(&package)
                 .out(&lab.work().join(tree).join("target/debug/deps"))
@@ -1165,7 +1206,7 @@ fn a_file_below_the_manifest_directory_is_read_in_each_worktree() {
             let out = root.join("target/debug/deps");
             let ran = lab
                 .unit("app")
-                .externs("pm", "pm", "dylib")
+                .externs("pm", "pm", DLL_EXTENSION)
                 .source(Path::new("src/lib.rs"))
                 .cwd(&root)
                 .out(&out)
@@ -1245,7 +1286,7 @@ fn a_directory_below_the_manifest_directory_is_listed_in_each_worktree() {
             let out = root.join("target/debug/deps");
             let ran = lab
                 .unit("app")
-                .externs("pm", "pm", "dylib")
+                .externs("pm", "pm", DLL_EXTENSION)
                 .source(Path::new("src/lib.rs"))
                 .cwd(&root)
                 .out(&out)
@@ -1319,6 +1360,10 @@ fn a_file_that_rustc_cannot_load_stays_out_of_the_key_on_stable() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
+)]
 fn proc_macro_closure_needs_an_allowlist_entry_on_nightly() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
@@ -1352,6 +1397,10 @@ fn proc_macro_closure_needs_an_allowlist_entry_on_nightly() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
+)]
 fn a_macro_that_names_no_world_api_needs_no_entry() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
@@ -1369,6 +1418,10 @@ fn a_macro_that_names_no_world_api_needs_no_entry() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
+)]
 fn a_char_literal_does_not_hide_the_read_of_a_macro() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
@@ -1390,7 +1443,7 @@ pub fn forty_two(_: TokenStream) -> TokenStream {{
     );
     lab.write("app/src/lib.rs", "pub fn f() -> u32 { pm::forty_two!() }\n");
     lab.unit("pm").proc_macro().run();
-    let unit = lab.unit("app").externs("pm", "pm", "dylib");
+    let unit = lab.unit("app").externs("pm", "pm", DLL_EXTENSION);
     let first = unit.run();
     assert_eq!(first.event, "miss-unpublished", "{}", first.detail);
     assert!(first.detail.contains("names `fs`"), "{}", first.detail);
@@ -1399,6 +1452,10 @@ pub fn forty_two(_: TokenStream) -> TokenStream {{
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
+)]
 fn the_source_check_finds_the_crate_root_after_the_inputs_of_a_driver() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
@@ -1420,7 +1477,7 @@ fn the_source_check_finds_the_crate_root_after_the_inputs_of_a_driver() {
             1,
         );
     fs::write(&dep_info, driven).unwrap();
-    let re = lab.unit("re").externs("pm", "pm", "dylib").run();
+    let re = lab.unit("re").externs("pm", "pm", DLL_EXTENSION).run();
     assert_eq!(re.event, "miss-published", "{}", re.detail);
     let first = app_unit(&lab).run();
     assert_eq!(first.event, "miss-published", "{}", first.detail);
@@ -1455,7 +1512,7 @@ fn registry_chain(lab: &Lab) {
         .proc_macro()
         .source(&pm.join("src/lib.rs"))
         .run();
-    lab.unit("re").externs("pm", "pm", "dylib").run();
+    lab.unit("re").externs("pm", "pm", DLL_EXTENSION).run();
 }
 
 fn write_registry_allowlist(lab: &Lab, class: &str) -> String {
@@ -1549,7 +1606,7 @@ fn a_reviewed_reader_of_the_manifest_does_not_tie_the_unit_to_its_worktree() {
             let root = lab.work().join(tree);
             let mut unit = lab
                 .unit("app")
-                .externs("pm", "pm", "dylib")
+                .externs("pm", "pm", DLL_EXTENSION)
                 .source(Path::new("src/lib.rs"))
                 .cwd(&root)
                 .out(&root.join("target/debug/deps"))

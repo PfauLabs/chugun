@@ -1,3 +1,5 @@
+#![cfg(target_os = "macos")]
+
 //! Runs rustc and clippy-driver under a Seatbelt profile that grants exactly the reads that
 //! the record rules derive. A lookup of a path outside the grant set, present or absent, kills
 //! the process. The negative controls prove that the profile is applied and that each derived

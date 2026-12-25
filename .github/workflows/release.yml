@@ -37,6 +37,7 @@ jobs:
           curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           "$HOME/.cargo/bin/rustup" toolchain install
+          "$HOME/.cargo/bin/rustup" toolchain install nightly-2026-09-02 --profile minimal
 
       - uses: Swatinem/rust-cache@v2
 
@@ -65,7 +66,7 @@ jobs:
           git diff --stat
 
       - name: Tests
-        run: cargo test --workspace --locked --no-fail-fast
+        run: cargo nextest run --workspace --locked --no-fail-fast
 
       - name: Build the archive
         run: |

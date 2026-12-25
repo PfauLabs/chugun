@@ -72,10 +72,13 @@ fn count(ws: &Ws, prefix: &str) -> usize {
     log(ws).iter().filter(|l| l.starts_with(prefix)).count()
 }
 
+/// A pre-run has a low priority, so on a busy machine it can take minutes.
+const PATIENCE: Duration = Duration::from_secs(300);
+
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {
-        assert!(start.elapsed() < Duration::from_secs(90), "timeout: {what}");
+        assert!(start.elapsed() < PATIENCE, "timeout: {what}");
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -101,6 +104,10 @@ fn reap(child: &mut Child) {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "clippy results are stored only behind the fence, which only macOS has"
+)]
 fn a_pre_run_builds_in_a_private_directory_and_the_next_call_replays_it() {
     let ws = workspace(None);
     let lock_before = fs::read(ws.root.join("Cargo.lock")).unwrap();
@@ -132,6 +139,10 @@ fn a_pre_run_builds_in_a_private_directory_and_the_next_call_replays_it() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "clippy results are stored only behind the fence, which only macOS has"
+)]
 fn a_check_starts_the_pre_runs_that_follow_it() {
     let ws = workspace(None);
     let out = chugun(&ws, &["check"]).output().unwrap();
@@ -155,7 +166,7 @@ fn a_check_starts_the_pre_runs_that_follow_it() {
 #[test]
 fn cancel_stops_a_running_pre_run_and_it_publishes_nothing() {
     let ws = workspace(Some(
-        "fn main() { std::thread::sleep(std::time::Duration::from_secs(120)); }\n",
+        "fn main() { std::thread::sleep(std::time::Duration::from_secs(1200)); }\n",
     ));
     let mut runner = chugun(&ws, &["spec", "run", "--kinds", "clippy", "--"])
         .spawn()

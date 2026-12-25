@@ -37,21 +37,24 @@ Research and the approved plan are in `~/PfauLabs/rust-compile-research/` (`rese
 
 ## Verification
 
-Run the full gate before every commit:
+The checks have two tiers. What changed decides what runs:
 
-```bash
-just check
-```
+| Change | Before a commit | Before a merge, in CI |
+|---|---|---|
+| Documents and pictures only (`scripts/needs-checks.sh`) | Nothing | Nothing |
+| All else | `just quick`: the rule for critical paths, the structural checks, rustfmt, clippy pedantic, `korsai` with zero findings, the unit tests | The full gate: the lints and structural checks, all tests on Linux and macOS, Kani, the TLA+ models with the trace checks, `chugun-rx` |
 
-Run `just hooks` once per clone to make git run the gate. The gate is mandatory: rustfmt, clippy pedantic, `korsai` with zero findings, the tests, Kani, the TLA+ models and the trace checks.
+Run `just hooks` once per clone to make git run the first tier. Merge a pull request only when the job `gate` of CI is green.
 
-`just fmt`, `just clippy`, `just korsai` and `just test` run one step each. Use them while you work. They do not replace the gate.
+`just check` runs the full gate on your machine. It is optional. Use it when you change a critical component and do not want to wait for CI.
+
+`just fmt`, `just clippy`, `just korsai` and `just test` run one step each.
 
 Run `just verify-full` after a change to `verification/tla/Coordinator.tla` and before a release.
 
-The gate needs these tools:
+`just quick` needs `just`, `korsai` 0.18.1 and `cargo-nextest`. `just check` also needs these tools:
 
-- `just`, `korsai` 0.18.1, `cargo-nextest`, and `cargo-kani` (the command is `cargo kani`).
+- `cargo-kani` (the command is `cargo kani`).
 - `tlc` (TLA+ tools 1.8.0) and `sany` on `PATH`. They are global tools, not part of this repository.
 - The component `rustc-dev` on the pinned toolchain and on `nightly-2026-09-02`, for `chugun-rx`.
 

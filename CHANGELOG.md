@@ -6,6 +6,10 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `chugun doctor` on Linux accepts a working setup. It expected an executable from the store, which chugun keeps only on macOS, and always reported an error.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed

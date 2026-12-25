@@ -112,7 +112,10 @@ impl Env {
 
     fn spawn(&self, crate_name: &str, vars: &[(&str, &str)]) -> Child {
         let source = self.path("work").join(format!("{crate_name}.rs"));
-        fs::write(&source, "pub fn f() -> u32 { 1 }\n").unwrap();
+        // A write while another process compiles the file would stop the publish of that process.
+        if !source.exists() {
+            fs::write(&source, "pub fn f() -> u32 { 1 }\n").unwrap();
+        }
         let out = self
             .path("work/out")
             .join(format!("{crate_name}-{}", self.next_out()));
