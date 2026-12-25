@@ -2358,13 +2358,14 @@ fn an_output_with_the_directory_of_the_host_units_hits_only_there() {
 
 #[test]
 fn a_literal_path_in_the_directory_of_the_host_units_stays_the_same_file() {
-    // The second directory only starts with the same text.
-    for dir in ["debug", "debug-other"] {
+    let in_host_dir = ["debug/input.txt", "debug/deps/input.rlib"];
+    let with_the_same_start = ["debug-other/input.txt"];
+    for file in in_host_dir.into_iter().chain(with_the_same_start) {
         let lab = stable_lab();
-        let input = |tree: &str| format!("{tree}/{dir}/input.txt");
+        let input = |tree: &str| format!("{tree}/{file}");
         lab.write(&input("tree-a"), "one");
         lab.write(&input("tree-b"), "one");
-        let literal = lab.work().join("tree-a").join(dir).join("input.txt");
+        let literal = lab.work().join("tree-a").join(file);
         let source = format!("pub const T: &str = include_str!({literal:?});\n");
         lab.write("w/src/lib.rs", &source);
         assert_eq!(run_for_host(&lab, "tree-a"), "miss-published");
