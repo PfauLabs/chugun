@@ -20,7 +20,7 @@ jobs:
         run: |
           export CHUGUN_STORE='D:\s' CHUGUN_CONFIG='D:\none' CHUGUN_STRICT=1
           mkdir -p /d/w && cd /d/w; for t in one two; do cargo new -q --vcs none $t --name app; echo 'pub fn n() -> u32 { 1 }' > $t/src/lib.rs; done
-          for t in one two; do (cd $t; RUSTC_WRAPPER="$GITHUB_WORKSPACE/target/debug/chugun.exe" cargo build 2>&1; ./target/debug/app.exe); done; cut -c1-400 /d/s/chugun.log
+          for t in one two; do (cd $t; RUSTC_WRAPPER="$GITHUB_WORKSPACE/target/debug/chugun.exe" cargo build 2>&1; ./target/debug/app.exe); done; cut -c1-400 /d/s/chugun.log; "$GITHUB_WORKSPACE/target/debug/chugun.exe" explain app
       - name: tests
         if: always()
         run: cargo nextest run --workspace --locked --no-fail-fast > "$RUNNER_TEMP/tests.log" 2>&1 || { grep -E 'FAIL|Summary' "$RUNNER_TEMP/tests.log" | sort -u; exit 1; }

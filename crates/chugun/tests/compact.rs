@@ -4,6 +4,7 @@
 mod app;
 
 use std::collections::BTreeMap;
+use std::env::consts::EXE_EXTENSION;
 use std::fs::{self, File};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -74,6 +75,7 @@ impl Fixture {
 
     fn answer(&self, tree: &str) -> String {
         let program = self.path(tree).join("target/debug/app");
+        let program = program.with_extension(EXE_EXTENSION);
         let out = succeeded(Command::new(program).output().unwrap());
         String::from_utf8(out.stdout).unwrap()
     }

@@ -1,3 +1,5 @@
+mod program;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -53,14 +55,7 @@ fn shim(rustc: &Path) -> &'static [u8] {
     static SHIM_PROGRAM: OnceLock<Vec<u8>> = OnceLock::new();
     SHIM_PROGRAM.get_or_init(|| {
         let dir = TempDir::new().unwrap();
-        let (source, program) = (dir.path().join("shim.rs"), dir.path().join("shim"));
-        fs::write(&source, SHIM).unwrap();
-        let mut command = Command::new(rustc);
-        command
-            .args(["--edition=2024", "-o"])
-            .args([&program, &source]);
-        assert!(command.status().unwrap().success());
-        fs::read(program).unwrap()
+        fs::read(program::compile(rustc, &dir.path().join("shim"), SHIM)).unwrap()
     })
 }
 

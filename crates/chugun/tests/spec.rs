@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -185,6 +185,8 @@ fn cancel_stops_a_running_pre_run_and_it_publishes_nothing() {
     assert_eq!(count(&ws, "spec-cancel"), 1);
 }
 
+/// Windows has no load average.
+#[cfg(unix)]
 #[test]
 fn a_busy_machine_skips_the_pre_run() {
     let ws = workspace(None);
@@ -195,5 +197,5 @@ fn a_busy_machine_skips_the_pre_run() {
     assert!(out.status.success());
     assert_eq!(count(&ws, "spec-skip"), 1, "{:?}", log(&ws));
     assert_eq!(count(&ws, "spec-run"), 0);
-    assert!(!Path::new(&ws.store).join("actions").exists());
+    assert!(!ws.store.join("actions").exists());
 }

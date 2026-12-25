@@ -1,4 +1,5 @@
 mod lab;
+mod program;
 
 use chugun_store::os::{self, Stat};
 use std::collections::{BTreeMap, BTreeSet};
@@ -262,13 +263,14 @@ fn a_static_library_of_a_native_directory_is_part_of_the_key() {
     let lab = stable_lab();
     lab.write("p/src/lib.rs", "pub fn f() {}\n");
     let native = lab.work().join("native");
+    let library = native.join(if cfg!(windows) { "c1.lib" } else { "libc1.a" });
     let archive = |text: &str| {
         lab.write("c.txt", text);
         fs::create_dir_all(&native).unwrap();
-        let _ = fs::remove_file(native.join("libc1.a"));
+        let _ = fs::remove_file(&library);
         let made = Command::new("ar")
             .arg("rcS")
-            .arg(native.join("libc1.a"))
+            .arg(&library)
             .arg(lab.work().join("c.txt"))
             .status()
             .unwrap();
@@ -491,7 +493,7 @@ impl Trees {
         files.push(self.dir(tree).join("target/debug/deps/libp-p.rmeta"));
         files
             .into_iter()
-            .map(|f| (f.file_name().unwrap().to_owned(), fs::read(&f).unwrap()))
+            .map(|f| (f.file_name().unwrap().to_owned(), stable_part(&f)))
             .collect()
     }
 
@@ -669,7 +671,7 @@ fn the_dep_info_names_the_full_output_directory_whatever_the_caller_asks_for() {
     ] {
         trees.add(tree);
         assert!(trees.unit(tree).args(&[flag]).run().ok);
-        let deps = trees.dir(tree).join("target/debug/deps");
+        let deps = trees.dir(tree).join("target").join("debug/deps");
         let text = fs::read_to_string(deps.join("p-p.d")).unwrap();
         let first = deps.join("p-p.d").display().to_string();
         assert!(text.starts_with(&first), "{text}");
@@ -831,7 +833,7 @@ fn a_target_directory_outside_the_worktree_shares_the_records() {
     );
     let hit = build("two", &outside, &store);
     assert_eq!(hit.event, "hit");
-    let notice = outside.join("debug").join("deps").join("libp-p.rmeta");
+    let notice = outside.join("debug/deps").join("libp-p.rmeta");
     let notice = notice.to_str().unwrap().escape_default().to_string();
     assert!(hit.stderr.contains(&notice), "{}", hit.stderr);
     let dep_info = fs::read_to_string(outside.join("debug/deps/p-p.d")).unwrap();
@@ -1092,27 +1094,54 @@ fn what_a_macro_reads_is_a_read_of_the_record() {
     }
 }
 
+/// The bytes of a file that two equal compiles share. An object file for MSVC holds the name that it
+/// had during the compile, in which rustc puts random characters. The checksum of that section
+/// differs too.
+fn stable_part(file: &Path) -> Vec<u8> {
+    let mut bytes = fs::read(file).unwrap();
+    if !cfg!(windows) || file.extension().is_none_or(|e| e != "o") {
+        return bytes;
+    }
+    let ends: Vec<usize> = bytes
+        .windows(7)
+        .enumerate()
+        .filter(|(_, text)| text == b".rcgu.o")
+        .map(|(at, _)| at)
+        .collect();
+    for end in ends {
+        bytes[end - 7..end].fill(b'x');
+    }
+    let number = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let (table, count) = (number(8), number(12));
+    let mut entries = bytes[table..table + count * 18]
+        .as_chunks_mut::<18>()
+        .0
+        .iter_mut();
+    while let Some(symbol) = entries.next() {
+        let (is_static, more) = (symbol[16] == 3, symbol[17]);
+        for _ in 0..more {
+            let definition = entries.next().unwrap();
+            if is_static {
+                definition[8..12].fill(0);
+            }
+        }
+    }
+    bytes
+}
+
 /// The proxy of rustup and a wrapper script start rustc in their place.
 #[test]
 fn a_macro_is_watched_when_another_program_starts_rustc() {
     for lab in watched_labs() {
         let real = lab.unit("proxy").command(false).get_program().to_owned();
-        let proxy = lab.work().join("bin/rustc");
-        lab.write(
-            "bin/proxy.rs",
-            &format!(
-                "use std::os::unix::process::CommandExt;\nfn main() {{\n\
-                 let e = std::process::Command::new({real:?}).args(std::env::args_os().skip(1)).exec();\n\
-                 panic!(\"{{e}}\");\n}}\n"
-            ),
+        fs::create_dir_all(lab.work().join("bin")).unwrap();
+        let source = format!(
+            "fn main() {{\n\
+             let args = std::env::args_os().skip(1);\n\
+             let status = std::process::Command::new({real:?}).args(args).status().unwrap();\n\
+             std::process::exit(status.code().unwrap_or(1));\n}}\n"
         );
-        let built = Command::new(&real)
-            .arg(lab.work().join("bin/proxy.rs"))
-            .arg("-o")
-            .arg(&proxy)
-            .status()
-            .unwrap();
-        assert!(built.success());
+        let proxy = program::compile(Path::new(&real), &lab.work().join("bin/rustc"), &source);
         lab.write(
             "pm/src/lib.rs",
             &reading_macro("std::env::var(\"ANSWER\").map_or(0, |v| v.len())"),
@@ -1805,7 +1834,7 @@ fn main() {
 "#;
 
 fn shim(lab: &Lab) -> std::path::PathBuf {
-    lab::program(
+    program::compile(
         &rustc(STABLE).unwrap(),
         &lab.home().join("rustc-shim"),
         SHIM,
@@ -1853,7 +1882,7 @@ fn another_compiler_behind_the_same_proxy_misses() {
          let status = std::process::Command::new(rustc).args(args).status().unwrap();\n\
          std::process::exit(status.code().unwrap_or(1)); }}\n"
     );
-    let proxy = lab::program(&stable, &lab.home().join("rustc-proxy"), &source);
+    let proxy = program::compile(&stable, &lab.home().join("rustc-proxy"), &source);
     let build = |compiler: &Path| {
         fs::write(&chosen, compiler.to_str().unwrap()).unwrap();
         let ran = lab.unit("w").rustc(&proxy).run();

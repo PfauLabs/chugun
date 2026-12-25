@@ -975,6 +975,7 @@ fn store_outputs(s: &Session<'_>, m: &Miss<'_>) -> Gate<Stored> {
         if !path.is_file() {
             return Err(Unpublished::OutputMissing(name).into());
         }
+        let varies = role.as_str() == Role::VARIES;
         let key = s.services.store.publish(&path)?;
         let meta = fs::metadata(&path).context(path.display())?;
         outputs.push(Output {
@@ -987,7 +988,9 @@ fn store_outputs(s: &Session<'_>, m: &Miss<'_>) -> Gate<Stored> {
             executable: s.unit.is_linked() && os::is_executable(&path, &meta),
             keep: s.unit.is_executable(),
         });
-        paths.push(path);
+        if !varies {
+            paths.push(path);
+        }
     }
     Ok((outputs, paths))
 }
@@ -1051,7 +1054,8 @@ fn rlib_exposure(s: &Session<'_>) -> Exposure {
 /// Class 6.4, post-run part: a root that K1 does not pin must not sit in the artifact
 /// unless the record pins it too. With a remapped working directory, the key does not pin it,
 /// so its path in an output (for example from `env!("CARGO_MANIFEST_DIR")`) pins the record.
-/// `texts` are the tokenized text outputs.
+/// `texts` are the tokenized text outputs. A PDB file always names the object files of its link, and
+/// only a debugger reads it, so a path there pins nothing.
 fn leak_fact(s: &Session<'_>, paths: &[PathBuf], texts: &[&[u8]]) -> Gate<Option<Read>> {
     let floating = [RootName::new(session::TARGET), RootName::new(session::OUT)];
     let test_tmp = [RootName::new(session::TEST_TMP)];

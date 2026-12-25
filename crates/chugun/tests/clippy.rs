@@ -1,3 +1,4 @@
+use std::env::consts::EXE_SUFFIX;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -76,10 +77,17 @@ fn workspace(root: &Path, a_source: &str) {
 const NEEDLESS_RETURN: &str = "pub fn a() -> u32 {\n    return 1;\n}\n";
 
 fn diagnostics(run: &Run, root: &Path) -> (Option<i32>, String, String) {
+    // JSON doubles the separator of Windows, and a package id is a URL.
     let root = root.to_string_lossy();
+    let spellings = [
+        root.replace('\\', "\\\\"),
+        root.replace('\\', "/"),
+        root.into_owned(),
+    ];
     let keep = |text: &str| {
-        text.replace(root.as_ref(), "<root>")
-            .lines()
+        let without = |text: String, root: &String| text.replace(root, "<root>");
+        let text = spellings.iter().fold(text.to_owned(), without);
+        text.lines()
             .filter(|l| {
                 let t = l.trim_start();
                 !(t.starts_with("Finished")
@@ -161,9 +169,16 @@ fn a_configuration_file_in_the_workspace_is_read_in_each_worktree() {
     assert_eq!((event.as_str(), warns), ("miss-published a", true));
     let (event, warns, dep_info) = clippy("some/more/dirs/two");
     assert_eq!((event.as_str(), warns), ("hit a", true));
-    let own = base.join("some/more/dirs/two/clippy.toml");
+    let own = ["some", "more", "dirs", "two", "clippy.toml"];
+    let own: PathBuf = [base.as_path()]
+        .into_iter()
+        .chain(own.map(Path::new))
+        .collect();
     assert!(dep_info.contains(own.to_str().unwrap()), "{dep_info}");
-    assert!(!dep_info.contains("/one/"), "{dep_info}");
+    assert!(
+        !dep_info.contains(base.join("one").to_str().unwrap()),
+        "{dep_info}"
+    );
 
     write(
         &base,
@@ -292,8 +307,8 @@ fn driver_call(root: &Path, store: &Path, env: &[(&str, &str)]) -> (String, Vec<
     fs::create_dir_all(root.join("out")).unwrap();
     let before = events(store).len();
     let out = Command::new(env!("CARGO_BIN_EXE_chugun"))
-        .arg(sysroot.join("bin/clippy-driver"))
-        .arg(sysroot.join("bin/rustc"))
+        .arg(sysroot.join(format!("bin/clippy-driver{EXE_SUFFIX}")))
+        .arg(sysroot.join(format!("bin/rustc{EXE_SUFFIX}")))
         .args(["--crate-name", "a", "--edition=2021", "a/src/lib.rs"])
         .args([
             "--crate-type",

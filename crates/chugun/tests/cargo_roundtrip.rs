@@ -165,8 +165,8 @@ fn workspace_members_share_across_worktrees_and_stay_correct() {
     let dir = TempDir::new().unwrap();
     let base = os::canonical(dir.path()).unwrap();
     let store = base.join("store");
-    let one = base.join("one/ws");
-    let two = base.join("another-longer-name/ws");
+    let one = base.join("one").join("ws");
+    let two = base.join("another-longer-name").join("ws");
     workspace(&one);
     workspace(&two);
 

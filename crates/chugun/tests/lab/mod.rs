@@ -1,4 +1,5 @@
-use std::env::consts::{DLL_EXTENSION, DLL_PREFIX, EXE_EXTENSION};
+use std::env::consts::{DLL_EXTENSION, DLL_PREFIX};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,15 +22,22 @@ pub fn rustc(toolchain: &str) -> Option<PathBuf> {
         .then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
 }
 
-/// Compiles a program for a test and returns its path.
-pub fn program(rustc: &Path, path: &Path, source: &str) -> PathBuf {
-    let from = path.with_extension("rs");
-    let to = path.with_extension(EXE_EXTENSION);
-    fs::write(&from, source).unwrap();
-    let mut command = Command::new(rustc);
-    command.args(["--edition=2024", "-o"]).args([&to, &from]);
-    assert!(command.status().unwrap().success());
-    to
+/// What a program of Windows needs, and what rustc needs to find Visual Studio.
+fn system_variables() -> impl Iterator<Item = (&'static str, OsString)> {
+    let names = [
+        "LOCALAPPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+    ];
+    names
+        .into_iter()
+        .filter(|_| cfg!(windows))
+        .filter_map(|name| Some((name, std::env::var_os(name)?)))
 }
 
 pub struct Lab {
@@ -214,6 +222,7 @@ impl Unit<'_> {
             .env_clear()
             .env("HOME", self.lab.home())
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .envs(system_variables())
             .env("CHUGUN_STORE", &self.store)
             .env("CHUGUN_STRICT", "1")
             .env("CHUGUN_WATCH", if self.lab.watch { "on" } else { "off" })
