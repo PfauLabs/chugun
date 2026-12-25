@@ -44,12 +44,14 @@ brew install PfauLabs/tap/chugun
 chugun init
 ```
 
-With Cargo (Rust 1.100 or later):
+With Cargo, also on Windows (Rust 1.100 or later):
 
 ```bash
 cargo install --locked chugun
 chugun init
 ```
+
+On Windows you can also unpack `chugun-<version>-x86_64-pc-windows-msvc.zip` from the [releases](https://github.com/PfauLabs/chugun/releases) into a directory on your `PATH` and run `chugun init`.
 
 With Nix (binary cache on `pfaulabs.cachix.org`):
 
@@ -105,7 +107,7 @@ The locks and the garbage collector are modelled in TLA+. [`docs/VERIFICATION.md
 
 ## Keeping the disk small
 
-After a build, at most once an hour, chugun starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS or btrfs. It compresses your `target/` directories too, and programs read those files like any others. On the four projects I tried, that made them 2.4 to 2.9 times smaller. `chugun compact` does the same work right away.
+After a build, at most once an hour, chugun starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS, btrfs or NTFS. It compresses your `target/` directories too, and programs read those files like any others. On the four projects I tried, that made them 2.4 to 2.9 times smaller. `chugun compact` does the same work right away.
 
 To change the defaults, create `~/.config/chugun/config.toml`:
 
@@ -120,7 +122,9 @@ compress = true   # false turns compression off
 
 ## Limits
 
-chugun is young and mostly used on macOS. On Linux it needs glibc to watch macros and to cache executables. It compresses `target/` there only on btrfs. ext4 has no clones and no compression, so every worktree takes its full space and only the store shrinks. [`docs/COMPACT.md`](docs/COMPACT.md) shows how to keep your worktrees on btrfs inside a file. Windows isn't supported.
+chugun is young and mostly used on macOS. On Linux it needs glibc to watch macros and to cache executables. It compresses `target/` there only on btrfs. ext4 has no clones and no compression, so every worktree takes its full space and only the store shrinks. [`docs/COMPACT.md`](docs/COMPACT.md) shows how to keep your worktrees on btrfs inside a file.
+
+On Windows it works with the MSVC toolchain. It can't watch macros there, so a crate stays uncached when one of its macros reads files or variables. NTFS has no clones, so every worktree takes its own space until chugun compresses it. A Dev Drive has clones but no compression.
 
 The cache is local. To share builds between machines or with CI, use sccache.
 
@@ -134,7 +138,7 @@ If you only ever work in one checkout, you'll notice chugun after `cargo clean` 
 
 `chugun help` lists everything. Two that are easy to miss:
 
-- `chugun test` runs nextest and can replay results of tests whose inputs didn't change. The replay is off by default and needs macOS 27 or Linux, see [`docs/TEST_CACHE.md`](docs/TEST_CACHE.md).
+- `chugun test` runs nextest and can replay results of tests whose inputs didn't change. The replay is off by default and needs macOS 27 or Linux (on Windows every test runs), see [`docs/TEST_CACHE.md`](docs/TEST_CACHE.md).
 - `chugun q def src/lib.rs:10:5` and `chugun q refs` answer "where is this defined" and "who uses it" from the compiler's own data. Both need the extra `chugun-rx` binary, see [`docs/CHUGUN_RX.md`](docs/CHUGUN_RX.md).
 
 ## Working on chugun

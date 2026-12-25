@@ -129,7 +129,26 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
+        env:
+          CHUGUN_TEST_COMPRESSION: 1
         run: cargo nextest run --workspace --locked --no-fail-fast
+
+      # The runner has NTFS, which has no clones.
+      - name: Make a volume with ReFS
+        shell: pwsh
+        run: |
+          $disk = New-VHD -Path "$env:RUNNER_TEMP\refs.vhdx" -SizeBytes 60GB -Dynamic | Mount-VHD -Passthru | Get-Disk
+          $disk | Initialize-Disk -PartitionStyle GPT
+          $disk | New-Partition -UseMaximumSize -DriveLetter R | Format-Volume -FileSystem ReFS
+          New-Item -ItemType Directory R:\tmp
+
+      - name: Tests on ReFS
+        env:
+          TEMP: R:\tmp
+          TMP: R:\tmp
+        run: |
+          cargo nextest run --locked --no-fail-fast \
+            -p chugun -p chugun-action -p chugun-compact -p chugun-gc -p chugun-store
 
   macos:
     name: tests on macOS

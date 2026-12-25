@@ -37,7 +37,7 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         if !chugun_compact::can_compress(dir.path()).unwrap() {
             let needed = std::env::var_os("CHUGUN_TEST_COMPRESSION").is_some();
-            assert!(!needed && cfg!(target_os = "linux"), "no compression");
+            assert!(!needed && !cfg!(target_os = "macos"), "no compression");
             return None;
         }
         let fixture = Self { dir };

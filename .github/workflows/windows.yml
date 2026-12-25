@@ -28,11 +28,13 @@ jobs:
       - name: refs
         if: always()
         run: |
-          powershell -c "\$v = New-VHD -Path C:\refs.vhdx -SizeBytes 60GB -Dynamic; Mount-VHD C:\refs.vhdx; \$d = Get-VHD C:\refs.vhdx | Get-Disk; \$d | Initialize-Disk -PartitionStyle GPT; \$d | New-Partition -UseMaximumSize -DriveLetter R | Format-Volume -FileSystem ReFS -Force" || powershell -c "Set-Content C:\dp.txt 'create vdisk file=C:\refs2.vhdx maximum=60000 type=expandable','select vdisk file=C:\refs2.vhdx','attach vdisk','create partition primary','format fs=refs quick','assign letter=R'; diskpart /s C:\dp.txt"
+          pwsh -c '$disk = New-VHD -Path C:\refs.vhdx -SizeBytes 60GB -Dynamic | Mount-VHD -Passthru | Get-Disk; $disk | Initialize-Disk -PartitionStyle GPT; $disk | New-Partition -UseMaximumSize -DriveLetter R | Format-Volume -FileSystem ReFS'
+          echo "== D"; fsutil fsinfo volumeinfo D: ; fsutil fsinfo ntfsinfo D: | head -20; cp target/debug/chugun.exe /d/x.exe; cmd //c "compact /C /I /EXE:XPRESS16K D:\x.exe"; echo "code $?"
+          echo "== clones"; export CHUGUN_STORE='R:\s' CHUGUN_CONFIG='R:\none' CHUGUN_STRICT=1; mkdir -p /r/w; (cd /r/w; for t in one two; do cargo new -q --vcs none $t --name app; (cd $t; RUSTC_WRAPPER="$GITHUB_WORKSPACE/target/debug/chugun.exe" cargo build 2>&1 | tail -1); done; for t in one two; do fsutil file queryExtentsAndRefCounts "R:\\w\\$t\\target\\debug\\app.pdb" | head -8; done); unset CHUGUN_STORE CHUGUN_CONFIG CHUGUN_STRICT
           ls /r && mkdir -p /r/tmp && TMP='R:\tmp' TEMP='R:\tmp' cargo nextest run --locked --no-fail-fast -p chugun -p chugun-action -p chugun-compact -p chugun-gc -p chugun-store 2>&1 | tee "$RUNNER_TEMP/refs.log" | grep -E 'FAIL|Summary|panicked|assert' | sort -u | head -60
       - name: tests
         if: always()
-        run: cargo nextest run --workspace --locked --no-fail-fast > "$RUNNER_TEMP/tests.log" 2>&1 || { grep -E 'FAIL|Summary' "$RUNNER_TEMP/tests.log" | sort -u; exit 1; }
+        run: CHUGUN_TEST_COMPRESSION=1 cargo nextest run --workspace --locked --no-fail-fast > "$RUNNER_TEMP/tests.log" 2>&1 || { grep -E 'FAIL|Summary' "$RUNNER_TEMP/tests.log" | sort -u; exit 1; }
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: tests, path: "${{ runner.temp }}/*.log" }

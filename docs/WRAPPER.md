@@ -10,7 +10,7 @@ export CHUGUN_STORE=<store directory>
 cargo build
 ```
 
-- `CHUGUN_STORE` sets the store directory. The default is `~/Library/Caches/chugun` on macOS and `$XDG_CACHE_HOME/chugun` elsewhere.
+- `CHUGUN_STORE` sets the store directory. The default is `~/Library/Caches/chugun` on macOS `%LOCALAPPDATA%\chugun` on Windows, and `$XDG_CACHE_HOME/chugun` elsewhere.
 - `CHUGUN_LOG_FILE` sets the log file. The default is `<store>/chugun.log`. `CHUGUN_LOG=off` stops logging.
 - `CHUGUN_AUDIT=1` treats each hit as a miss. See "Audit".
 - `CHUGUN_STRICT=1` makes an internal chugun error fail the rustc call with exit status 70 and a message. See "Fail-open".
@@ -66,7 +66,7 @@ On nightly, binary dep-info lists every `.rlib` that the link loaded, also the t
 
 These inputs make the call a pass-through, with the reason `policy:unbounded-link-input`.
 
-- The host is neither `*-apple-darwin` nor `*-linux-gnu`, or `--target` differs from the host.
+- The host is neither `*-apple-darwin`, `*-linux-gnu` nor `*-windows-msvc`, or `--target` differs from the host.
 - The output directory has no `build` or `deps` ancestor.
 - `COMPILER_PATH` or `GCC_EXEC_PREFIX` is set. They change which tools the driver finds.
 - `LIBRARY_PATH` has a relative or empty entry. Such an entry names a directory below the working directory, which the key does not hold.
@@ -102,6 +102,21 @@ K1 holds these parts of the linker.
 - The search directories, and each variable that starts with `NIX_`, which the compiler driver of Nix reads.
 
 These inputs make the call a pass-through on Linux: `LD_RUN_PATH`, `LDEMULATION` or `CCC_OVERRIDE_OPTIONS` in the environment, a linker without `--dependency-file`, a `-C split-debuginfo` other than `off`, and a link argument that is not on the list in `link/gnu.rs`. The list has the arguments that read no file and add no search directory, such as `-fuse-ld=mold`, `-Wl,-z,<word>`, `-Wl,--as-needed`, `-Wl,-rpath,<path>` and `-l<name>`.
+
+### Links on Windows
+
+`link.exe` of Visual Studio writes no list of its input files. So chugun takes its place: the wrapper adds `-C linker=<chugun>`, and rustc starts chugun as the linker. chugun then starts the real `link.exe` with the same arguments and with `/Brepro` and `/VERBOSE:LIB`.
+
+- `/Brepro` keeps the time of the link out of the output. Executables of different worktrees are byte-equal, also with a plain build that has this argument.
+- `/VERBOSE:LIB` names each library that the linker searched. The words of these lines depend on the language of Visual Studio, so chugun takes only the path from them. The report also holds each file that an argument names: the objects, the libraries, and the values of options such as `/DEF:` and `/NATVIS:`. Without a library line, chugun writes no report, and the result is not published.
+- rustc gets only the lines with a number of a linker message, such as `LNK4099`.
+- The other places of a library come from the same rule as on Linux. The search visits the working directory, the `-L native` directories, the library directory of the toolchain, and the entries of `LIB`.
+
+chugun finds `link.exe` with `find-msvc-tools`, the same code as in rustc. K1 holds the path and the digest of `link.exe`, the digests of the programs and libraries beside it that take part in a link, and the value of `LIB`.
+
+These inputs make the call a pass-through on Windows: the variables `LINK` and `_LINK_`, each `-C linker`, a `-C split-debuginfo` other than `packed`, and a link argument that is not on the list in `link/msvc.rs`.
+
+The PDB file, the import library and the `.exp` file are outputs of the record. A PDB file always names the object files of its link, so two builds never give the same bytes. An audit does not compare it. The paths in it do not tie the record to its worktree, because only a debugger reads them. The names of the source files in it are the remapped ones.
 
 ### Paths in executables
 
@@ -440,3 +455,13 @@ After a successful `chugun check`, chugun starts a detached `chugun spec run` th
 - A store file system without clones gives a copy in place of each clone. A hit then costs a copy of each output.
 - Links are cached on `*-linux-gnu` hosts, see "Links on Linux".
 - A clippy-driver call runs under a seccomp filter. When the kernel does not permit the filter, as in some containers, the call is not published.
+
+## Windows
+
+- chugun runs on hosts with the MSVC toolchain. The GNU toolchain of Windows gets libraries from the cache, and its links pass through.
+- NTFS has no clones. A hit costs a copy of each output. ReFS, which a Dev Drive has, gives clones.
+- chugun puts no library into the rustc process, so no watch of a macro runs. The source check and the allowlist decide, as on Linux without glibc.
+- Windows has no fence that stops a clippy-driver from starting a program. chugun puts itself into a job object and compares the count of processes before and after the call. A call in which the driver started another program is not published.
+- `chugun test` runs each test. The test cache keeps no record, because the runner has no fence.
+- A path can hold both separators. The key and the records use the components of a path, not its text. A dep-info file of a nightly rustc names a library as `\\?\C:\...`. chugun removes this prefix.
+- A program that runs cannot be deleted or replaced. A hit for such a file then fails, and the build runs rustc, which reports the same problem as with plain Cargo.

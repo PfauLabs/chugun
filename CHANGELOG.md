@@ -6,6 +6,16 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- chugun runs on Windows with the MSVC toolchain. It caches libraries, executables, tests, build scripts, proc macros and `cargo clippy`, and an edited crate in a new worktree starts from the incremental state of another worktree.
+- On NTFS, chugun compresses the store and the target directories. On ReFS, such as a Dev Drive, worktrees share their files with the store.
+- An archive for Windows on x86-64 in each release.
+
+### Fixed
+
+- `chugun` failed on macOS when it was started with the lowest priority (`nice -n 20`).
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

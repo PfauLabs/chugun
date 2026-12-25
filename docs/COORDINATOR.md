@@ -53,6 +53,15 @@ The slot works the same way. Just before rustc starts, the wrapper makes a copy 
 
 Residual risk: a process that is not chugun, for example another Cargo run on the same output directory, is not excluded. Cargo holds its own build lock against that case.
 
+## Windows
+
+A lock of `LockFileEx` ends with the process that took it, also when a child has the file, and it stops each reader. So the locks that a child takes over are no such locks there.
+
+- The live lock and a slot are files that chugun opens without sharing (`os::try_exclusive`). Nobody else can open such a file until the last process with a handle closes it. rustc gets the live lock as standard input, and the slot as an inherited handle.
+- A lease is a file that chugun opens for writing and shares only for reading and deletion (`os::lease_file`). A scan that can open it for writing knows that the holder is gone, and it keeps this hold until the file is deleted (`os::take_over`).
+- The interest lock, the flight lock and the store lock never go to a child. They use `File::lock` as elsewhere.
+- A background process of chugun gets no handle of Cargo (`os::detach`). With one, Cargo would wait for the end of that process.
+
 ## Counters
 
 `stats/events` has one line per event: `hit`, `miss`, or `<kind>-wait <ms>` where kind is `flight`, `slot`, `memory` or `orphan`. A writer appends one line with one write call and takes no lock. A total is the count or the sum of the lines. Two logs merge by concatenation, so the merge is a join. `chugun status` prints the totals, the fallback reasons, the busy slots now, and the number of live sessions. It removes lease files of dead sessions.

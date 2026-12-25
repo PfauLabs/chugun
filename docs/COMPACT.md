@@ -1,6 +1,6 @@
 # Compression
 
-`chugun compact` compresses the store and the target directories that chugun knows, in place, with the compression of APFS or btrfs. The size of a file, its bytes, its mode and its modification time stay the same. An access control list on a file is lost. A build and each program read the plain bytes. This document describes macOS. The sections "btrfs" and "Linux without compression" describe the differences.
+`chugun compact` compresses the store and the target directories that chugun knows, in place, with the compression of APFS, btrfs or NTFS. The size of a file, its bytes, its mode and its modification time stay the same. An access control list on a file is lost. A build and each program read the plain bytes. This document describes macOS. The sections "btrfs" and "Linux without compression" describe the differences.
 
 A clone of a compressed file shares its space, so a hit from a compressed object gives a compressed file and takes no space of its own.
 
@@ -52,6 +52,15 @@ On Linux, btrfs does the same with zstd. All rules above hold there, with these 
 - Two subvolumes count as two volumes.
 
 ripgrep in two worktrees with all tests took 2342 MB with Cargo, 1187 MB with chugun, and 375 MB after `chugun compact`.
+
+## NTFS
+
+On Windows, chugun uses the compression that Windows has for programs (`compact /EXE:XPRESS16K`). All rules above hold there, with these differences:
+
+- NTFS has no clones. Each worktree has a copy of its own, and a hit gives a plain file. The next run compresses it.
+- An open for writing makes NTFS store the plain bytes again. chugun therefore does not flush the copy to the disk before it replaces the file. After a power loss, a file can be damaged, as each file that rustc wrote just before.
+- Windows has no call that exchanges two files and keeps the compression. chugun looks whether the file is there and then renames the copy over it. A file that somebody deletes between these two steps comes back. The lock of Cargo is held at that time, so no build does this.
+- ReFS has clones and no such compression. There, the objects share their space with the target directories, and the files stay plain.
 
 ## Linux without compression
 

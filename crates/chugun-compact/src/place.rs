@@ -132,6 +132,12 @@ mod tests {
             Ready::check(&self.file, self.copy(bytes), before).unwrap()
         }
 
+        /// Writes after the clock of the file system moved on. Two writes in one tick look the same.
+        fn write_later(&self, bytes: &str) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            fs::write(&self.file.path, bytes).unwrap();
+        }
+
         fn text(&self) -> [String; 2] {
             ["file", "name"].map(|name| fs::read_to_string(self.dir.path().join(name)).unwrap())
         }
@@ -162,7 +168,7 @@ mod tests {
     fn a_file_that_changes_or_goes_after_the_check_stays() {
         let case = Case::new();
         let ready = case.check("bytes").unwrap();
-        fs::write(&case.file.path, "newer").unwrap();
+        case.write_later("newer");
         assert!(!ready.place().unwrap());
         assert_eq!(case.text(), ["newer", "newer"]);
 
@@ -174,7 +180,7 @@ mod tests {
 
         let case = Case::new();
         let before = Fingerprint::of(&case.file.path).unwrap();
-        fs::write(&case.file.path, "bytes").unwrap();
+        case.write_later("bytes");
         let ready = Ready::check(&case.file, case.copy("bytes"), before).unwrap();
         assert!(ready.is_none(), "a write since the first look");
         fs::remove_file(&case.file.path).unwrap();
