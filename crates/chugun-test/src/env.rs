@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -74,8 +74,11 @@ pub fn fenced(process: &Env, temp: &Path, images: &[PathBuf]) -> Env {
         if name != LOADER_PATH {
             return true;
         }
-        let kept: Vec<PathBuf> = std::env::split_paths(value).filter(holds_one).collect();
-        *value = std::env::join_paths(&kept).unwrap_or_default();
+        let kept: Vec<OsString> = std::env::split_paths(value)
+            .filter(holds_one)
+            .map(PathBuf::into_os_string)
+            .collect();
+        *value = kept.join(OsStr::new(":"));
         !kept.is_empty()
     });
     env
