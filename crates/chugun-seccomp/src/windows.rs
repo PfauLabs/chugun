@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt as _;
-use std::os::windows::io::{AsRawHandle as _, RawHandle};
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle, RawHandle};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{mem, ptr};
@@ -15,8 +15,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_READONLY, FILE_BASIC_INFO, FILE_ID_INFO,
     FILE_STANDARD_INFO, FileBasicInfo, FileIdInfo, FileStandardInfo, GetCompressedFileSizeW,
     GetDiskFreeSpaceExW, GetFileAttributesW, GetFileInformationByHandle,
-    GetFileInformationByHandleEx, INVALID_FILE_ATTRIBUTES, INVALID_FILE_SIZE, ReplaceFileW,
-    SetFileAttributesW,
+    GetFileInformationByHandleEx, INVALID_FILE_ATTRIBUTES, INVALID_FILE_SIZE, SetFileAttributesW,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JobObjectBasicAccountingInformation, QueryInformationJobObject,
 };
 use windows_sys::Win32::System::SystemInformation::{
     GetSystemTimeAsFileTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
@@ -130,25 +133,6 @@ pub fn clear_read_only(path: &Path) -> io::Result<()> {
     done(unsafe { SetFileAttributesW(name.as_ptr(), attributes & !FILE_ATTRIBUTE_READONLY) })
 }
 
-/// Puts `new` in the place of `old` under its name. It fails when `old` is not there.
-///
-/// # Errors
-/// Returns an error when the file cannot be replaced.
-pub fn replace_existing(old: &Path, new: &Path) -> io::Result<()> {
-    let (old, new) = (wide(old)?, wide(new)?);
-    // SAFETY: both names end with a zero, and the call takes null for what nobody wants.
-    done(unsafe {
-        ReplaceFileW(
-            old.as_ptr(),
-            new.as_ptr(),
-            ptr::null(),
-            0,
-            ptr::null(),
-            ptr::null(),
-        )
-    })
-}
-
 /// The free space that this user can take on the volume of `dir`.
 ///
 /// # Errors
@@ -239,4 +223,53 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
     }
     name.push(0);
     Ok(name)
+}
+
+/// Counts the processes that this process and its programs start.
+pub struct Offspring {
+    job: OwnedHandle,
+    before: u32,
+}
+
+impl Offspring {
+    /// # Errors
+    /// Returns an error when the system refuses the job object.
+    pub fn watch() -> io::Result<Self> {
+        // SAFETY: null stands for a job without a name and with the default rights.
+        let job = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the handle is valid, and nothing else owns it.
+        let job = unsafe { OwnedHandle::from_raw_handle(job) };
+        // SAFETY: both handles are valid, and the call touches no memory.
+        done(unsafe { AssignProcessToJobObject(job.as_raw_handle(), GetCurrentProcess()) })?;
+        let mut watch = Self { job, before: 0 };
+        watch.before = watch.total()?;
+        Ok(watch)
+    }
+
+    /// The number of processes since [`Offspring::watch`].
+    ///
+    /// # Errors
+    /// Returns an error when the system does not answer.
+    pub fn count(&self) -> io::Result<u32> {
+        Ok(self.total()?.saturating_sub(self.before))
+    }
+
+    fn total(&self) -> io::Result<u32> {
+        let mut found = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: the handle is valid, and the system writes the structure of the class to the local
+        // above, at most its size.
+        done(unsafe {
+            QueryInformationJobObject(
+                self.job.as_raw_handle(),
+                JobObjectBasicAccountingInformation,
+                (&raw mut found).cast(),
+                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(),
+                ptr::null_mut(),
+            )
+        })?;
+        Ok(found.TotalProcesses)
+    }
 }

@@ -48,14 +48,19 @@ impl Scratch {
         &self.0
     }
 
-    #[must_use]
-    pub fn flag(&self, linkers: Linkers) -> OsString {
-        let mut flag = OsString::from(match linkers {
-            Linkers::Ld64 => "-Clink-arg=-Wl,-dependency_info,",
-            Linkers::Gnu => "-Clink-arg=-Wl,--dependency-file=",
-        });
-        flag.push(&self.0);
-        flag
+    /// The argument that makes the linker write the report.
+    ///
+    /// # Errors
+    /// Returns an error when this program does not know its own path.
+    pub fn flag(&self, linkers: Linkers) -> Result<OsString> {
+        let (flag, value) = match linkers {
+            Linkers::Ld64 => ("-Clink-arg=-Wl,-dependency_info,", self.0.clone()),
+            Linkers::Gnu => ("-Clink-arg=-Wl,--dependency-file=", self.0.clone()),
+            Linkers::Msvc => ("-Clinker=", std::env::current_exe()?),
+        };
+        let mut flag = OsString::from(flag);
+        flag.push(value);
+        Ok(flag)
     }
 }
 
@@ -76,6 +81,10 @@ impl LinkReport {
         match linkers {
             Linkers::Ld64 => Self::records(bytes),
             Linkers::Gnu => Self::rules(bytes),
+            Linkers::Msvc => serde_json::from_slice(bytes).ok().map(|inputs| Self {
+                inputs,
+                not_found: Vec::new(),
+            }),
         }
     }
 

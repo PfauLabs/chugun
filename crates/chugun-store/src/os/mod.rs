@@ -15,10 +15,10 @@ mod windows;
 use windows as system;
 
 pub use system::{
-    allow_execute, bytes_to_os, create_private, create_sealed, detach, end_group, end_process,
-    exchange, flush, free_bytes, hand_down, is_executable, lease_file, lock_lease, lower_priority,
-    make_writable, mode_bits, protect, read_exact_at, replace_process, set_modified, sync_dir,
-    sync_file, take_over, touch, try_exclusive,
+    Offspring, allow_execute, bytes_to_os, create_private, create_sealed, detach, end_group,
+    end_process, exchange, flush, free_bytes, hand_down, is_executable, lease_file, lock_lease,
+    lower_priority, make_writable, mode_bits, protect, read_exact_at, replace_process,
+    set_modified, sync_dir, sync_file, take_over, touch, try_exclusive,
 };
 
 #[cfg(windows)]
@@ -53,12 +53,18 @@ impl Stat {
     }
 }
 
+/// The path without `\\?\`, a prefix of Windows that Cargo never writes.
+#[must_use]
+pub fn plain(path: PathBuf) -> PathBuf {
+    system::plain_form(path)
+}
+
 /// The path without links, in the form that Cargo and rustc print.
 ///
 /// # Errors
 /// Returns an error when the path does not exist.
 pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
-    fs::canonicalize(path).map(system::plain_form)
+    fs::canonicalize(path).map(plain)
 }
 
 /// Gives `to` the file `from`. A reader finds the old file or the new one.

@@ -1,3 +1,4 @@
+use std::env::consts::{DLL_EXTENSION, DLL_PREFIX, EXE_EXTENSION};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,6 +19,17 @@ pub fn rustc(toolchain: &str) -> Option<PathBuf> {
     out.status
         .success()
         .then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
+/// Compiles a program for a test and returns its path.
+pub fn program(rustc: &Path, path: &Path, source: &str) -> PathBuf {
+    let from = path.with_extension("rs");
+    let to = path.with_extension(EXE_EXTENSION);
+    fs::write(&from, source).unwrap();
+    let mut command = Command::new(rustc);
+    command.args(["--edition=2024", "-o"]).args([&to, &from]);
+    assert!(command.status().unwrap().success());
+    to
 }
 
 pub struct Lab {
@@ -168,7 +180,16 @@ impl Unit<'_> {
     }
 
     pub fn externs(self, name: &str, unit: &str, ext: &str) -> Self {
-        let path = self.lab.out(unit).join(format!("lib{unit}-{unit}.{ext}"));
+        // Only the dynamic library of a macro has the name that the system wants.
+        let prefix = if ext == DLL_EXTENSION {
+            DLL_PREFIX
+        } else {
+            "lib"
+        };
+        let path = self
+            .lab
+            .out(unit)
+            .join(format!("{prefix}{unit}-{unit}.{ext}"));
         let spec = format!("{name}={}", path.display());
         self.arg("--extern").arg(&spec)
     }

@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use chugun_watch::{elf, word};
+use chugun_watch::{elf, pe, word};
 
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const HEADER: usize = 32;
@@ -23,18 +23,23 @@ const MAX_COMMANDS: u32 = 1 << 20;
 /// another way.
 pub const SEARCH_PATH: &str = if cfg!(target_os = "macos") {
     "DYLD_FALLBACK_LIBRARY_PATH"
+} else if cfg!(windows) {
+    "PATH"
 } else {
     "LD_LIBRARY_PATH"
 };
 
 /// True unless the loader finds each dependency of the file without `SEARCH_PATH`: a 64-bit
-/// Mach-O whose dependencies all have a path in the dyld shared cache, or an ELF file that needs
-/// only libraries that rustc itself has loaded. A file that chugun cannot read as one of these
+/// Mach-O whose dependencies all have a path in the dyld shared cache, or an ELF or PE file that
+/// needs only libraries that the system has or that rustc itself has loaded. A file that chugun cannot read as one of these
 /// can reach the search path.
 #[must_use]
 pub fn reaches_search_path(dylib: &Path) -> bool {
     if let Some((count, bytes)) = commands(dylib) {
         return reaches(count, &bytes);
+    }
+    if let Some(needed) = pe::needed(dylib) {
+        return !needed.iter().all(|name| pe::is_base_library(name));
     }
     elf::needed(dylib).is_none_or(|needed| !needed.iter().all(|name| elf::is_base_library(name)))
 }

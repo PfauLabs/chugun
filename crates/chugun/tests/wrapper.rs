@@ -2,10 +2,10 @@ mod lab;
 
 use chugun_store::os::{self, Stat};
 use std::collections::{BTreeMap, BTreeSet};
-use std::env::consts::DLL_EXTENSION;
+use std::env::consts::{DLL_EXTENSION, DLL_PREFIX, DLL_SUFFIX};
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::process::Command;
 
 use lab::{Lab, NIGHTLY, STABLE, Unit, rustc};
@@ -188,7 +188,12 @@ fn hit_replays_diagnostics_and_rewrites_the_output_directory() {
     assert!(record.contains("\"exposure\":\"interface\",\"form\":\"file\""));
     let hit = lab.unit("w").out(&second_out).run();
     assert_eq!(hit.event, "hit");
-    assert_eq!(hit.stderr, miss.stderr.replace("/o1/", "/o2/"));
+    // JSON doubles the separator of Windows.
+    let part = |dir: &str| {
+        let sep = MAIN_SEPARATOR_STR.escape_default();
+        format!("{sep}{dir}{sep}")
+    };
+    assert_eq!(hit.stderr, miss.stderr.replace(&part("o1"), &part("o2")));
     for name in ["libw-w.rlib", "libw-w.rmeta", "w-w.d"] {
         assert!(second_out.join(name).is_file(), "{name} was not delivered");
     }
@@ -666,7 +671,8 @@ fn the_dep_info_names_the_full_output_directory_whatever_the_caller_asks_for() {
         assert!(trees.unit(tree).args(&[flag]).run().ok);
         let deps = trees.dir(tree).join("target/debug/deps");
         let text = fs::read_to_string(deps.join("p-p.d")).unwrap();
-        assert!(text.starts_with(deps.to_str().unwrap()), "{text}");
+        let first = deps.join("p-p.d").display().to_string();
+        assert!(text.starts_with(&first), "{text}");
     }
 }
 
@@ -825,12 +831,9 @@ fn a_target_directory_outside_the_worktree_shares_the_records() {
     );
     let hit = build("two", &outside, &store);
     assert_eq!(hit.event, "hit");
-    let notice = outside.join("debug/deps/libp-p.rmeta");
-    assert!(
-        hit.stderr.contains(notice.to_str().unwrap()),
-        "{}",
-        hit.stderr
-    );
+    let notice = outside.join("debug").join("deps").join("libp-p.rmeta");
+    let notice = notice.to_str().unwrap().escape_default().to_string();
+    assert!(hit.stderr.contains(&notice), "{}", hit.stderr);
     let dep_info = fs::read_to_string(outside.join("debug/deps/p-p.d")).unwrap();
     assert!(
         dep_info.starts_with(outside.to_str().unwrap()),
@@ -1764,16 +1767,49 @@ fn absolute_source_paths_stay_literal_when_the_working_directory_is_remapped() {
     assert_ne!(in_dir("w1").run().event, "hit");
 }
 
+/// Runs rustc and then one step of `CHUGUN_TEST_AFTER`: its words are the name of the step, a file,
+/// and what the step needs.
+const SHIM: &str = r#"
+use std::{env, fs, io::Write, process};
+fn main() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let real = env::var_os("CHUGUN_TEST_REAL_RUSTC").unwrap();
+    let status = process::Command::new(real).args(&args).status().unwrap();
+    let step = env::var("CHUGUN_TEST_AFTER").unwrap_or_default();
+    let words: Vec<&str> = step.split('|').collect();
+    if args.iter().any(|arg| arg == "--crate-name") {
+        match words[..] {
+            ["append", file] => {
+                let mut to = fs::File::options().append(true).open(file).unwrap();
+                to.write_all(b"// moved\n").unwrap();
+            }
+            // Changes one byte and puts the time back.
+            ["poke", file, place] => {
+                let mut bytes = fs::read(file).unwrap();
+                let time = fs::metadata(file).unwrap().modified().unwrap();
+                bytes[place.parse::<usize>().unwrap()] ^= 0xff;
+                fs::write(file, bytes).unwrap();
+                fs::File::options().write(true).open(file).unwrap().set_modified(time).unwrap();
+            }
+            ["link", file, name] => fs::hard_link(file, name).unwrap(),
+            #[cfg(unix)]
+            ["close", file] => {
+                let mode = std::os::unix::fs::PermissionsExt::from_mode(0);
+                fs::set_permissions(file, mode).unwrap();
+            }
+            _ => {}
+        }
+    }
+    process::exit(status.code().unwrap_or(1));
+}
+"#;
+
 fn shim(lab: &Lab) -> std::path::PathBuf {
-    let path = lab.home().join("rustc-shim");
-    fs::write(
-        &path,
-        "#!/bin/sh\n\"$CHUGUN_TEST_REAL_RUSTC\" \"$@\"\nrc=$?\n\
-         case \"$*\" in *--crate-name*) eval \"$CHUGUN_TEST_AFTER\";; esac\nexit $rc\n",
+    lab::program(
+        &rustc(STABLE).unwrap(),
+        &lab.home().join("rustc-shim"),
+        SHIM,
     )
-    .unwrap();
-    os::allow_execute(&path).unwrap();
-    path
 }
 
 fn after_run<'a>(lab: &'a Lab, shim: &Path, command: &str) -> lab::Unit<'a> {
@@ -1790,7 +1826,7 @@ fn input_that_moves_during_the_run_is_raced_and_never_published() {
     lab.write("w/src/lib.rs", "pub fn f() -> u32 { 1 }\n");
     let shim = shim(&lab);
     let source = lab.work().join("w/src/lib.rs");
-    let append = format!("echo '// moved' >> {}", source.display());
+    let append = format!("append|{}", source.display());
     let ran = after_run(&lab, &shim, &append).run();
     assert!(ran.ok, "{}", ran.stderr);
     assert_eq!(ran.event, "miss-unpublished");
@@ -1810,11 +1846,14 @@ fn another_compiler_behind_the_same_proxy_misses() {
     };
     let lab = Lab::new(stable.clone());
     lab.write("w/src/lib.rs", "pub fn f() -> u32 { 1 }\n");
-    let proxy = lab.home().join("rustc-proxy");
     let chosen = lab.home().join("chosen");
-    let text = format!("#!/bin/sh\nexec \"$(cat '{}')\" \"$@\"\n", chosen.display());
-    fs::write(&proxy, text).unwrap();
-    os::allow_execute(&proxy).unwrap();
+    let source = format!(
+        "fn main() {{ let rustc = std::fs::read_to_string({chosen:?}).unwrap();\n\
+         let args = std::env::args_os().skip(1);\n\
+         let status = std::process::Command::new(rustc).args(args).status().unwrap();\n\
+         std::process::exit(status.code().unwrap_or(1)); }}\n"
+    );
+    let proxy = lab::program(&stable, &lab.home().join("rustc-proxy"), &source);
     let build = |compiler: &Path| {
         fs::write(&chosen, compiler.to_str().unwrap()).unwrap();
         let ran = lab.unit("w").rustc(&proxy).run();
@@ -1846,7 +1885,6 @@ fn a_library_that_gets_another_name_during_the_run_did_not_move() {
         lab.unit("mid").externs("base", "base", "rmeta").run();
         let shim = shim(&lab);
         let library = lab.out(moved).join(format!("lib{moved}-{moved}.rmeta"));
-        let library = library.display();
         let build = |command: &str| {
             let ran = lab
                 .unit("w")
@@ -1859,36 +1897,27 @@ fn a_library_that_gets_another_name_during_the_run_did_not_move() {
             assert!(ran.ok, "{}", ran.stderr);
             (ran.event, ran.detail)
         };
-        let keep_time = format!("cp -p {library} {library}.old");
-        let write = format!(
-            "{keep_time}; printf X | dd of={library} bs=1 seek=40 conv=notrunc 2>/dev/null; \
-             touch -r {library}.old {library}"
-        );
-        let (event, detail) = build(&write);
+        let before = fs::read(&library).unwrap();
+        let (event, detail) = build(&format!("poke|{}|40", library.display()));
         assert_eq!(event, "miss-unpublished", "a write to {moved}");
         assert!(detail.contains("reason=raced"), "{detail}");
-        let restore = format!("cat {library}.old > {library}");
-        assert!(
-            std::process::Command::new("sh")
-                .args(["-c", &restore])
-                .status()
-                .unwrap()
-                .success()
-        );
+        fs::write(&library, before).unwrap();
 
-        let (event, detail) = build(&format!("ln {library} {library}.link"));
+        let name = library.with_extension("link");
+        let (event, detail) = build(&format!("link|{}|{}", library.display(), name.display()));
         assert_eq!(event, "miss-published", "a link to {moved}: {detail}");
-        assert_eq!(build("true").0, "hit", "{moved}");
+        assert_eq!(build("").0, "hit", "{moved}");
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn unreadable_input_after_the_run_is_refused_not_absent() {
     let lab = stable_lab();
     lab.write("w/src/lib.rs", "pub fn f() -> u32 { 1 }\n");
     let shim = shim(&lab);
     let source = lab.work().join("w/src/lib.rs");
-    let ran = after_run(&lab, &shim, &format!("chmod 000 {}", source.display())).run();
+    let ran = after_run(&lab, &shim, &format!("close|{}", source.display())).run();
     os::make_writable(&source).unwrap();
     assert!(ran.ok, "{}", ran.stderr);
     assert_eq!(ran.event, "miss-unpublished");
@@ -1930,10 +1959,7 @@ fn audit_runs_rustc_on_a_hit_and_names_the_first_differing_byte() {
 
     let shim = shim(&lab);
     let rlib = lab.out("w").join("libw-w.rlib");
-    let tamper = format!(
-        "printf '\\377' | dd of={} bs=1 seek=100 conv=notrunc 2>/dev/null",
-        rlib.display()
-    );
+    let tamper = format!("poke|{}|100", rlib.display());
     let audited = || after_run(&lab, &shim, &tamper).env("CHUGUN_AUDIT", "1");
     let loose = audited().env("CHUGUN_STRICT", "0").run();
     assert!(loose.ok, "{}", loose.stderr);
@@ -2020,7 +2046,7 @@ fn generated_source_under_the_target_directory_leaves_no_target_path_in_the_rlib
     assert_eq!(unit.run().event, "miss-published");
     let rlib = fs::read(target.join("deps/libw-w.rlib")).unwrap();
     let holds = |needle: &str| rlib.windows(needle.len()).any(|w| w == needle.as_bytes());
-    assert!(holds("/chugun/target/build/g/out/gen.rs"));
+    assert!(holds("/chugun/target") && holds("gen.rs"));
     assert!(!holds(&target.display().to_string()));
     let dep_info = fs::read_to_string(target.join("deps/w-w.d")).unwrap();
     assert!(dep_info.contains(&generated.display().to_string()));
@@ -2036,7 +2062,7 @@ fn proc_macro_dylib_is_the_same_in_two_target_directories() {
     };
     let lab = Lab::new(nightly);
     lab.write("pm/src/lib.rs", &macro_source(42));
-    let dylib = |out: &Path| fs::read(out.join("libpm-pm.dylib")).unwrap();
+    let dylib = |out: &Path| fs::read(out.join(format!("{DLL_PREFIX}pm-pm{DLL_SUFFIX}"))).unwrap();
     let out_a = lab.work().join("tree-a/debug/deps");
     let out_b = lab.work().join("deeper/tree-b/debug/deps");
     lab.unit("pm")

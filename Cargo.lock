@@ -139,6 +139,7 @@ dependencies = [
  "chugun-seccomp",
  "chugun-store",
  "chugun-watch",
+ "find-msvc-tools",
  "memchr",
  "proptest",
  "ra-ap-rustc_lexer",

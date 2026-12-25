@@ -83,6 +83,10 @@ pub enum Read {
 pub struct Role(String);
 
 impl Role {
+    /// An output whose bytes differ between equal runs, such as the PDB file of MSVC. An audit
+    /// does not compare it.
+    pub const VARIES: &str = "varies";
+
     #[must_use]
     pub fn new(name: &str) -> Self {
         Self(name.to_owned())

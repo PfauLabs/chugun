@@ -7,6 +7,7 @@
 
 pub mod elf;
 mod imports;
+pub mod pe;
 
 use std::env::consts::DLL_SUFFIX;
 use std::ffi::OsString;

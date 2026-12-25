@@ -233,7 +233,7 @@ fn unescape_bytes(raw: &[u8]) -> Option<PathBuf> {
             out.push(b);
         }
     }
-    os::bytes_to_os(out).map(PathBuf::from)
+    os::bytes_to_os(out).map(|path| os::plain(path.into()))
 }
 
 /// True when `byte` only keeps `next` from its meaning. rustc writes a backslash before each space

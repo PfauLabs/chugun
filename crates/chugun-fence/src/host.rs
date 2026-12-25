@@ -80,7 +80,7 @@ fn read() -> Option<Vec<(String, String)>> {
     Some(values)
 }
 
-#[cfg(all(test, not(target_os = "linux")))]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::{OS_RELEASE, is_closed, names, parse, read};
 

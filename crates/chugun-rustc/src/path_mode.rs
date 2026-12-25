@@ -90,12 +90,14 @@ impl CwdRemap {
             let plain = inside
                 .components()
                 .all(|c| matches!(c, Component::Normal(_)));
-            inside.to_str().filter(|_| plain)
+            plain.then_some(inside)
         };
-        let from_cwd = below(cwd).map(|inside| format!("{CWD_TOKEN}/{inside}"));
+        // rustc joins the token and the rest of a path in the same way.
+        let token_of = |path: PathBuf| path.into_os_string().into_string().ok();
+        let from_cwd = below(cwd).and_then(|inside| token_of(Path::new(CWD_TOKEN).join(inside)));
         let shared = target_dir(target)
             .and_then(below)
-            .map(|inside| format!("{CWD_TOKEN}/target/{inside}"));
+            .and_then(|inside| token_of(Path::new(CWD_TOKEN).join("target").join(inside)));
         let token = shared.or_else(|| from_cwd.clone())?;
         if from_cwd.as_ref() != Some(&token) {
             flags.push(remap_flag(target, &token));

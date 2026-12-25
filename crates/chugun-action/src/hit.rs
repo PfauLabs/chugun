@@ -9,7 +9,7 @@ use chugun_store::os;
 use crate::digest::{Digest, K1, K2};
 use crate::error::{AtStage, Context, Error, Result, Stage};
 use crate::files::present;
-use crate::record::{Form, Output, Record, SpecId, Verifier};
+use crate::record::{Form, Output, Record, Role, SpecId, Verifier};
 use crate::roots::Roots;
 use crate::services::Services;
 use crate::snapshot::Answer;
@@ -95,7 +95,8 @@ impl std::fmt::Display for Difference {
 /// # Errors
 /// Returns an error when a cached blob cannot be read or a template cannot expand.
 pub fn first_difference(l: &Lookup<'_>, record: &Record) -> Result<Option<Difference>> {
-    for output in &record.outputs {
+    let stable = |output: &&Output| output.role.as_str() != Role::VARIES;
+    for output in record.outputs.iter().filter(stable) {
         let cached = l.services.store.read(&output.blob.0)?;
         let cached = match output.form {
             Form::File => cached,

@@ -958,13 +958,17 @@ fn store_outputs(s: &Session<'_>, m: &Miss<'_>) -> Gate<Stored> {
             Emit::Metadata => names.push((Role::new("rmeta"), Exposure::Interface, name)),
         }
     }
-    if s.unit.is_executable() {
-        names.extend(
-            object_names(s, m)
-                .into_iter()
-                .map(|n| (Role::new("obj"), Exposure::Auxiliary, n)),
-        );
-    }
+    names.extend(companions(s, m).into_iter().map(|name| {
+        let role = if Path::new(&name)
+            .extension()
+            .is_some_and(|kind| kind == "pdb")
+        {
+            Role::VARIES
+        } else {
+            "obj"
+        };
+        (Role::new(role), Exposure::Auxiliary, name)
+    }));
     names.extend(sidecar_name(s, m).map(|n| (Role::new("sidecar"), Exposure::Interface, n)));
     for (role, exposure, name) in names {
         let path = s.out_dir.join(&name);
@@ -989,10 +993,12 @@ fn store_outputs(s: &Session<'_>, m: &Miss<'_>) -> Gate<Stored> {
 }
 
 /// With `-C split-debuginfo=unpacked`, rustc leaves the object files of the executable next to
-/// it, and the debug map of the executable names them. Only a file that this run wrote counts,
-/// so an object of an earlier build with another content hash stays out.
-fn object_names(s: &Session<'_>, m: &Miss<'_>) -> Vec<String> {
-    let prefix = format!("{}.", s.unit.executable_name());
+/// it, and the debug map of the executable names them. MSVC leaves files too. Only a file that this
+/// run wrote counts, so an object of an earlier build with another content hash stays out.
+fn companions(s: &Session<'_>, m: &Miss<'_>) -> Vec<String> {
+    if !s.unit.is_linked() {
+        return Vec::new();
+    }
     let Ok(listing) = fs::read_dir(&s.out_dir) else {
         return Vec::new();
     };
@@ -1001,7 +1007,7 @@ fn object_names(s: &Session<'_>, m: &Miss<'_>) -> Vec<String> {
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let fresh = Fingerprint::of(&e.path()).ok()?.ctime_ns() >= m.run_start.0;
-            (name.starts_with(&prefix) && name.ends_with(".rcgu.o") && fresh).then_some(name)
+            (s.unit.is_companion(&name) && fresh).then_some(name)
         })
         .collect();
     names.sort();

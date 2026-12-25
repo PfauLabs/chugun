@@ -53,7 +53,12 @@ impl Fixture {
     }
 
     fn line(&self) -> String {
-        format!("rustc-wrapper = \"{}\"", self.path("chugun").display())
+        // TOML takes a text with backslashes as it is only in single quotes.
+        let quote = if cfg!(windows) { '\'' } else { '"' };
+        format!(
+            "rustc-wrapper = {quote}{}{quote}",
+            self.path("chugun").display()
+        )
     }
 }
 

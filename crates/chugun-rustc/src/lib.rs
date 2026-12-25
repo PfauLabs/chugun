@@ -23,5 +23,6 @@ use call::{clippy, explain, members, sandbox, session, spool, toolchain, workspa
 use macros::{allowlist, manifest, reach};
 
 pub use explain::main as explain_main;
+pub use link::msvc::{main as linker_main, stands_in as stands_in_for_linker};
 pub use spool::main as spool_main;
 pub use wrapper::{is_wrapper_invocation, main as wrapper_main};

@@ -21,6 +21,8 @@ memchr = "2"
 # Later versions build only with a compiler that has the same Unicode version.
 ra-ap-rustc_lexer = "=0.186.0"
 serde_json = "1"
+# The code with which rustc finds `link.exe`.
+find-msvc-tools = "0.1"
 
 [build-dependencies]
 sha2 = "0.10"

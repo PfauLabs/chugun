@@ -59,12 +59,7 @@ pub(super) fn identify(
     find: &Finder<'_>,
 ) -> Result<Vec<PathBuf>, RustcPolicy> {
     super::check_unset(UNBOUNDED_ENV)?;
-    for opt in &unit.opts {
-        check_option(opt)?;
-        if opt.flag == "-l" && super::static_library(opt.value_str()).is_none() {
-            super::library_name(opt.value_str())?;
-        }
-    }
+    super::check_options(unit, check_option)?;
     let driver = find.driver(h, unit)?;
     // clang names the configuration files that it read.
     for file in driver

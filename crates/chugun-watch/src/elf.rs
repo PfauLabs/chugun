@@ -130,7 +130,7 @@ fn long(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(slice.try_into().ok()?))
 }
 
-fn short(bytes: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn short(bytes: &[u8], at: usize) -> Option<u16> {
     let slice = bytes.get(at..at.checked_add(2)?)?;
     Some(u16::from_le_bytes(slice.try_into().ok()?))
 }

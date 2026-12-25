@@ -235,6 +235,23 @@ pub fn detach(command: &mut Command) -> &mut Command {
     command.process_group(0)
 }
 
+/// Unix has better ways to find a program that starts another one.
+pub struct Offspring;
+
+impl Offspring {
+    /// # Errors
+    /// Returns an error on each Unix system.
+    pub fn watch() -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// # Errors
+    /// Returns an error on each Unix system.
+    pub fn count(&self) -> io::Result<u32> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// Ends the processes of a group that [`detach`] made. `pid` is its first process.
 pub fn end_group(pid: i32) {
     if let Some(pid) = Pid::from_raw(pid) {

@@ -3,6 +3,7 @@
 
 pub mod gnu;
 mod ld64;
+pub mod msvc;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,8 @@ pub enum Linkers {
     Ld64,
     /// The linkers of a GNU system: ld, gold, lld and mold.
     Gnu,
+    /// `link.exe` of Visual Studio.
+    Msvc,
 }
 
 impl Linkers {
@@ -34,6 +37,8 @@ impl Linkers {
             Some(Self::Ld64)
         } else if host.ends_with("-linux-gnu") {
             Some(Self::Gnu)
+        } else if cfg!(windows) && host.ends_with("-windows-msvc") {
+            Some(Self::Msvc)
         } else {
             None
         }
@@ -46,6 +51,8 @@ pub struct LinkInput {
     /// The directories of a library search, for a linker whose report does not name the paths
     /// that it did not find.
     pub search: Vec<PathBuf>,
+    /// The program that links when chugun takes its place for rustc.
+    pub program: Option<PathBuf>,
 }
 
 fn unbounded(what: impl Into<String>) -> RustcPolicy {
@@ -74,15 +81,20 @@ pub fn identify(
     let mut h = KeyHasher::new("link-identity/v1");
     library_path(&mut h)?;
     let find = Finder { cwd, cache };
-    let search = match linkers {
+    let (program, search) = match linkers {
         Linkers::Ld64 => {
             ld64::identify(&mut h, unit, toolchain, &find)?;
-            Vec::new()
+            (None, Vec::new())
         }
         Linkers::Gnu => {
             h.str("linkers", "gnu/v1");
             strip_identity(&mut h, unit, toolchain, &find)?;
-            gnu::identify(&mut h, unit, toolchain, &find)?
+            (None, gnu::identify(&mut h, unit, toolchain, &find)?)
+        }
+        Linkers::Msvc => {
+            h.str("linkers", "msvc/v1");
+            let (program, search) = msvc::identify(&mut h, unit, toolchain, &find)?;
+            (Some(program), search)
         }
     };
     wrapper_environment(&mut h);
@@ -90,6 +102,7 @@ pub fn identify(
         identity: h.finish(),
         linkers,
         search,
+        program,
     })
 }
 
@@ -279,6 +292,20 @@ fn strip_identity(
     let tools = [Some(objcopy), Some("/usr/bin/strip".into()), real_strip];
     for tool in tools.into_iter().flatten().filter(|p| p.is_file()) {
         find.digest(h, "strip-tool", &tool)?;
+    }
+    Ok(())
+}
+
+/// Applies the rules of one linker to each option, and names each library that a search has to find.
+fn check_options(
+    unit: &Unit,
+    check: impl Fn(&Opt) -> Result<(), RustcPolicy>,
+) -> Result<(), RustcPolicy> {
+    for opt in &unit.opts {
+        check(opt)?;
+        if opt.flag == "-l" && static_library(opt.value_str()).is_none() {
+            library_name(opt.value_str())?;
+        }
     }
     Ok(())
 }

@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use chugun_seccomp::windows;
 
-pub use chugun_seccomp::windows::{free_bytes, hand_down, lower_priority};
+pub use chugun_seccomp::windows::{Offspring, free_bytes, hand_down, lower_priority};
 
 use super::Stat;
 
@@ -57,7 +57,7 @@ impl Stat {
     }
 }
 
-/// `canonicalize` gives `\\?\C:\x`, a form that Cargo and rustc never print.
+/// `canonicalize` gives `\\?\C:\x`, and so does the dep-info of a nightly rustc for a library.
 pub(super) fn plain_form(path: PathBuf) -> PathBuf {
     let Some(text) = path.to_str() else {
         return path;
@@ -189,12 +189,15 @@ pub fn sync_dir(path: &Path) -> io::Result<()> {
     fs::metadata(path).map(|_| ())
 }
 
-/// Gives `b` the content of `a`, and `a` goes. It fails when `b` is gone.
+/// Gives `b` the content of `a`, and `a` goes. It fails when `b` is gone. Windows can exchange two
+/// files only with a name of its own beside them, and that unpacks a compressed file. So a file
+/// that somebody deletes between the two steps comes back.
 ///
 /// # Errors
 /// Returns an error when the file cannot be replaced.
 pub fn exchange(a: &Path, b: &Path) -> io::Result<()> {
-    patient(|| windows::replace_existing(b, a))
+    fs::symlink_metadata(b)?;
+    super::replace(a, b)
 }
 
 /// Opens a file that one process holds and that others read meanwhile. Nobody can open it for writing

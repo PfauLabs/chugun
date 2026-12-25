@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::Read as _;
+use std::io::{self, Read as _};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -20,7 +20,7 @@ use chugun_action::run;
 use chugun_action::services::Services;
 use chugun_action::snapshot::{Answer, Nanos, Snapshot};
 use chugun_action::worktree::Manifests;
-use chugun_store::os;
+use chugun_store::os::{self, Offspring};
 use chugun_watch::Watch;
 
 use crate::allowlist::Allowlist;
@@ -31,7 +31,7 @@ use crate::gather::{self, Gather, Gathered};
 use crate::incremental::State;
 use crate::key::{self, DriverKey, DriverKind};
 use crate::lineage::{Dependency, Lineage};
-use crate::link::{self, LinkInput, Linkers};
+use crate::link::{self, LinkInput, Linkers, msvc};
 use crate::link_report::Scratch;
 use crate::macros::observe;
 use crate::manifest;
@@ -600,14 +600,8 @@ fn clippy_identity(
 
 fn with_lookup<T>(s: &Session<'_>, f: impl FnOnce(&Lookup<'_>) -> T) -> T {
     let expected: BTreeSet<String> = s.unit.output_names().into_iter().map(|(_, n)| n).collect();
-    let object_prefix = format!("{}.", s.unit.executable_name());
     let sidecar = s.sidecar_name();
-    let optional = |name: &str| {
-        sidecar.as_deref() == Some(name)
-            || s.unit.is_executable()
-                && name.starts_with(&object_prefix)
-                && name.ends_with(".rcgu.o")
-    };
+    let optional = |name: &str| sidecar.as_deref() == Some(name) || s.unit.is_companion(name);
     let derived = |spec: &SpecId| {
         if spec.0 == clippy::CONF_SPEC {
             return clippy::conf_digest(&clippy::start_dir(s.cwd), &s.services.digests);
@@ -738,6 +732,26 @@ fn forward_captured(run: &run::Run) {
     let _ = std::io::stderr().write_all(run.stderr.as_deref().unwrap_or_default());
 }
 
+/// Why the run of a driver without a fence is not published. `None` when the driver started no
+/// other program.
+fn why_unfenced(offspring: io::Result<Offspring>) -> Option<Unpublished> {
+    match offspring.and_then(|started| started.count()) {
+        Ok(1) => None,
+        Ok(_) => Some(Unpublished::ClippyForked),
+        // The system has no such count, or it gave no answer.
+        Err(_) => Some(Unpublished::ClippyUnfenced),
+    }
+}
+
+/// The variables that make the linker report its input files.
+fn linker_env(link: Option<&(Scratch, &LinkInput)>) -> Vec<(OsString, OsString)> {
+    let env = link.and_then(|(file, link)| {
+        let program = link.program.as_ref()?;
+        Some(msvc::environment(file.path(), program))
+    });
+    env.unwrap_or_default()
+}
+
 fn run_and_publish(
     s: &Session<'_>,
     rustc: &OsString,
@@ -754,15 +768,18 @@ fn run_and_publish(
         .map(|link| Ok::<_, Error>((Scratch::create(&s.services.root)?, link)))
         .transpose()?;
     let report = scratch.as_ref().map(|(file, link)| file.flag(link.linkers));
+    let report = report.transpose()?;
+    let link_env = linker_env(scratch.as_ref());
     run_args.extend(compile_args(s, rest, report));
     let run_start = Nanos::now();
     let program = p.driver.unwrap_or(rustc);
     let clippy = p.driver.filter(|_| !p.workspace_driver);
     let fenced = clippy.filter(|_| !s.unit.is_linked() && sandbox::is_available());
-    let mut unpublished =
-        (clippy.is_some() && fenced.is_none()).then_some(Unpublished::ClippyUnfenced);
+    let offspring = (clippy.is_some() && fenced.is_none()).then(Offspring::watch);
+    let mut unpublished = None;
     let before_line = |line: &[u8]| keep_dependencies(s, line, &p.gathered.dependencies);
     let tool = |env: &run::Env| -> Result<run::Run> {
+        let env = &[env, &link_env].concat();
         let (stdin, slot) = (stdin_of(p)?, p.slot.handover()?);
         run::tee(program, &run_args, env, stdin, slot, &before_line).context("start rustc")
     };
@@ -784,6 +801,7 @@ fn run_and_publish(
         forward_captured(&run);
         Ok(run)
     })?;
+    unpublished = unpublished.or_else(|| offspring.and_then(why_unfenced));
     let exit = if run.code == Some(0) { "ok" } else { "fail" };
     coord::trace::event(format_args!("exit {exit}"));
     let Some(code) = run.code else {

@@ -33,6 +33,9 @@ Commands:
 
 fn main() -> ExitCode {
     let wrapper_args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if chugun_rustc::stands_in_for_linker(&wrapper_args) {
+        return chugun_rustc::linker_main(&wrapper_args);
+    }
     if chugun_rustc::is_wrapper_invocation(&wrapper_args) {
         return chugun_rustc::wrapper_main(&wrapper_args);
     }

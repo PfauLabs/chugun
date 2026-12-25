@@ -88,6 +88,11 @@ impl<'a> Ready<'a> {
 /// # Errors
 /// Returns an error when a copy cannot be written out.
 pub fn settle(ready: &[Ready<'_>]) -> io::Result<()> {
+    // Only a handle that can write brings a file to the disk there, and such an open unpacks it.
+    // After a power loss, a file can then be as damaged as one that rustc just wrote.
+    if cfg!(windows) {
+        return Ok(());
+    }
     for copy in ready {
         os::sync_file(&copy.copy)?;
     }
