@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
 # Writes Formula/chugun.rb in the Homebrew tap. TAP_DEPLOY_KEY is a write deploy key of the tap.
-# usage: update-tap.sh <version> <sha256 of the macOS archive>
+# usage: update-tap.sh <version> <file with the checksums of the archives>
 set -euo pipefail
 
 version=${1:?version}
-sha=${2:?sha256}
+sums=${2:?checksums}
+archive() {
+  local file="chugun-$version-$1.tar.gz" sha
+  sha=$(awk -v file="$file" '$2 == file { print $1 }' "$sums")
+  [ -n "$sha" ] || { echo "no checksum for $file" >&2; exit 1; }
+  echo "url \"https://github.com/PfauLabs/chugun/releases/download/v$version/$file\""
+  echo "      sha256 \"$sha\""
+}
+macos=$(archive aarch64-apple-darwin)
+linux_x86=$(archive x86_64-unknown-linux-gnu)
+linux_arm=$(archive aarch64-unknown-linux-gnu)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -17,13 +27,24 @@ cat > "$work/tap/Formula/chugun.rb" <<EOF
 class Chugun < Formula
   desc "One Rust build for all your git worktrees"
   homepage "https://github.com/PfauLabs/chugun"
-  url "https://github.com/PfauLabs/chugun/releases/download/v$version/chugun-$version-aarch64-apple-darwin.tar.gz"
   version "$version"
-  sha256 "$sha"
   license any_of: ["MIT", "Apache-2.0"]
 
-  depends_on arch: :arm64
-  depends_on :macos
+  on_macos do
+    depends_on arch: :arm64
+    on_arm do
+      $macos
+    end
+  end
+
+  on_linux do
+    on_intel do
+      $linux_x86
+    end
+    on_arm do
+      $linux_arm
+    end
+  end
 
   def install
     bin.install "chugun"

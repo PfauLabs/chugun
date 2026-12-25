@@ -11,6 +11,7 @@ All notable changes to `chugun` are documented here. The format follows
 - On Linux, chugun caches executables, tests, build scripts and proc macros. It works with ld, gold, lld and mold.
 - On Linux, `cargo clippy` uses the cache.
 - On Linux with glibc, chugun watches what a proc macro reads, as on macOS. A macro needs no list entry any more.
+- Archives for Linux on x86-64 and arm64, for glibc 2.28 and later, and a Homebrew formula that installs them.
 - `chugun test` can keep test results on Linux, on x86-64 and arm64, with `CHUGUN_TEST_PUBLISH=1`.
 - On Linux, an edited crate in a new worktree starts from the incremental state of another worktree, also on a file system without clones.
 

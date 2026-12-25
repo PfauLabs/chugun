@@ -1,0 +1,58 @@
+name: Linux archive
+
+# The release calls this workflow before it publishes anything. A pull request that changes the
+# way to build an archive tries it.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/linux-archive.yml
+      - .github/scripts/build-archive.sh
+      - .github/scripts/set-version.sh
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: archive (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    # glibc 2.28, so the program runs on every distribution since 2018.
+    container: quay.io/pypa/manylinux_2_28_${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-latest
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    env:
+      CARGO_TERM_COLOR: never
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+          # `chugun doctor` builds outside this repository.
+          "$HOME/.cargo/bin/rustup" default "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+
+      - name: Set the version
+        if: inputs.version != ''
+        run: .github/scripts/set-version.sh "$VERSION"
+
+      - name: Build and test the archive
+        run: .github/scripts/build-archive.sh "${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chugun-${{ matrix.arch }}-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error

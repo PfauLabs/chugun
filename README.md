@@ -37,7 +37,7 @@ The first build is slower with chugun, because it hashes and stores everything i
 
 ## Install
 
-On a Mac with Apple silicon (Homebrew):
+With Homebrew, on a Mac with Apple silicon or on Linux:
 
 ```bash
 brew install PfauLabs/tap/chugun
@@ -97,7 +97,7 @@ Here globset was compiled and stored, then a second worktree got it from the sto
 
 chugun recompiles whenever it can't prove that nothing changed. It looks at the sources, the flags, the environment variables rustc read, the toolchain and every dependency.
 
-Proc macros can read files without telling Cargo. On macOS chugun watches the system calls a macro makes while rustc runs, and checks those files and variables again before it reuses the result. If the macro looks at the clock or writes something, that crate isn't cached.
+Proc macros can read files without telling Cargo. chugun watches the system calls a macro makes while rustc runs, and checks those files and variables again before it reuses the result. If the macro looks at the clock or writes something, that crate isn't cached.
 
 If chugun itself fails, plain rustc runs. To test the cache against your own code, build with `CHUGUN_AUDIT=1 CARGO_INCREMENTAL=0`. rustc then runs for every crate, and chugun compares its output with what the store has.
 
