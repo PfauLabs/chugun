@@ -1,17 +1,14 @@
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 use std::path::Path;
 use std::path::PathBuf;
 
-/// Trees that the Linux fence grants for read: the loader, the shared libraries, and the
-/// CPU and cgroup files that the standard library reads for the thread count.
-pub const READ_TREES: &[&str] = &[
-    "/usr",
-    "/lib",
-    "/lib64",
-    "/lib32",
-    "/sys/devices/system/cpu",
-    "/sys/fs/cgroup",
-];
+/// Trees that the Linux fence grants for read: the CPU and cgroup files that the standard library
+/// reads for the thread count, which the key holds. `/usr` is no such tree: a package manager
+/// changes it, and no key holds its state. The shared libraries of a test are grants of their own.
+pub const READ_TREES: &[&str] = &["/sys/devices/system/cpu", "/sys/fs/cgroup"];
 pub const READ_LITERALS: &[&str] = &[
     "/etc/ld.so.cache",
     "/dev/null",
@@ -37,7 +34,10 @@ pub struct Rules {
     pub listing: bool,
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 impl Rules {
     /// Whether the fence lets a process make `access` to the absolute, resolved `path`.
     #[must_use]
@@ -49,24 +49,28 @@ impl Rules {
         }
         let writable = self.write_trees.iter().any(|t| path.starts_with(t))
             || WRITE_LITERALS.iter().any(|l| path == Path::new(l));
-        let readable = writable
-            || !self.deny_fork
+        let granted = writable
             || self.read_literals.iter().any(|l| path == l)
             || self.read_trees.iter().any(|t| path.starts_with(t));
+        // Another program reads files of its own.
+        let readable = granted || !self.deny_fork;
         match access {
             Access::Exec => path == self.exec || !self.deny_fork,
             Access::Write => writable,
             Access::Read => readable,
             Access::List => writable || (readable && self.listing),
             Access::Exists => {
-                readable || !self.deny_existence || self.exist_literals.iter().any(|l| path == l)
+                granted || !self.deny_existence || self.exist_literals.iter().any(|l| path == l)
             }
         }
     }
 }
 
 /// The kind of access that a system call makes to a path.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Access {
     Read,

@@ -65,6 +65,7 @@ The list cache stores the output of `--list` under the full key of a test record
 
 - `current_exe` of a fenced test is the exec path. A fenced failure that depends on it is confirmed plain. A fenced pass that differs from the plain result is not found without the audit. This is a residual.
 - A test that lists a directory, forks a child or looks up a path outside its roots is killed and runs plain.
+- On Linux, the cache needs a kernel that permits a seccomp filter with a listener. In a container that does not, each test runs plain.
 - On macOS, the cache needs release 27 or later. Seatbelt of macOS 26 does not kill a test that lists a directory, so a test there can read the state of the volume, such as the free space, and the key does not hold it. On an older release, `host::values` gives no key, and each test runs plain.
 - A `#!` script in the ancestors of the runner makes each fenced exec die. The runner grants the script path as a lookup. A future daemon can replace this.
 - Records are not known to the store collector. It can remove a blob, and the runner then sees a miss.

@@ -329,7 +329,7 @@ fn fenced(cx: &Context<'_>, options: Options) -> Option<Outcome> {
     grants.temp = Some(temp.0.clone());
     let profile = grants.render(options).ok()?;
     let rules = grants.rules(options);
-    let env = env::fenced(&cx.plan.fenced_env, &temp.0);
+    let env = env::fenced(&cx.plan.fenced_env, &temp.0, &cx.plan.grants.images);
 
     run(&Spawn {
         profile: Some(&profile.text),

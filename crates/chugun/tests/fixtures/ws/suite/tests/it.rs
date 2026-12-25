@@ -102,6 +102,7 @@ fn o9_absent_outside_the_roots() {
     assert!(!settings.exists());
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn sysctlbyname(
         name: *const std::ffi::c_char,
@@ -112,6 +113,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
+#[cfg(target_os = "macos")]
 fn sysctl(name: &std::ffi::CStr) -> i32 {
     let mut buf = [0u8; 256];
     let mut len = buf.len();
@@ -124,6 +126,17 @@ fn sysctl(name: &std::ffi::CStr) -> i32 {
             0,
         )
     }
+}
+
+/// Linux has files for these values.
+#[cfg(target_os = "linux")]
+fn sysctl(name: &std::ffi::CStr) -> i32 {
+    let answer = match name.to_str().unwrap() {
+        "hw.ncpu" => std::thread::available_parallelism().map(|_| ()),
+        "kern.hostname" => fs::read("/proc/sys/kernel/hostname").map(|_| ()),
+        _ => fs::read("/proc/uptime").map(|_| ()),
+    };
+    i32::from(answer.is_err())
 }
 
 #[test]

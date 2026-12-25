@@ -93,7 +93,10 @@ pub fn run(spawn: &Spawn<'_>) -> std::io::Result<Outcome> {
 }
 
 /// The seccomp fence kills a denied path with `SIGKILL` and a denied fork with `SIGSYS`.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 fn linux_fenced(spawn: &Spawn<'_>) -> Outcome {
     const SIGSYS: i32 = 31;
     let Some(rules) = spawn.rules else {
@@ -124,7 +127,10 @@ fn linux_fenced(spawn: &Spawn<'_>) -> Outcome {
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
 fn linux_fenced(_spawn: &Spawn<'_>) -> Outcome {
     Outcome::Unavailable("the seccomp fence supports only x86_64".into())
 }

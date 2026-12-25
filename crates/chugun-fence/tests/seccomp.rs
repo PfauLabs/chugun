@@ -1,5 +1,8 @@
 //! The seccomp fence of Linux against the probe tests of the Seatbelt fence.
-#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#![cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 
 use std::ffi::OsString;
 use std::fs;
@@ -11,6 +14,17 @@ use chugun_fence::{Grants, Options, Outcome, Spawn, run};
 use tempfile::TempDir;
 
 const SOURCE: &str = include_str!("probe-source/probe.rs");
+
+/// The libraries that the loader maps, as `ldd` names them.
+fn libraries(binary: &Path) -> Vec<PathBuf> {
+    let out = Command::new("ldd").arg(binary).output().unwrap();
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .split_whitespace()
+        .filter(|word| word.starts_with('/'))
+        .map(|path| fs::canonicalize(path).unwrap())
+        .collect()
+}
 
 struct Fixture {
     _dir: TempDir,
@@ -58,6 +72,7 @@ impl Fixture {
             binary: clone.name.clone(),
             roots: vec![self.root.clone()],
             temp: Some(self.temp.clone()),
+            images: libraries(&self.binary),
             ..Grants::default()
         };
         let rules = grants.rules(options);
@@ -113,6 +128,11 @@ fn what_a_test_needs_runs_and_each_other_access_kills() {
         "forks",
         "lists_root",
         "reads_hostname_file",
+        "opens_a_socket",
+        "reads_a_file_of_a_package",
+        "asks_for_the_free_space",
+        "asks_for_the_free_memory",
+        "asks_for_the_host_name",
     ] {
         assert_eq!(f.test(&clone, killed), Outcome::Killed, "{killed}");
     }

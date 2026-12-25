@@ -136,7 +136,7 @@ pub fn build(i: &Inputs<'_>) -> Option<Plan> {
         .iter()
         .map(|p| tree::file_digest(p).map(|d| *d.as_bytes()))
         .collect::<Option<_>>()?;
-    let fenced_env = env::fenced(i.env, i.temp);
+    let fenced_env = env::fenced(i.env, i.temp, &i.setup.images);
     let keyed = env::keyed(&fenced_env, &tokens);
     let argv: Vec<Vec<u8>> = i.args.iter().map(|a| a.as_bytes().to_vec()).collect();
     let toolchain = i.setup.toolchain;

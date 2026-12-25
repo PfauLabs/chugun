@@ -20,10 +20,16 @@ mod forks;
 #[path = "no_forks.rs"]
 mod forks;
 mod rules;
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 mod supervisor;
 
 pub use forks::{can_deny_forks, deny_forks};
 pub use rules::{EXIST_LITERALS, READ_LITERALS, READ_TREES, Rules, WRITE_LITERALS};
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 pub use supervisor::{FenceError, run};

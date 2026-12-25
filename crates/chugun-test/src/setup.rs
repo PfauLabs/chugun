@@ -101,13 +101,9 @@ fn extra_roots(manifest: &Path) -> Option<Vec<PathBuf>> {
     )
 }
 
-/// The seccomp fence is a prototype. Without `CHUGUN_TEST_FENCE=seccomp` a Linux test has no
-/// setup and runs plain. With it, the images are the shared libraries that the loader maps.
+/// The shared libraries that the loader maps.
 #[cfg(target_os = "linux")]
 fn images(binary: &Path) -> Option<Vec<PathBuf>> {
-    if std::env::var_os("CHUGUN_TEST_FENCE").is_none_or(|v| v != "seccomp") {
-        return None;
-    }
     let out = Command::new("ldd").arg(binary).output().ok()?;
     if !out.status.success() {
         return None;

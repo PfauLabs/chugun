@@ -49,3 +49,14 @@ fn sysctl(name: &str) -> i32 {
 #[cfg(target_os = "macos")] #[test] fn reads_boottime_sysctl() { let _ = sysctl("kern.boottime"); }
 #[cfg(target_os = "macos")] #[test] fn reads_activecpu_sysctl() { let _ = sysctl("hw.activecpu"); }
 #[test] fn reads_hostname_file() { let _ = fs::read_to_string("/etc/hostname"); }
+#[test] fn opens_a_socket() { let _ = std::net::TcpListener::bind("127.0.0.1:0"); }
+#[test] fn reads_a_file_of_a_package() { let _ = fs::read("/usr/bin/env"); }
+#[cfg(target_os = "linux")]
+extern "C" { fn sysconf(name: i32) -> i64; fn uname(out: *mut u8) -> i32; fn statvfs(path: *const std::ffi::c_char, out: *mut u8) -> i32; }
+#[cfg(target_os = "linux")] #[test] fn asks_for_the_free_space() {
+    let path = std::ffi::CString::new(temp().to_str().unwrap()).unwrap();
+    let mut buf = [0u8; 4096];
+    let _ = unsafe { statvfs(path.as_ptr(), buf.as_mut_ptr()) };
+}
+#[cfg(target_os = "linux")] #[test] fn asks_for_the_host_name() { let mut buf = [0u8; 4096]; let _ = unsafe { uname(buf.as_mut_ptr()) }; }
+#[cfg(target_os = "linux")] #[test] fn asks_for_the_free_memory() { let _ = unsafe { sysconf(86) }; }

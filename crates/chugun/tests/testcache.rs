@@ -1,5 +1,3 @@
-#![cfg(target_os = "macos")]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -281,13 +279,19 @@ fn a_killed_test_runs_plain_and_keeps_no_record() {
     }
     let fx = fixture();
     let exe = fx.build()["suite::it"].clone();
+    // On Linux these values are in files, and a run that may start another program reads each file.
+    let value = if cfg!(target_os = "macos") {
+        "other"
+    } else {
+        "fork"
+    };
     let killed = [
         ("kind_exec_sibling_binary", "fork"),
         ("o9_child_helper_skips_strict_part_when_it_fails", "fork"),
         ("o9_child_server_started", "fork"),
         ("o9_absent_outside_the_roots", "file-test-existence"),
-        ("o9_reads_the_hostname_sysctl", "other"),
-        ("o9_reads_the_boot_time_sysctl", "other"),
+        ("o9_reads_the_hostname_sysctl", value),
+        ("o9_reads_the_boot_time_sysctl", value),
     ];
     for (name, class) in killed {
         let out = fx.test("suite", &exe, name, &[]);
@@ -300,17 +304,15 @@ fn a_killed_test_runs_plain_and_keeps_no_record() {
         assert!(fx.count(&format!("fence-killed:{class}")) > 0);
     }
     assert_eq!(fx.records("result"), 0);
-    assert_eq!(fx.count("fence-killed:fork"), 3);
-    assert_eq!(fx.count("fence-killed:file-test-existence"), 1);
-    assert_eq!(fx.count("fence-killed:other"), 2);
+    for class in ["fork", "file-test-existence", "other"] {
+        let expected = killed.iter().filter(|(_, c)| *c == class).count();
+        assert_eq!(fx.count(&format!("fence-killed:{class}")), expected);
+    }
 
+    let before = fx.events();
     let again = fx.test("suite", &exe, "o9_child_server_started", &[]);
     assert_eq!(code(&again), 0);
-    assert_eq!(
-        fx.count("fence-killed:fork"),
-        3,
-        "a marked test runs plain at once"
-    );
+    assert_eq!(fx.events(), before, "a marked test runs plain at once");
     assert_eq!(fx.records("result"), 0);
 
     let allowed = fx.test("suite", &exe, "o9_reads_the_allowed_sysctl", &[]);

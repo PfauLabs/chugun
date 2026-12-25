@@ -28,7 +28,7 @@ const FORKS: &[i64] = &[libc::SYS_fork, libc::SYS_vfork];
 #[cfg(target_arch = "aarch64")]
 const FORKS: &[i64] = &[];
 
-const KILL: u32 = libc::SECCOMP_RET_KILL_PROCESS;
+pub(crate) const KILL: u32 = libc::SECCOMP_RET_KILL_PROCESS;
 /// The call fails as on a kernel that does not have it.
 pub(crate) const NOT_SUPPORTED: u32 = libc::SECCOMP_RET_ERRNO | libc::ENOSYS.unsigned_abs();
 

@@ -53,15 +53,32 @@ impl Tokens {
     }
 }
 
+const LOADER_PATH: &str = "LD_LIBRARY_PATH";
+
 /// The environment of a fenced run: the agent environment without the removed class, and a
-/// private `TMPDIR`.
-pub fn fenced(process: &Env, temp: &Path) -> Env {
-    with_temp(
+/// private `TMPDIR`. The loader of Linux looks for each library in every directory of
+/// `LD_LIBRARY_PATH`, and Cargo adds some that hold none of `images`, the libraries of the test.
+/// The fence would kill such a look, so these directories go.
+pub fn fenced(process: &Env, temp: &Path, images: &[PathBuf]) -> Env {
+    let mut env = with_temp(
         process
             .iter()
             .filter(|(k, _)| classify(k.as_bytes()) != Class::Removed),
         temp,
-    )
+    );
+    let holds_one = |dir: &PathBuf| {
+        dir.canonicalize()
+            .is_ok_and(|dir| images.iter().any(|i| i.parent() == Some(&dir)))
+    };
+    env.retain_mut(|(name, value)| {
+        if name != LOADER_PATH {
+            return true;
+        }
+        let kept: Vec<PathBuf> = std::env::split_paths(value).filter(holds_one).collect();
+        *value = std::env::join_paths(&kept).unwrap_or_default();
+        !kept.is_empty()
+    });
+    env
 }
 
 /// The environment of a plain run: all of the agent environment, and a private `TMPDIR`.
@@ -94,6 +111,7 @@ pub fn is_per_test(name: &[u8]) -> bool {
         b"CARGO",
         b"OUT_DIR",
         b"DYLD_",
+        LOADER_PATH.as_bytes(),
         b"RUSTUP",
     ]
     .iter()

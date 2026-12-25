@@ -49,7 +49,7 @@ The runner starts the test through `/bin/sh`. The shell sets umask 022, 256 open
 
 ## Linux design
 
-This section is a design note. No Linux fence exists yet, and `chugun test` on Linux runs each test plain.
+The fence of Linux is a seccomp filter with a supervisor. It runs on `x86_64` and `aarch64`.
 
 ### Requirement
 
@@ -74,25 +74,27 @@ The fence uses seccomp user notification, with bwrap as an optional namespace la
 
 Each path syscall of the test makes two context switches and one read of the test memory. That is about 5 to 20 µs. A libtest binary makes some hundred path syscalls at start, and a test that reads assets makes some thousand. The fence then adds 1 to 50 ms for each test process. A test with more path syscalls is slower fenced than plain, and the runner can mark it to run plain.
 
-### Prototype
+### Implementation
 
-The crate `chugun-seccomp` holds the prototype for `x86_64`. It is the only crate of the workspace with `unsafe` code, and its lints require a `// SAFETY:` comment on each `unsafe` block. The switch `CHUGUN_TEST_FENCE=seccomp` turns it on. Without the switch, a Linux test runs plain.
+The crate `chugun-seccomp` holds the fence. It is the only crate of the workspace with `unsafe` code, and its lints require a `// SAFETY:` comment on each `unsafe` block.
 
 - The child installs the filter after `fork` and before `exec`. It sends the listener descriptor to the supervisor thread over a socket pair.
-- The supervisor reads the path from `/proc/<pid>/mem` and resolves it. `/proc/self` and `/proc/thread-self` resolve to `/proc/<pid>`.
+- The supervisor reads the path from `/proc/<pid>/mem` and resolves it. `/proc/self` and `/proc/thread-self` resolve to `/proc/<pid>`. A call without a path runs, because it fails. The standard library of Rust makes such a call to find out whether the kernel has `statx`.
 - The rules are `Rules` of `chugun-seccomp/src/rules.rs`, with the access kinds read, write, exists, list and exec. The grants come from the same `Grants` and `Options` as the Seatbelt profile.
-- A denied path kills the process group with `SIGKILL`. A `fork`, a `vfork` or a `clone` without `CLONE_THREAD` gets `SIGSYS` from the filter. `clone3`, `io_uring_setup`, the handle calls and `fanotify_init` return `ENOSYS`.
+- `/usr` is no grant, other than on macOS. There, the key holds the OS build, and only an update of the system changes `/usr`. On Linux a package manager changes it at any time. The shared libraries of the test are grants of their own, and the key holds their digests. A test that reads another file of a package, such as a time zone, runs plain.
+- A denied path kills the process group with `SIGKILL`. A `fork`, a `vfork` or a `clone` without `CLONE_THREAD` gets `SIGSYS` from the filter. The same holds for a call whose answer no key holds: `statfs`, `fstatfs`, `sysinfo`, `uname`, `socket`, the System V and POSIX queues, `ptrace` and `process_vm_readv`. `clone3`, `io_uring_setup`, the handle calls and `fanotify_init` return `ENOSYS`.
 - The runner reads `SIGKILL` and `SIGSYS` as a denial.
+- The loader looks for each library in every directory of `LD_LIBRARY_PATH`. Cargo puts build directories there. The runner removes each directory that holds no library of the test.
 
-The test `chugun-fence/tests/seccomp.rs` runs the probe tests of the Seatbelt fence under the prototype. A granted read, a temporary file, a thread and a panic run. A read outside the grants, a fork, a listing of a root and a read of `/etc/hostname` kill. A listing grant and the relaxed options remove only their own kill. The test passed on Linux 6.8 in the Docker container of the bench server.
+The test `chugun-fence/tests/seccomp.rs` runs the probe tests of the Seatbelt fence. A granted read, a temporary file, a thread and a panic run. A read outside the grants, a fork, a listing of a root, a socket, and a question about the free space, the memory or the host name kill. A listing grant and the relaxed options remove only their own kill.
 
-Gaps of the prototype:
+Gaps:
 
 - The kernel reads the path again after the supervisor lets the call continue. Another thread of the test can change the path between the two reads. The supervisor does not stop this race.
-- `connect` and `bind` of a Unix socket stay in the kernel.
+- A test can read all files of its own `/proc` directory, such as its memory use. The standard library reads the cgroup there.
 - A `stat` of an ancestor of a granted path continues, so the test sees the metadata of the ancestor.
 - `realpath` and `canonicalize` continue on granted paths.
-- `openat2` is a write for the rules, because the prototype does not read its flags from the `open_how` structure.
+- `openat2` is a write for the rules, because the supervisor does not read its flags from the `open_how` structure.
 - The prototype does not run on `aarch64`.
 
 ### Open points
