@@ -1,4 +1,4 @@
-name: Linux archive
+name: Archives
 
 # The release calls this workflow before it publishes anything. A pull request that changes the
 # way to build an archive tries it.
@@ -10,7 +10,7 @@ on:
         type: string
   pull_request:
     paths:
-      - .github/workflows/linux-archive.yml
+      - .github/workflows/archives.yml
       - .github/scripts/build-archive.sh
       - .github/scripts/set-version.sh
 
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  linux:
     name: archive (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     # glibc 2.28, so the program runs on every distribution since 2018.
@@ -55,4 +55,36 @@ jobs:
         with:
           name: chugun-${{ matrix.arch }}-linux
           path: dist/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: archive (Windows)
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: never
+      RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
+      VERSION: ${{ inputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          # `chugun doctor` builds outside this repository.
+          rustup default "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+
+      - name: Set the version
+        if: inputs.version != ''
+        run: .github/scripts/set-version.sh "$VERSION"
+
+      - name: Build and test the archive
+        run: .github/scripts/build-archive.sh "${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chugun-x86_64-windows
+          path: dist/*.zip
           if-no-files-found: error

@@ -42,7 +42,7 @@ The checks have two tiers. What changed decides what runs:
 | Change | Before a commit | Before a merge, in CI |
 |---|---|---|
 | Documents and pictures only (`scripts/needs-checks.sh`) | Nothing | Nothing |
-| All else | `just quick`: the rule for critical paths, the structural checks, rustfmt, clippy pedantic, `korsai` with zero findings, the unit tests | The full gate: the lints and structural checks, all tests on Linux and macOS, Kani, the TLA+ models with the trace checks, `chugun-rx` |
+| All else | `just quick`: the rule for critical paths, the structural checks, rustfmt, clippy pedantic, `korsai` with zero findings, the unit tests | The full gate: the lints and structural checks, all tests on Linux, Windows and macOS, Kani, the TLA+ models with the trace checks, `chugun-rx` |
 
 Run `just hooks` once per clone to make git run the first tier. Merge a pull request only when the job `gate` of CI is green.
 
@@ -69,4 +69,4 @@ Do not change a version, cut a changelog heading or push a tag by hand. Only the
 1. Run `just verify-full` on `main`.
 2. Start the workflow with the version: `gh workflow run release.yml -f version=0.2.0`.
 
-The workflow builds and tests the archives for Linux (`linux-archive.yml`). Then it cuts the changelog, sets the version, runs the tests on macOS, builds the archive there and tests it. Only then it commits, tags, publishes the GitHub release and writes `Formula/chugun.rb` in `PfauLabs/homebrew-tap`. The secret `HOMEBREW_TAP_DEPLOY_KEY` is a deploy key of the tap. If only the tap step fails, run `.github/scripts/update-tap.sh` by hand.
+The workflow builds and tests the archives for Linux and Windows (`archives.yml`). Then it cuts the changelog, sets the version, runs the tests on macOS, builds the archive there and tests it. Only then it commits, tags, publishes the GitHub release and writes `Formula/chugun.rb` in `PfauLabs/homebrew-tap`. The secret `HOMEBREW_TAP_DEPLOY_KEY` is a deploy key of the tap. If only the tap step fails, run `.github/scripts/update-tap.sh` by hand.

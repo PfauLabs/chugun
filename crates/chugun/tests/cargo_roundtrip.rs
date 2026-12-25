@@ -1,3 +1,6 @@
+mod flags;
+mod program;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -199,16 +202,8 @@ fn workspace_members_share_across_worktrees_and_stay_correct() {
             .any(|(_, b)| contains(b, &two.join("c")))
     );
 
-    let shim = base.join("remap-only.sh");
-    fs::write(
-        &shim,
-        format!(
-            "#!/bin/sh\nr=\"$1\"; shift\nexec \"$r\" --remap-path-prefix={}=/chugun/cwd \"$@\"\n",
-            two.display()
-        ),
-    )
-    .unwrap();
-    os::allow_execute(&shim).unwrap();
+    let remap = format!("--remap-path-prefix={}=/chugun/cwd", two.display());
+    let shim = flags::wrapper(&base.join("remap-only"), &[remap]);
     cargo(&two, &store, &["clean"]);
     cargo_with(&shim, &two, &store, &["build"]);
     for (krate, hit) in ["a", "b", "c"].iter().zip(&hit_bytes) {

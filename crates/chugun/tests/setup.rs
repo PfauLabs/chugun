@@ -29,7 +29,7 @@ impl Fixture {
     }
 
     fn config(&self) -> PathBuf {
-        self.path("home/config.toml")
+        self.path("home").join("config.toml")
     }
 
     fn text(&self) -> String {
@@ -141,5 +141,6 @@ fn doctor_names_the_wrapper_and_sees_a_hit() {
     let out = other.env("RUSTC_WRAPPER", "sccache").output().unwrap();
     assert!(said(&out).contains("sccache is not chugun, from RUSTC_WRAPPER"));
     let out = f.run(&["doctor"]);
-    assert!(said(&out).contains("home/config.toml"), "{}", said(&out));
+    let config = f.config().display().to_string();
+    assert!(said(&out).contains(&config), "{}", said(&out));
 }

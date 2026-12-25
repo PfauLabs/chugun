@@ -260,6 +260,16 @@ pub fn is_dylib(path: &Path) -> bool {
     )
 }
 
+/// The crate name and the hash of Cargo in the name of a library. A DLL has no `lib` before them.
+#[must_use]
+pub fn unit_stem(library: &Path) -> Option<&str> {
+    let stem = library.file_stem()?.to_str()?;
+    if library.extension().is_some_and(|kind| kind == "dll") {
+        return Some(stem);
+    }
+    stem.strip_prefix("lib")
+}
+
 /// The file name without its extension, which holds the crate name and the hash of Cargo.
 #[must_use]
 pub fn stem(path: &Path) -> Option<String> {

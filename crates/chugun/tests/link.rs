@@ -1,3 +1,4 @@
+mod flags;
 mod program;
 
 use std::collections::BTreeMap;
@@ -183,14 +184,7 @@ fn plain_with_chugun_flags(base: &Path, root: &Path, store: &Path) {
     } else if cfg!(windows) {
         flags.push("-Clink-arg=/Brepro".to_owned());
     }
-    let source = format!(
-        "fn main() {{\n\
-         let mut args = std::env::args_os().skip(1);\n\
-         let mut rustc = std::process::Command::new(args.next().unwrap());\n\
-         let status = rustc.args({flags:?}).args(args).status().unwrap();\n\
-         std::process::exit(status.code().unwrap_or(1));\n}}\n"
-    );
-    let shim = program::compile(Path::new("rustc"), &base.join("plain-flags"), &source);
+    let shim = flags::wrapper(&base.join("plain-flags"), &flags);
     let plain = Cargo {
         wrapper: &shim,
         store,

@@ -100,6 +100,37 @@ jobs:
           TMPDIR=/mnt/btrfs CHUGUN_TEST_COMPRESSION=1 cargo nextest run --locked --no-fail-fast \
             -p chugun -p chugun-action -p chugun-compact -p chugun-gc -p chugun-store
 
+  windows:
+    name: tests on Windows
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchains
+        run: |
+          rustup toolchain install
+          rustup toolchain install "$NIGHTLY" --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      # No other job compiles the code for Windows.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo nextest run --workspace --locked --no-fail-fast
+
   macos:
     name: tests on macOS
     needs: changes
@@ -240,7 +271,7 @@ jobs:
 
   gate:
     name: gate
-    needs: [changes, lint, linux, macos, korsai, models, kani, rx]
+    needs: [changes, lint, linux, windows, macos, korsai, models, kani, rx]
     if: always()
     runs-on: ubuntu-latest
     steps:

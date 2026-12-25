@@ -22,20 +22,20 @@ env:
   VERSION: ${{ inputs.version }}
 
 jobs:
-  linux:
-    uses: ./.github/workflows/linux-archive.yml
+  archives:
+    uses: ./.github/workflows/archives.yml
     with:
       version: ${{ inputs.version }}
 
   release:
     name: Build, tag and publish
-    needs: linux
+    needs: archives
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
-          # The commit of the Linux archives. The push fails when `main` moved since the start.
+          # The commit of the other archives. The push fails when `main` moved since the start.
           ref: ${{ github.sha }}
 
       # The `cargo` of the runner is a script of Homebrew, which the test fence kills (docs/FENCE.md).
@@ -80,15 +80,15 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: chugun-*-linux
+          pattern: chugun-*
           merge-multiple: true
           path: dist
 
       - name: Write the checksums
         run: |
           cd dist
-          shasum -a 256 chugun-*.tar.gz | tee SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" -eq 3
+          shasum -a 256 chugun-*.tar.gz chugun-*.zip | tee SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 4
 
       - name: Commit and tag
         run: |
@@ -101,7 +101,7 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" dist/*.tar.gz dist/SHA256SUMS.txt --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+        run: gh release create "v$VERSION" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
       - name: Update the Homebrew tap
         env:

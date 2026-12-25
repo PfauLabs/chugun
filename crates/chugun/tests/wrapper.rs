@@ -802,7 +802,8 @@ fn a_target_directory_outside_the_worktree_shares_the_records() {
     let build = |tree: &str, target: &Path, store: &Path| {
         fs::create_dir_all(target).unwrap();
         fs::write(target.join("CACHEDIR.TAG"), "").unwrap();
-        let out_dir = target.join("debug/build/p/out");
+        // As Cargo spells it.
+        let out_dir = target.join("debug").join("build").join("p/out");
         fs::create_dir_all(&out_dir).unwrap();
         fs::write(
             out_dir.join("gen.rs"),
@@ -850,6 +851,7 @@ fn a_target_directory_outside_the_worktree_shares_the_records() {
     assert_eq!(compiled.event, "miss-published");
     assert_eq!(rmeta(&outside), delivered);
     let text = String::from_utf8_lossy(&delivered).into_owned();
+    let text = text.replace('\\', "/");
     assert!(text.contains("/chugun/cwd/target/debug/build/p/out/gen.rs"));
 }
 

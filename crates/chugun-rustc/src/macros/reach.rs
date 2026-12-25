@@ -8,7 +8,7 @@ use chugun_action::roots::absolute;
 use chugun_action::services::Services;
 
 use crate::depinfo::DepInfo;
-use crate::lineage::is_library;
+use crate::lineage::{is_library, unit_stem};
 
 /// Proves that the code of a unit cannot invoke the proc macro `dylib`, which rustc only
 /// loaded as a dependency of a dependency.
@@ -123,8 +123,7 @@ fn marker(services: &Services, digest: Digest, lib: &str) -> PathBuf {
 }
 
 fn library_name(dylib: &Path) -> Option<String> {
-    let stem = dylib.file_stem()?.to_str()?.strip_prefix("lib")?;
-    Some(stem.rsplit_once('-')?.0.to_owned())
+    Some(unit_stem(dylib)?.rsplit_once('-')?.0.to_owned())
 }
 
 fn modified(path: &Path) -> Option<std::time::SystemTime> {
@@ -134,7 +133,7 @@ fn modified(path: &Path) -> Option<std::time::SystemTime> {
 /// The sources of a library from the dep-info file that cargo keeps beside it, crate root
 /// first, and the path of that dep-info file.
 fn library_sources(cwd: &Path, library: &Path) -> Option<(Vec<PathBuf>, PathBuf)> {
-    let stem = library.file_stem()?.to_str()?.strip_prefix("lib")?;
+    let stem = unit_stem(library)?;
     let dep_file = library.with_file_name(format!("{stem}.d"));
     let info = DepInfo::parse(&fs::read(&dep_file).ok()?)?;
     let sources = info

@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use super::{Refused, scan};
 use crate::depinfo::DepInfo;
-use crate::lineage::Lineage;
+use crate::lineage::{Lineage, unit_stem};
 use chugun_action::digest::{Digest, KeyHasher};
 use chugun_action::error::{Context, Result};
 use chugun_action::roots::absolute;
@@ -153,12 +153,7 @@ impl Allowlist {
     /// # Errors
     /// Returns the reason when the macro is not attested.
     pub fn attest(&self, m: &Macro<'_>) -> std::result::Result<Attested, Refused> {
-        let stem = m
-            .dylib
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.strip_prefix("lib"))
-            .ok_or_else(|| Refused::new("macro dylib name"))?;
+        let stem = unit_stem(m.dylib).ok_or_else(|| Refused::new("macro dylib name"))?;
         let (name, _hash) = stem
             .rsplit_once('-')
             .ok_or_else(|| Refused::new("macro dylib name has no hash"))?;

@@ -132,7 +132,8 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn is_compressed(path: &Path) -> bool {
-    Footprint::of(path, &fs::metadata(path).unwrap()).compressed
+    let meta = fs::metadata(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    Footprint::of(path, &meta).compressed
 }
 
 fn large(dir: &Path) -> Vec<PathBuf> {
