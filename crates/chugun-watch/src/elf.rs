@@ -1,16 +1,21 @@
 //! The parts of a 64-bit little-endian ELF file that say what it needs from other files.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 const MAGIC: &[u8] = b"\x7fELF\x02\x01";
 const SECTION: usize = 64;
+const SHT_RELA: u32 = 4;
 const SHT_DYNAMIC: u32 = 6;
+const SHT_REL: u32 = 9;
 const SHT_DYNSYM: u32 = 11;
+const SHF_ALLOC: u64 = 2;
 const SHF_EXECINSTR: u64 = 4;
 const DT_NEEDED: u64 = 1;
 const DYNAMIC_ENTRY: usize = 16;
 const SYMBOL: usize = 24;
+const RELOCATION: usize = 24;
 
 /// Libraries of the C library and of the compiler. Each process of rustc has them already, so
 /// the loader searches no directory for them.
@@ -74,15 +79,43 @@ impl<'a> Elf<'a> {
         Some(Self { bytes, sections })
     }
 
-    /// The names that the file takes from other files. `None` without a table of them.
+    /// The names that the code of the file can reach in other files. `None` without a table of them.
+    ///
+    /// The mold linker also leaves the names of functions whose callers it removed. The loader
+    /// writes an address only where a relocation says so, so a name without one has no caller.
     pub(crate) fn imports(&self) -> Option<Vec<String>> {
         let table = self.section(SHT_DYNSYM)?;
+        let bound = self.bound()?;
         let entries = self.data(table)?.as_chunks::<SYMBOL>().0;
         entries
             .iter()
-            .filter(|entry| short(*entry, 6) == Some(0) && word(*entry, 0) != Some(0))
-            .map(|entry| self.name(table, u64::from(word(entry, 0)?)))
+            .zip(0u32..)
+            .filter(|(entry, at)| short(*entry, 6) == Some(0) && bound.contains(at))
+            .map(|(entry, _)| self.name(table, u64::from(word(entry, 0)?)))
             .collect()
+    }
+
+    /// The symbols that the loader binds. Symbol 0 stands for none. `None` when the loader reads no
+    /// relocations, or some of a kind that a 64-bit system does not use.
+    fn bound(&self) -> Option<BTreeSet<u32>> {
+        let is_loaded = |s: &&Section| s.flags & SHF_ALLOC != 0;
+        let mut tables = Vec::new();
+        for section in self.sections.iter().filter(is_loaded) {
+            match section.kind {
+                SHT_REL => return None,
+                SHT_RELA => tables.push(self.data(section)?.as_chunks::<RELOCATION>().0),
+                _ => {}
+            }
+        }
+        if tables.is_empty() {
+            return None;
+        }
+        let entries = tables.into_iter().flatten();
+        let mut bound: BTreeSet<u32> = entries
+            .map(|entry| word(entry, 12))
+            .collect::<Option<_>>()?;
+        bound.remove(&0);
+        Some(bound)
     }
 
     /// The bytes of each section with instructions.

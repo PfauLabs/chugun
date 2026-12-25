@@ -372,6 +372,27 @@ mod tests {
         assert_eq!(replaced, listed(LINUX.watched));
     }
 
+    /// `ld -u` leaves a name that no code uses, as mold does for functions that it removed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_without_a_caller_is_no_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = |source: &str| {
+            let (c, so) = (dir.path().join("m.c"), dir.path().join("m.so"));
+            std::fs::write(&c, format!("int connect(void);\n{source}\n")).unwrap();
+            let mut cc = std::process::Command::new("cc");
+            cc.args(["-shared", "-fPIC", "-fuse-ld=bfd", "-Wl,-u,connect", "-o"]);
+            assert!(cc.arg(&so).arg(&c).status().unwrap().success());
+            let bytes = std::fs::read(&so).unwrap();
+            assert!(bytes.windows(8).any(|w| w == b"connect\0"));
+            unknown_import(&so)
+        };
+        assert_eq!(first("int one(void) { return 1; }"), None);
+        let connect = Some("connect".to_owned());
+        assert_eq!(first("int call(void) { return connect(); }"), connect);
+        assert_eq!(first("int (*pointer)(void) = connect;"), connect);
+    }
+
     #[test]
     fn a_file_that_is_no_dylib_is_not_judged() {
         assert!(unknown_import(Path::new("/nonexistent")).is_some());

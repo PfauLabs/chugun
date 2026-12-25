@@ -6,6 +6,10 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux, chugun did not cache a crate that uses a proc macro linked with mold 3, because it took the names of functions that mold had removed for calls.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added
