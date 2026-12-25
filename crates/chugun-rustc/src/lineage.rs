@@ -241,8 +241,15 @@ fn libraries(unit: &Unit, cwd: &Path) -> BTreeMap<String, Vec<PathBuf>> {
 /// A file that rustc can load as a crate.
 #[must_use]
 pub fn is_library(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| matches!(e.to_str(), Some("rlib" | "rmeta" | "dylib" | "so" | "dll")))
+    let kind = path.extension().and_then(OsStr::to_str);
+    matches!(kind, Some("rlib" | "rmeta")) || is_dylib(path)
+}
+
+/// A static library. MSVC also gives the name `.lib` to the import library of a DLL.
+#[must_use]
+pub fn is_archive(path: &Path) -> bool {
+    let kind = path.extension().and_then(OsStr::to_str);
+    kind == Some("a") || cfg!(windows) && kind == Some("lib")
 }
 
 #[must_use]

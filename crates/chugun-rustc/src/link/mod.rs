@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::args::{LinkDir, Opt, Unit};
+use crate::lineage::is_archive;
 use crate::policy::{RustcPolicy, Unsupported};
 use crate::toolchain::Toolchain;
 use chugun_action::digest::{Digest, KeyHasher};
@@ -155,11 +156,7 @@ fn static_file(dirs: &[LinkDir], cwd: &Path, file: &str) -> Option<PathBuf> {
     dirs.iter()
         .filter(|d| d.is_native_dir())
         .map(|d| absolute(cwd, &d.path).join(file))
-        .find(|p| {
-            p.is_file()
-                && p.extension()
-                    .is_some_and(|e| e == "a" || cfg!(windows) && e == "lib")
-        })
+        .find(|p| p.is_file() && is_archive(p))
 }
 
 fn check_target(unit: &Unit, toolchain: &Toolchain) -> Result<Linkers, RustcPolicy> {
@@ -294,6 +291,16 @@ fn strip_identity(
         find.digest(h, "strip-tool", &tool)?;
     }
     Ok(())
+}
+
+/// The directories where rustc makes each linker look: the ones of the options, and the library
+/// directory of the toolchain.
+fn rust_search(unit: &Unit, toolchain: &Toolchain) -> Vec<PathBuf> {
+    let native = unit.link_dirs.iter().filter(|dir| dir.is_native_dir());
+    let mut dirs: Vec<PathBuf> = native.map(|dir| dir.path.clone()).collect();
+    let own = toolchain.sysroot.join("lib/rustlib").join(&toolchain.host);
+    dirs.push(own.join("lib"));
+    dirs
 }
 
 /// Applies the rules of one linker to each option, and names each library that a search has to find.

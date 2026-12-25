@@ -58,7 +58,8 @@ impl Stat {
 }
 
 /// `canonicalize` gives `\\?\C:\x`, and so does the dep-info of a nightly rustc for a library.
-pub(super) fn plain_form(path: PathBuf) -> PathBuf {
+#[must_use]
+pub fn plain(path: PathBuf) -> PathBuf {
     let Some(text) = path.to_str() else {
         return path;
     };

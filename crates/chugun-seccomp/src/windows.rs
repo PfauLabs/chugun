@@ -228,7 +228,6 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 /// Counts the processes that this process and its programs start.
 pub struct Offspring {
     job: OwnedHandle,
-    before: u32,
 }
 
 impl Offspring {
@@ -244,9 +243,7 @@ impl Offspring {
         let job = unsafe { OwnedHandle::from_raw_handle(job) };
         // SAFETY: both handles are valid, and the call touches no memory.
         done(unsafe { AssignProcessToJobObject(job.as_raw_handle(), GetCurrentProcess()) })?;
-        let mut watch = Self { job, before: 0 };
-        watch.before = watch.total()?;
-        Ok(watch)
+        Ok(Self { job })
     }
 
     /// The number of processes since [`Offspring::watch`].
@@ -254,10 +251,6 @@ impl Offspring {
     /// # Errors
     /// Returns an error when the system does not answer.
     pub fn count(&self) -> io::Result<u32> {
-        Ok(self.total()?.saturating_sub(self.before))
-    }
-
-    fn total(&self) -> io::Result<u32> {
         let mut found = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         // SAFETY: the handle is valid, and the system writes the structure of the class to the local
         // above, at most its size.
@@ -270,6 +263,7 @@ impl Offspring {
                 ptr::null_mut(),
             )
         })?;
-        Ok(found.TotalProcesses)
+        // The job holds this process too.
+        Ok(found.TotalProcesses.saturating_sub(1))
     }
 }

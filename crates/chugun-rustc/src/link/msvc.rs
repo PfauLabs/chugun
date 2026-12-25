@@ -72,15 +72,7 @@ pub(super) fn identify(
     h.os("libraries", &libraries);
     // The search starts in the working directory.
     let mut search = vec![find.cwd.to_path_buf()];
-    let native = unit.link_dirs.iter().filter(|dir| dir.is_native_dir());
-    search.extend(native.map(|dir| dir.path.clone()));
-    search.push(
-        toolchain
-            .sysroot
-            .join("lib/rustlib")
-            .join(&toolchain.host)
-            .join("lib"),
-    );
+    search.extend(super::rust_search(unit, toolchain));
     search.extend(env::split_paths(&libraries).filter(|dir| !dir.as_os_str().is_empty()));
     Ok((program, search))
 }
@@ -131,25 +123,18 @@ pub fn main(args: &[OsString]) -> ExitCode {
         eprintln!("chugun: no linker");
         return ExitCode::FAILURE;
     };
-    match link(Path::new(&report), &program, args) {
-        Ok(code) => ExitCode::from(code),
-        Err(e) => {
-            eprintln!("chugun: cannot run {}: {e}", program.display());
-            ExitCode::FAILURE
-        }
-    }
+    link(Path::new(&report), &program, args).unwrap_or_else(|e| {
+        eprintln!("chugun: cannot run {}: {e}", program.display());
+        ExitCode::FAILURE
+    })
 }
 
-fn link(report: &Path, program: &OsStr, args: &[OsString]) -> io::Result<u8> {
+fn link(report: &Path, program: &OsStr, args: &[OsString]) -> io::Result<ExitCode> {
     let mut command = Command::new(program);
     // Without `/Brepro`, the time of the link is in the output.
     command.args(args).args(["/Brepro", "/VERBOSE:LIB"]);
     let out = command.stdin(Stdio::null()).output()?;
     let said = String::from_utf8_lossy(&out.stdout);
-    let code = out
-        .status
-        .code()
-        .and_then(|code| u8::try_from(code & 0xff).ok());
     if out.status.success() {
         let mut inputs: BTreeSet<PathBuf> = said.lines().filter_map(searched).collect();
         // The names of the libraries are the only proof that the text is the expected one.
@@ -163,10 +148,11 @@ fn link(report: &Path, program: &OsStr, args: &[OsString]) -> io::Result<u8> {
         writeln!(to, "{line}")?;
     }
     io::stderr().write_all(&out.stderr)?;
-    // An exit code whose low byte is zero must not look like a success.
-    Ok(code
-        .filter(|code| *code != 0 || out.status.success())
-        .unwrap_or(1))
+    Ok(if out.status.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 /// The library of a line such as `    Searching C:\x\kernel32.lib:`. The words around the path depend

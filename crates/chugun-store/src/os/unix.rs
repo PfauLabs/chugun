@@ -31,7 +31,9 @@ impl Stat {
     }
 }
 
-pub(super) fn plain_form(path: PathBuf) -> PathBuf {
+/// Unix has one form of a path.
+#[must_use]
+pub fn plain(path: PathBuf) -> PathBuf {
     path
 }
 

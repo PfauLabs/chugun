@@ -98,19 +98,7 @@ pub(super) fn identify(
     if let Some(given) = std::env::var_os("LIBRARY_PATH") {
         dirs.extend(std::env::split_paths(&given));
     }
-    dirs.extend(
-        unit.link_dirs
-            .iter()
-            .filter(|d| d.is_native_dir())
-            .map(|d| d.path.clone()),
-    );
-    dirs.push(
-        toolchain
-            .sysroot
-            .join("lib/rustlib")
-            .join(&toolchain.host)
-            .join("lib"),
-    );
+    dirs.extend(super::rust_search(unit, toolchain));
     Ok(dirs)
 }
 

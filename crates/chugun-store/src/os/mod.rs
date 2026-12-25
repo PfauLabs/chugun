@@ -17,7 +17,7 @@ use windows as system;
 pub use system::{
     Offspring, allow_execute, bytes_to_os, create_private, create_sealed, detach, end_group,
     end_process, exchange, flush, free_bytes, hand_down, is_executable, lease_file, lock_lease,
-    lower_priority, make_writable, mode_bits, protect, read_exact_at, replace_process,
+    lower_priority, make_writable, mode_bits, plain, protect, read_exact_at, replace_process,
     set_modified, sync_dir, sync_file, take_over, touch, try_exclusive,
 };
 
@@ -51,12 +51,6 @@ impl Stat {
     pub fn inode(&self) -> (u64, u64) {
         (self.dev, self.ino)
     }
-}
-
-/// The path without `\\?\`, a prefix of Windows that Cargo never writes.
-#[must_use]
-pub fn plain(path: PathBuf) -> PathBuf {
-    system::plain_form(path)
 }
 
 /// The path without links, in the form that Cargo and rustc print.
