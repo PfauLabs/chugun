@@ -290,3 +290,24 @@ pub fn absolute(cwd: &Path, path: &Path) -> PathBuf {
         cwd.join(path)
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_in_json_keeps_its_doubled_backslashes() {
+        let roots = |dir: &str| {
+            let dir = Path::new(dir);
+            Roots::new(dir, vec![(RootName::new("CWD"), dir.to_owned())])
+        };
+        let text = |dir: &str| format!("{dir}\\a.d: {{\"{}\\\\a.d\"}}", dir.replace('\\', "\\\\"));
+        let (one, two) = (r"C:\w\one", r"C:\w\two");
+        let tokens = roots(one).tokenize_bytes(text(one).as_bytes()).unwrap();
+        assert!(!String::from_utf8_lossy(&tokens).contains("one"));
+        let there = roots(two).expand_bytes(&tokens).unwrap();
+        assert_eq!(String::from_utf8(there).unwrap(), text(two));
+        let names = [RootName::new("CWD")];
+        assert!(roots(one).contains_root_text(br#""C:\\w\\one\\x""#, &names));
+    }
+}

@@ -260,7 +260,7 @@ fn search_files(
                 && ext == "rlib"
                 && file.file_stem().is_some_and(|s| metas.contains(s));
             let wanted = if dir.is_native_dir() {
-                ext == "a" || (g.link.is_some() && matches!(ext, "dylib" | "tbd" | "so"))
+                is_archive(ext) || (g.link.is_some() && matches!(ext, "dylib" | "tbd" | "so"))
             } else {
                 lineage::is_library(&file)
                     && closure.is_none_or(|c| lineage::stem(&file).is_some_and(|s| c.contains(&s)))
@@ -273,7 +273,7 @@ fn search_files(
             }
             stamps.take(&file);
             let digest: Digest = g.services.digests.answer(&file).have(&file)?;
-            let key_digest = if ext == "a" {
+            let key_digest = if is_archive(ext) {
                 g.services.archive_digests.answer(&file).have(&file)?
             } else {
                 digest
@@ -343,4 +343,9 @@ fn is_cargo_key_var(name: &str) -> bool {
     name.starts_with("CARGO_")
         && !CARGO_SKIP_EXACT.contains(&name)
         && !CARGO_SKIP_PREFIX.iter().any(|p| name.starts_with(p))
+}
+
+/// True for a static library. MSVC also gives the name `.lib` to the import library of a DLL.
+fn is_archive(extension: &str) -> bool {
+    extension == "a" || cfg!(windows) && extension == "lib"
 }

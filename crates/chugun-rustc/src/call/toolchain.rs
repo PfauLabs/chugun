@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::env::consts::{DLL_PREFIX, EXE_SUFFIX};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -145,6 +146,12 @@ impl Toolchain {
         Ok(identity)
     }
 
+    /// A program of the toolchain, such as `clippy-driver`.
+    #[must_use]
+    pub fn tool(&self, name: &str) -> PathBuf {
+        self.sysroot.join("bin").join(format!("{name}{EXE_SUFFIX}"))
+    }
+
     /// The memo file for the stat fingerprints of `files`, and whether each file was older
     /// than the racy margin. Only a memo of settled files is written.
     fn memo_entry(&self, files: &BTreeSet<PathBuf>, memo_dir: &Path) -> Result<(PathBuf, bool)> {
@@ -163,14 +170,17 @@ impl Toolchain {
 
     fn identity_files(&self, target: Option<&str>) -> Result<BTreeSet<PathBuf>> {
         let mut files = BTreeSet::new();
-        files.insert(self.sysroot.join("bin").join("rustc"));
+        files.insert(self.tool("rustc"));
         let lib = self.sysroot.join("lib");
-        for entry in fs::read_dir(&lib).context(lib.display())?.flatten() {
-            if entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("librustc_driver")
-            {
+        // Windows looks for the libraries of a program beside it.
+        let drivers = if cfg!(windows) {
+            self.sysroot.join("bin")
+        } else {
+            lib.clone()
+        };
+        let driver = format!("{DLL_PREFIX}rustc_driver");
+        for entry in fs::read_dir(&drivers).context(drivers.display())?.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&driver) {
                 files.insert(entry.path());
             }
         }
@@ -269,8 +279,11 @@ mod tests {
         let std_lib = sysroot.join("lib/rustlib/host/lib/libstd.rlib");
         fs::create_dir_all(std_lib.parent().unwrap()).unwrap();
         fs::create_dir_all(sysroot.join("bin")).unwrap();
-        fs::write(sysroot.join("bin/rustc"), b"rustc").unwrap();
-        fs::write(sysroot.join("lib/librustc_driver-1.so"), b"driver").unwrap();
+        let driver = if cfg!(windows) { "bin" } else { "lib" };
+        let driver = sysroot
+            .join(driver)
+            .join(format!("{DLL_PREFIX}rustc_driver-1"));
+        fs::write(driver, b"driver").unwrap();
         fs::write(&std_lib, b"std one").unwrap();
         let toolchain = Toolchain {
             version_text: "rustc 1.0.0".to_owned(),
@@ -278,6 +291,7 @@ mod tests {
             host: "host".to_owned(),
             channel: Channel::Stable,
         };
+        fs::write(toolchain.tool("rustc"), b"rustc").unwrap();
         let cache = DigestCache::new(dir.path().join("statcache"));
         let memo = dir.path().join("memo");
         let real = toolchain.identity(None, &cache, &memo).unwrap();

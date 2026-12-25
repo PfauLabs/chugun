@@ -468,7 +468,7 @@ mod delivery {
         let time = |path| fs::metadata(path).unwrap().modified().unwrap();
         for _ in 0..200 {
             touch(&output).unwrap();
-            fs::write(&stamp, "").unwrap();
+            fs::write(&stamp, "written").unwrap();
             assert!(time(&output) <= time(&stamp));
         }
         assert!(time(&output) > SystemTime::UNIX_EPOCH);
@@ -609,7 +609,7 @@ mod stamps {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod env_paths {
     use std::ffi::OsStr;
     use std::path::Path;

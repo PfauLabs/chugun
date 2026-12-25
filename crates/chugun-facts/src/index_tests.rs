@@ -6,7 +6,11 @@ use crate::model::{
     TypeKind, TypeRow, UnitKind, UseKind, UseRow, Vis,
 };
 
-const PATH: &str = "/virtual/a.rs";
+const PATH: &str = if cfg!(windows) {
+    r"C:\virtual\a.rs"
+} else {
+    "/virtual/a.rs"
+};
 
 struct Builder {
     names: Names,

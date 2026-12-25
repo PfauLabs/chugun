@@ -131,6 +131,8 @@ fn static_library(spec: &str) -> Option<String> {
     let verbatim = modifiers.split(',').any(|m| m == "+verbatim");
     Some(if verbatim {
         name.to_owned()
+    } else if cfg!(windows) {
+        format!("{name}.lib")
     } else {
         format!("lib{name}.a")
     })
@@ -140,7 +142,11 @@ fn static_file(dirs: &[LinkDir], cwd: &Path, file: &str) -> Option<PathBuf> {
     dirs.iter()
         .filter(|d| d.is_native_dir())
         .map(|d| absolute(cwd, &d.path).join(file))
-        .find(|p| p.is_file() && p.extension().is_some_and(|e| e == "a"))
+        .find(|p| {
+            p.is_file()
+                && p.extension()
+                    .is_some_and(|e| e == "a" || cfg!(windows) && e == "lib")
+        })
 }
 
 fn check_target(unit: &Unit, toolchain: &Toolchain) -> Result<Linkers, RustcPolicy> {

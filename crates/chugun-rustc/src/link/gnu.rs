@@ -303,7 +303,7 @@ fn other_kind(name: &OsStr) -> Option<OsString> {
     Some(other.into())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

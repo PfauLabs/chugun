@@ -235,17 +235,21 @@ proptest! {
     fn the_full_out_dir_gives_the_text_that_rustc_writes_for_it(
         lines in vec((0..4usize, "[a-z.]{1,4}"), 0..8),
     ) {
-        let text = |dir: &str| {
+        let text = |dir: &Path| {
             let line = |(kind, name): &(usize, String)| match kind {
-                0 => format!("{dir}/{name}: src/lib.rs t/o/{name}"),
-                1 => format!(r#"{{"$message_type":"artifact","artifact":"{dir}/{name}","emit":"link"}}"#),
+                0 => format!("{}: src/lib.rs t/o/{name}", dir.join(name).display()),
+                1 => {
+                    let path = serde_json::to_string(&dir.join(name)).unwrap();
+                    format!(r#"{{"$message_type":"artifact","artifact":{path},"emit":"link"}}"#)
+                }
                 2 => format!("src/{name}:"),
                 _ => format!(r#"{{"$message_type":"diagnostic","message":"t/o/{name}"}}"#),
             };
             lines.iter().map(line).collect::<Vec<_>>().join("\n")
         };
-        let full = with_full_out_dir(text("t/o").as_bytes(), Path::new("t/o"), Path::new("/w/t/o"));
-        prop_assert_eq!(String::from_utf8_lossy(&full), text("/w/t/o"));
+        let (dir, full) = (Path::new("t").join("o"), Path::new("/w").join("t").join("o"));
+        let done = with_full_out_dir(text(&dir).as_bytes(), &dir, &full);
+        prop_assert_eq!(String::from_utf8_lossy(&done), text(&full));
     }
 
     /// Only the output directory changes, in both spellings of the option.

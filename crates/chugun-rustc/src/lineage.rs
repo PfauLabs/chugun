@@ -242,14 +242,14 @@ fn libraries(unit: &Unit, cwd: &Path) -> BTreeMap<String, Vec<PathBuf>> {
 #[must_use]
 pub fn is_library(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|e| matches!(e.to_str(), Some("rlib" | "rmeta" | "dylib" | "so")))
+        .is_some_and(|e| matches!(e.to_str(), Some("rlib" | "rmeta" | "dylib" | "so" | "dll")))
 }
 
 #[must_use]
 pub fn is_dylib(path: &Path) -> bool {
     matches!(
         path.extension().and_then(OsStr::to_str),
-        Some("dylib" | "so")
+        Some("dylib" | "so" | "dll")
     )
 }
 

@@ -16,7 +16,7 @@ use crate::place::Loose;
 const OWN: [&str; 4] = ["build", "deps", "examples", "incremental"];
 
 /// The names of what rustc makes. A test can write its own files beside its program.
-const MADE: [&str; 6] = ["a", "d", "dylib", "o", "rlib", "rmeta"];
+const MADE: [&str; 7] = ["a", "d", "dylib", "o", "pdb", "rlib", "rmeta"];
 
 /// The profile directories in which chugun served a unit.
 #[must_use]

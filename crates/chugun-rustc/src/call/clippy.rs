@@ -44,7 +44,7 @@ const CARGO_LINTS: &[&str] = &[
 #[must_use]
 pub fn is_sysroot_driver(driver: &Path, toolchain: &Toolchain) -> bool {
     let canonical = |p: &Path| os::canonical(p).ok();
-    let expected = canonical(&toolchain.sysroot.join("bin").join("clippy-driver"));
+    let expected = canonical(&toolchain.tool("clippy-driver"));
     expected.is_some() && canonical(driver) == expected
 }
 
