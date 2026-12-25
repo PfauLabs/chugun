@@ -444,6 +444,67 @@ fn a_cargo_lint_in_a_spelling_that_no_scan_reads_is_never_cached() {
     assert!(!events(&store).iter().any(|e| e == "miss-published a"));
 }
 
+/// The macros of sqlx start `cargo metadata`, as this macro starts `echo`. The fork guard would
+/// kill the driver for it, so the watch tells the programs of the macro from the ones of clippy.
+#[cfg(unix)]
+#[test]
+fn a_macro_that_may_start_a_program_does_not_stop_the_cache_of_clippy() {
+    let (_dir, base, store) = fixture();
+    let home = base.join("cargo-home");
+    let pm = home.join("registry/src/index/pm-1.0.0");
+    write(
+        &pm,
+        "Cargo.toml",
+        "[package]\nname = \"pm\"\nversion = \"1.0.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n",
+    );
+    write(
+        &pm,
+        "src/lib.rs",
+        "#[proc_macro]\npub fn query(_: proc_macro::TokenStream) -> proc_macro::TokenStream {\n\
+         let echo = std::process::Command::new(\"echo\").arg(\"7\").output().unwrap();\n\
+         String::from_utf8(echo.stdout).unwrap().trim().parse().unwrap() }\n",
+    );
+    let list = base.join("allow.toml");
+    let effects = r#"["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]"#;
+    let entry = format!(
+        "[[macro]]\nname = \"pm\"\nversion = \"1.0.0\"\nclass = \"watched\"\neffects = {effects}\n"
+    );
+    fs::write(&list, entry).unwrap();
+    let clippy = |tree: &str, attribute: &str| {
+        let root = base.join(tree);
+        let manifest = format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [dependencies]\npm = {{ path = {pm:?} }}\n"
+        );
+        write(&root, "Cargo.toml", &manifest);
+        let source = format!("{attribute}pub fn a() -> u32 {{\n    return pm::query!();\n}}\n");
+        write(&root, "src/lib.rs", &source);
+        let mut command = Command::new("cargo");
+        command
+            .arg("clippy")
+            .current_dir(&root)
+            .env("CARGO_HOME", &home)
+            .env("CARGO_INCREMENTAL", "0")
+            .env("RUSTC_WRAPPER", env!("CARGO_BIN_EXE_chugun"))
+            .env("CHUGUN_STORE", &store)
+            .env("CHUGUN_STRICT", "1")
+            .env("CHUGUN_ALLOWLIST", &list)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
+        let out = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{stderr}");
+        assert!(stderr.contains("needless_return"), "{stderr}");
+        events(&store).pop().unwrap()
+    };
+    assert_eq!(clippy("one", ""), "miss-published app");
+    assert_eq!(clippy("two", ""), "hit app");
+    let odd = "#![cfg_attr(all(), warn(clippy :: /* odd */ cargo))]\n";
+    assert_eq!(clippy("three", odd), "miss-unpublished app");
+    let log = fs::read_to_string(store.join("chugun.log")).unwrap();
+    assert!(log.contains("started a subprocess"), "{log}");
+}
+
 #[test]
 fn a_check_of_a_binary_and_of_its_tests_replays() {
     let (_dir, base, store) = fixture();

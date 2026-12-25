@@ -103,6 +103,31 @@ jobs:
           TMPDIR=/mnt/btrfs CHUGUN_TEST_COMPRESSION=1 cargo nextest run --locked --no-fail-fast \
             -p chugun -p chugun-action -p chugun-compact -p chugun-gc -p chugun-store
 
+  # Before glibc 2.36, `dlsym` gives the first version of a function, and the watch depends on it.
+  old-glibc:
+    name: tests on Ubuntu 22.04
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchains
+        run: |
+          rustup toolchain install
+          rustup toolchain install "$NIGHTLY" --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Tests
+        run: cargo nextest run --workspace --locked --no-fail-fast
+
   windows:
     name: tests on Windows
     needs: changes
@@ -293,7 +318,7 @@ jobs:
 
   gate:
     name: gate
-    needs: [changes, lint, linux, windows, macos, korsai, models, kani, rx]
+    needs: [changes, lint, linux, old-glibc, windows, macos, korsai, models, kani, rx]
     if: always()
     runs-on: ubuntu-latest
     steps:

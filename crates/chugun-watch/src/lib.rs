@@ -59,6 +59,8 @@ pub enum Access {
     Resolve(PathBuf),
     /// Anything that no read can describe: a write, the clock, a new process.
     Effect(String),
+    /// The compiler itself started a program or waited for one.
+    Child,
 }
 
 /// The observation of one rustc process.
@@ -119,6 +121,14 @@ impl Watch {
         ]
     }
 
+    /// Empties the log before a run.
+    ///
+    /// # Errors
+    /// Returns an error when the log cannot be written.
+    pub fn clear(&self) -> io::Result<()> {
+        File::create(&self.log).map(drop)
+    }
+
     /// The calls of all macros, each one once. `None` when the library did not run, or when a
     /// line cannot be read.
     #[must_use]
@@ -157,6 +167,7 @@ fn event(line: &[u8]) -> Option<Event> {
         b"T" => Access::Stat(path()),
         b"D" => Access::List(path()),
         b"P" => Access::Resolve(path()),
+        b"C" => Access::Child,
         b"W" => Access::Effect(argument.to_string_lossy().into_owned()),
         _ => return None,
     };
@@ -169,6 +180,50 @@ fn event(line: &[u8]) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A function of glibc can have more than one version, and `RTLD_NEXT` gives the first one on
+    /// a system before glibc 2.36. A program must get from the library what it gets without it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_function_keeps_the_version_that_programs_use() {
+        use std::process::Command;
+        const SOURCE: &str = r#"
+            #define _GNU_SOURCE
+            #include <dlfcn.h>
+            #include <spawn.h>
+            #include <stdio.h>
+            #include <stdlib.h>
+            int main(int count, char **names) {
+              void *libc = dlopen("libc.so.6", RTLD_LAZY);
+              for (int i = 1; i < count; i++)
+                if (dlsym(RTLD_NEXT, names[i]) != dlsym(libc, names[i])) puts(names[i]);
+              pid_t pid;
+              char *args[] = {names[0], NULL};
+              fprintf(stderr, "%d %d\n", !realpath("/", NULL),
+                      !posix_spawnp(&pid, "./script", NULL, NULL, args, NULL));
+            }"#;
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        fs::write(path("main.c"), SOURCE).unwrap();
+        // Only the first version of `posix_spawnp` starts a script without `#!`.
+        fs::write(path("script"), "exit 0\n").unwrap();
+        os::allow_execute(&path("script")).unwrap();
+        fs::write(path("watch.so"), LIBRARY).unwrap();
+        let mut cc = Command::new("cc");
+        let cc = cc.args(["-o", "main", "main.c", "-ldl"]);
+        assert!(cc.current_dir(dir.path()).status().unwrap().success());
+        let mut main = Command::new(path("main"));
+        main.current_dir(dir.path()).args(imports::LINUX.watched);
+        let plain = main.output().unwrap();
+        let names = String::from_utf8(plain.stdout).unwrap();
+        let versioned = ["posix_spawnp", "realpath"];
+        assert!(names.lines().all(|n| versioned.contains(&n)), "{names}");
+        let watched = main.env(INSERT, path("watch.so")).output().unwrap();
+        let answers = [plain.stderr, watched.stderr].map(|a| String::from_utf8(a).unwrap());
+        let [plain, watched] = &answers;
+        assert_eq!(watched, plain);
+        assert!(plain.starts_with("0 "), "{plain}");
+    }
 
     #[test]
     fn a_log_without_its_first_or_last_line_is_no_observation() {

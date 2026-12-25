@@ -6,9 +6,9 @@ use std::path::Path;
 use crate::elf::{Elf, word};
 
 /// The functions of a system that tell something about an import of a dylib.
-struct Functions {
+pub(crate) struct Functions {
     /// Functions that the library for the system replaces.
-    watched: &'static [&'static str],
+    pub watched: &'static [&'static str],
     /// Functions whose answer depends only on their arguments, on memory, on a descriptor that a
     /// watched call opened, or on the machine. The random functions seed hash maps: each seed
     /// gives a valid result of the macro.
@@ -21,7 +21,7 @@ const MACOS: Functions = Functions {
     harmless: MACOS_HARMLESS,
     harmless_prefixes: &["__Unwind_", "_pthread_"],
 };
-const LINUX: Functions = Functions {
+pub(crate) const LINUX: Functions = Functions {
     watched: LINUX_WATCHED,
     harmless: LINUX_HARMLESS,
     harmless_prefixes: &["_Unwind_", "pthread_", "_ITM_"],
@@ -375,7 +375,11 @@ mod tests {
             .map(str::to_owned)
             .collect();
         for name in &replaced {
-            assert!(source.contains(&format!("return NEXT({name})(")), "{name}");
+            let passes_on = [
+                format!("return NEXT({name})("),
+                format!("return NEXT_SINCE({name}, "),
+            ];
+            assert!(passes_on.iter().any(|call| source.contains(call)), "{name}");
         }
         assert_eq!(replaced, listed(LINUX.watched));
     }

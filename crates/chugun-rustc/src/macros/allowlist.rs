@@ -200,14 +200,19 @@ impl Allowlist {
     }
 
     fn reviewed(&self, m: &Macro<'_>, classes: &[Class]) -> Option<&Entry> {
-        let linked = scan::packages(&m.digest, m.lineage, self.cargo_home.as_deref())?;
-        self.registry
+        let stem = unit_stem(m.dylib)?;
+        let (name, _hash) = stem.rsplit_once('-')?;
+        let mut entries = self
+            .registry
             .iter()
-            .filter(|e| classes.contains(&e.class))
-            .find(|e| {
-                linked.contains(&format!("{}-{}", e.name, e.version))
-                    && e.with.iter().all(|package| linked.contains(package))
-            })
+            .filter(|e| classes.contains(&e.class) && normalize(&e.name) == name)
+            .peekable();
+        entries.peek()?;
+        let linked = scan::packages(&m.digest, m.lineage, self.cargo_home.as_deref())?;
+        entries.find(|e| {
+            linked.contains(&format!("{}-{}", e.name, e.version))
+                && e.with.iter().all(|package| linked.contains(package))
+        })
     }
 
     /// The source check: a macro whose closure names no construct that reads the world needs

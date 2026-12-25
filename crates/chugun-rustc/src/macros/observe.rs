@@ -65,6 +65,7 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
     let mut seen = BTreeSet::new();
     for event in events {
         match &event.access {
+            Access::Child => {}
             Access::Effect(what) if what == "getcwd" && scene.cwd_is_keyed => {}
             Access::Effect(what) if (scene.covers)(&event.image, what) == Some(true) => {}
             Access::Effect(what) => {

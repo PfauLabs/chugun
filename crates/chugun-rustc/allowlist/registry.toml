@@ -82,6 +82,11 @@ version = "1.0.22"
 class = "safe"
 
 [[macro]]
+name = "rustversion"
+version = "1.0.23"
+class = "safe"
+
+[[macro]]
 name = "serde_derive"
 version = "1.0.228"
 class = "safe"

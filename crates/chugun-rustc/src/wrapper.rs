@@ -21,7 +21,7 @@ use chugun_action::services::Services;
 use chugun_action::snapshot::{Answer, Nanos, Snapshot};
 use chugun_action::worktree::Manifests;
 use chugun_store::os::{self, Offspring};
-use chugun_watch::Watch;
+use chugun_watch::{Access, Watch};
 
 use crate::allowlist::Allowlist;
 use crate::args::{self, Emit, UnitKind};
@@ -743,6 +743,45 @@ fn why_unfenced(offspring: io::Result<Offspring>) -> Option<Unpublished> {
     }
 }
 
+/// What shows that the driver of a clippy call started another program.
+struct Guard<'a> {
+    /// The driver that runs under a fence, which kills it when it forks.
+    fenced: Option<&'a OsString>,
+    /// The watch tells the programs of the driver from the ones of a macro.
+    by_watch: bool,
+    offspring: Option<io::Result<Offspring>>,
+}
+
+impl<'a> Guard<'a> {
+    /// A macro that starts a program would die in the fence, so such a unit gets only the watch.
+    fn of(s: &Session<'_>, p: &Prepared<'a>, watch: Option<&Watch>) -> Self {
+        let clippy = p.driver.filter(|_| !p.workspace_driver);
+        let has_fence = !s.unit.is_linked() && sandbox::is_available();
+        let starts_programs = |dylib: &PathBuf| {
+            publish::covered_effects(s, p.allowlist, dylib).is_some_and(|names| !names.is_empty())
+        };
+        let by_watch = clippy.is_some()
+            && has_fence
+            && watch.is_some()
+            && p.gathered.dylibs.iter().any(starts_programs);
+        Self {
+            fenced: clippy.filter(|_| has_fence && !by_watch),
+            by_watch,
+            offspring: (clippy.is_some() && !has_fence).then(Offspring::watch),
+        }
+    }
+
+    /// Why the run is not published. `None` when the driver started no other program.
+    fn verdict(self, watch: Option<&Watch>) -> Option<Unpublished> {
+        if !self.by_watch {
+            return self.offspring.and_then(why_unfenced);
+        }
+        let events = watch.and_then(Watch::events);
+        let is_alone = events.is_some_and(|all| all.iter().all(|e| e.access != Access::Child));
+        (!is_alone).then_some(Unpublished::ClippyForked)
+    }
+}
+
 /// The variables that make the linker report its input files.
 fn linker_env(link: Option<&(Scratch, &LinkInput)>) -> Vec<(OsString, OsString)> {
     let env = link.and_then(|(file, link)| {
@@ -773,20 +812,17 @@ fn run_and_publish(
     run_args.extend(compile_args(s, rest, report));
     let run_start = Nanos::now();
     let program = p.driver.unwrap_or(rustc);
-    let clippy = p.driver.filter(|_| !p.workspace_driver);
-    let fenced = clippy.filter(|_| !s.unit.is_linked() && sandbox::is_available());
-    let offspring = (clippy.is_some() && fenced.is_none()).then(Offspring::watch);
-    let mut unpublished = None;
+    let watch = watch(s, program)?;
+    let mut guard = Guard::of(s, p, watch.as_ref());
     let before_line = |line: &[u8]| keep_dependencies(s, line, &p.gathered.dependencies);
     let tool = |env: &run::Env| -> Result<run::Run> {
         let env = &[env, &link_env].concat();
         let (stdin, slot) = (stdin_of(p)?, p.slot.handover()?);
         run::tee(program, &run_args, env, stdin, slot, &before_line).context("start rustc")
     };
-    let watch = watch(s, program)?;
     let is_first = s.incremental.as_ref().is_none_or(State::is_first);
     let run = run_with_state(s, p.audited.is_none(), &mut |env| {
-        let Some(driver) = fenced else {
+        let Some(driver) = guard.fenced else {
             return run_watched(watch.as_ref(), env, tool);
         };
         let run = run_watched(watch.as_ref(), env, |env| {
@@ -795,13 +831,13 @@ fn run_and_publish(
             fenced.run(stdin, slot).context("start clippy-driver")
         })?;
         if run.code.is_none() {
-            unpublished = Some(Unpublished::ClippyForked);
-            return tool(env);
+            guard.by_watch = true;
+            return run_watched(watch.as_ref(), env, tool);
         }
         forward_captured(&run);
         Ok(run)
     })?;
-    unpublished = unpublished.or_else(|| offspring.and_then(why_unfenced));
+    let unpublished = guard.verdict(watch.as_ref());
     let exit = if run.code == Some(0) { "ok" } else { "fail" };
     coord::trace::event(format_args!("exit {exit}"));
     let Some(code) = run.code else {
@@ -870,6 +906,7 @@ fn run_watched(
     let Some(watch) = watch else {
         return tool(env);
     };
+    watch.clear().context("empty the log of the watch")?;
     let run = tool(&[&watch.env(), env].concat())?;
     if run.code != Some(0) && watch.events().is_none() {
         return tool(env);

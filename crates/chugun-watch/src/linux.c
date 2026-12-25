@@ -35,12 +35,18 @@ static int starting = 1;
 
 // The function that this library stands in front of. A library of the process can call it before
 // `begin` runs.
-#define NEXT(name)                                                       \
+#define NEXT(name) FIND(name, dlsym(RTLD_NEXT, #name))
+// For a function that got another meaning in a later glibc on x86-64. Before glibc 2.36, `dlsym`
+// gives the first version of it here, and programs use the last one. Another architecture has only
+// one version.
+#define NEXT_SINCE(name, version)                                        \
+  FIND(name, dlvsym(RTLD_NEXT, #name, version) ?: dlsym(RTLD_NEXT, #name))
+#define FIND(name, search)                                               \
   ({                                                                     \
     static _Atomic(void *) next;                                         \
     void *found = atomic_load_explicit(&next, memory_order_acquire);     \
     if (!found) {                                                        \
-      found = dlsym(RTLD_NEXT, #name);                                   \
+      found = search;                                                    \
       if (!found) abort();                                               \
       atomic_store_explicit(&next, found, memory_order_release);         \
     }                                                                    \
@@ -73,7 +79,7 @@ static int add(struct dl_phdr_info *info, size_t size, void *failed) {
   }
   struct image *image = &images[count];
   char path[PATH_MAX];
-  if (info->dlpi_name[0] && NEXT(realpath)(info->dlpi_name, path) && is_macro(path))
+  if (info->dlpi_name[0] && NEXT_SINCE(realpath, "GLIBC_2.3")(info->dlpi_name, path) && is_macro(path))
     strcpy(image->path, path);
   image->start = start;
   image->end = end;
@@ -88,9 +94,8 @@ static const struct image *known(uintptr_t at) {
   return NULL;
 }
 
-static void report(char kind, const void *address, const char *argument) {
-  if (log_fd < 0) return;
-  int saved = errno;
+// The macro whose code is at the address.
+static const struct image *macro_at(const void *address) {
   const struct image *image = known((uintptr_t)address);
   if (!image) {
     int failed = 0;
@@ -98,7 +103,23 @@ static void report(char kind, const void *address, const char *argument) {
     if (failed) line('W', "unknown", "too many images");
     image = known((uintptr_t)address);
   }
-  if (image && image->path[0]) line(kind, image->path, argument);
+  return image && image->path[0] ? image : NULL;
+}
+
+static void report(char kind, const void *address, const char *argument) {
+  if (log_fd < 0) return;
+  int saved = errno;
+  const struct image *macro = macro_at(address);
+  if (macro) line(kind, macro->path, argument);
+  errno = saved;
+}
+
+// The compiler starts programs too, and a lint of clippy reads what one of them answers.
+static void report_child(const void *address, const char *name) {
+  if (log_fd < 0) return;
+  int saved = errno;
+  const struct image *macro = macro_at(address);
+  line(macro ? 'W' : 'C', macro ? macro->path : "compiler", name);
   errno = saved;
 }
 
@@ -113,7 +134,7 @@ __attribute__((constructor)) static void begin(void) {
   if (!NEXT(dl_iterate_phdr)(&is_compiler, NULL)) return;
   const char *file = NEXT(getenv)("CHUGUN_WATCH_LOG");
   const char *root = NEXT(getenv)("CHUGUN_WATCH_SYSROOT");
-  if (!file || !root || !NEXT(realpath)(root, sysroot)) return;
+  if (!file || !root || !NEXT_SINCE(realpath, "GLIBC_2.3")(root, sysroot)) return;
   images = calloc(MAX_IMAGES, sizeof *images);
   int fd = NEXT(open)(file, O_WRONLY | O_APPEND | O_CLOEXEC);
   // The linker and other children must not load this library or see its variables.
@@ -236,7 +257,7 @@ ssize_t readlink(const char *restrict path, char *restrict out, size_t size) {
 
 char *realpath(const char *restrict path, char *restrict out) {
   report('P', CALLER, path);
-  return NEXT(realpath)(path, out);
+  return NEXT_SINCE(realpath, "GLIBC_2.3")(path, out);
 }
 
 char *getcwd(char *out, size_t size) {
@@ -265,7 +286,7 @@ int connect(int fd, const struct sockaddr *address, socklen_t size) {
 }
 
 pid_t fork(void) {
-  EFFECT("fork");
+  report_child(CALLER, "fork");
   return NEXT(fork)();
 }
 
@@ -273,19 +294,19 @@ int posix_spawnp(pid_t *restrict pid, const char *restrict file,
                  const posix_spawn_file_actions_t *restrict actions,
                  const posix_spawnattr_t *restrict attributes, char *const argv[restrict],
                  char *const envp[restrict]) {
-  EFFECT("posix_spawnp");
-  return NEXT(posix_spawnp)(pid, file, actions, attributes, argv, envp);
+  report_child(CALLER, "posix_spawnp");
+  return NEXT_SINCE(posix_spawnp, "GLIBC_2.15")(pid, file, actions, attributes, argv, envp);
 }
 
 // `pidfd_spawnp` of a new glibc has no line here, because an old one lacks it. The macro learns
 // nothing from such a process before it waits.
 int waitid(idtype_t type, id_t id, siginfo_t *out, int options) {
-  EFFECT("waitid");
+  report_child(CALLER, "waitid");
   return NEXT(waitid)(type, id, out, options);
 }
 
 pid_t waitpid(pid_t pid, int *out, int options) {
-  EFFECT("waitpid");
+  report_child(CALLER, "waitpid");
   return NEXT(waitpid)(pid, out, options);
 }
 

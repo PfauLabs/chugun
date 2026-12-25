@@ -707,7 +707,7 @@ fn observed_reads(
         cwd_is_keyed: s.path_mode == PathMode::Pinned,
         unchanged: &|path| m.snapshot.unchanged(path, m.run_start),
         reads_details: &|image| {
-            if covered_effects(s, m, image).is_some() {
+            if covered_effects(s, m.allowlist, image).is_some() {
                 return false;
             }
             let digest = s.services.digests.answer(image);
@@ -722,7 +722,7 @@ fn observed_reads(
             s.path_mode == PathMode::Remapped && moves_paths(s) && locates(s, m, image)
         },
         covers: &|image, effect| {
-            let names = covered_effects(s, m, image)?;
+            let names = covered_effects(s, m.allowlist, image)?;
             let is_listed = names.iter().any(|name| name == effect);
             Some(is_listed && (effect != "getcwd" || moves_paths(s)))
         },
@@ -755,11 +755,15 @@ fn moves_paths(s: &Session<'_>) -> bool {
 }
 
 /// What the review of a macro of class `watched` covers.
-fn covered_effects<'a>(s: &Session<'_>, m: &Miss<'a>, image: &Path) -> Option<&'a [String]> {
+pub(crate) fn covered_effects<'a>(
+    s: &Session<'_>,
+    allowlist: &'a Allowlist,
+    image: &Path,
+) -> Option<&'a [String]> {
     let Answer::Have(digest) = s.services.digests.answer(image) else {
         return None;
     };
-    m.allowlist.covered_effects(&Macro {
+    allowlist.covered_effects(&Macro {
         dylib: image,
         digest,
         cwd: s.cwd,
@@ -776,7 +780,9 @@ fn names_own_files(s: &Session<'_>, m: &Miss<'_>) -> bool {
         return false;
     }
     let reads_dir = |e: &&Event| match &e.access {
-        Access::Effect(what) => what == "getcwd" && covered_effects(s, m, &e.image).is_some(),
+        Access::Effect(what) => {
+            what == "getcwd" && covered_effects(s, m.allowlist, &e.image).is_some()
+        }
         access => *access == manifest_dir_read(),
     };
     let events = m.watched.as_deref().unwrap_or_default();

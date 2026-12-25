@@ -58,6 +58,12 @@ static void report(char kind, const void *address, const char *argument) {
   if (image) line(kind, image->path, argument);
 }
 
+// The compiler starts programs too, and a lint of clippy reads what one of them answers.
+static void report_child(const void *address, const char *name) {
+  const struct image *image = caller_of(address);
+  line(image ? 'W' : 'C', image ? image->path : "compiler", name);
+}
+
 static void added(const struct mach_header *header, intptr_t slide) {
   Dl_info info;
   char path[PATH_MAX];
@@ -285,13 +291,13 @@ static int my_connect(int fd, const struct sockaddr *address, socklen_t size) {
 INTERPOSE(my_connect, connect);
 
 static pid_t my_fork(void) {
-  EFFECT("fork");
+  report_child(CALLER, "fork");
   return fork();
 }
 INTERPOSE(my_fork, fork);
 
 static pid_t my_waitpid(pid_t pid, int *out, int options) {
-  EFFECT("waitpid");
+  report_child(CALLER, "waitpid");
   return waitpid(pid, out, options);
 }
 INTERPOSE(my_waitpid, waitpid);
@@ -300,7 +306,7 @@ static int my_posix_spawnp(pid_t *restrict pid, const char *restrict file,
                            const posix_spawn_file_actions_t *actions,
                            const posix_spawnattr_t *restrict attributes, char *const argv[restrict],
                            char *const envp[restrict]) {
-  EFFECT("posix_spawnp");
+  report_child(CALLER, "posix_spawnp");
   return posix_spawnp(pid, file, actions, attributes, argv, envp);
 }
 INTERPOSE(my_posix_spawnp, posix_spawnp);
