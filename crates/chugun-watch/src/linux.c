@@ -9,11 +9,14 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <link.h>
+#include <spawn.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 
 #include "line.h"
@@ -254,6 +257,36 @@ int dl_iterate_phdr(int (*callback)(struct dl_phdr_info *, size_t, void *), void
 int isatty(int fd) {
   EFFECT("isatty");
   return NEXT(isatty)(fd);
+}
+
+int connect(int fd, const struct sockaddr *address, socklen_t size) {
+  EFFECT("connect");
+  return NEXT(connect)(fd, address, size);
+}
+
+pid_t fork(void) {
+  EFFECT("fork");
+  return NEXT(fork)();
+}
+
+int posix_spawnp(pid_t *restrict pid, const char *restrict file,
+                 const posix_spawn_file_actions_t *restrict actions,
+                 const posix_spawnattr_t *restrict attributes, char *const argv[restrict],
+                 char *const envp[restrict]) {
+  EFFECT("posix_spawnp");
+  return NEXT(posix_spawnp)(pid, file, actions, attributes, argv, envp);
+}
+
+// `pidfd_spawnp` of a new glibc has no line here, because an old one lacks it. The macro learns
+// nothing from such a process before it waits.
+int waitid(idtype_t type, id_t id, siginfo_t *out, int options) {
+  EFFECT("waitid");
+  return NEXT(waitid)(type, id, out, options);
+}
+
+pid_t waitpid(pid_t pid, int *out, int options) {
+  EFFECT("waitpid");
+  return NEXT(waitpid)(pid, out, options);
 }
 
 int mkdir(const char *path, mode_t mode) {

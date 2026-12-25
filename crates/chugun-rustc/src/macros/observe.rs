@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use chugun_action::digest::{Digest, EnvName, KeyHasher};
@@ -22,6 +22,9 @@ pub(crate) const LIST: &str = "macro-list/1:";
 pub(crate) const REAL: &str = "macro-real/1:";
 /// The size, the mode and the time of a path.
 pub(crate) const DETAILS: &str = "macro-details/1:";
+
+/// Whether a file of this name is in a directory above the one of a path.
+pub(crate) const ABOVE: &str = "macro-above/1:";
 
 /// Why the calls of the macros give no reads.
 #[derive(Debug)]
@@ -48,6 +51,8 @@ pub struct Scene<'a> {
     pub reads_details: &'a dyn Fn(&Path) -> bool,
     /// True when a dylib puts `CARGO_MANIFEST_DIR` only into paths of files that it reads.
     pub locates_only: &'a dyn Fn(&Path) -> bool,
+    /// True when the review of a dylib covers an effect. `None` for a dylib without such a review.
+    pub covers: &'a dyn Fn(&Path, &str) -> Option<bool>,
 }
 
 /// The reads that describe `events`. A record with these reads serves only a call in which
@@ -61,6 +66,7 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
     for event in events {
         match &event.access {
             Access::Effect(what) if what == "getcwd" && scene.cwd_is_keyed => {}
+            Access::Effect(what) if (scene.covers)(&event.image, what) == Some(true) => {}
             Access::Effect(what) => {
                 return Err(Fault::Effect {
                     image: event.image.clone(),
@@ -71,6 +77,16 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
             Access::Env(name)
                 if name == "CARGO_MANIFEST_DIR" && (scene.locates_only)(&event.image) => {}
             Access::Env(name) => out.push(env_read(name, scene)),
+            Access::Open(path)
+            | Access::Stat(path)
+            | Access::List(path)
+            | Access::Resolve(path)
+                if !scene.cwd_is_keyed
+                    && (scene.covers)(&event.image, "").is_some()
+                    && !is_inside(path, scene.cwd) =>
+            {
+                out.extend(above(event, path, scene)?);
+            }
             Access::Open(path) | Access::Stat(path) => {
                 out.push(content(path, scene)?);
                 if (scene.reads_details)(&event.image) {
@@ -83,6 +99,44 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
     }
     out.retain(|read| seen.insert(format!("{read:?}")));
     Ok(out)
+}
+
+/// True when `path` stays in `dir` in each step.
+fn is_inside(path: &Path, dir: &Path) -> bool {
+    let full = absolute(dir, path);
+    let Ok(rest) = full.strip_prefix(dir) else {
+        return false;
+    };
+    let mut depth = 0u32;
+    rest.components().all(|step| {
+        let next = match step {
+            Component::ParentDir => depth.checked_sub(1),
+            _ => depth.checked_add(1),
+        };
+        depth = next.unwrap_or_default();
+        next.is_some()
+    })
+}
+
+/// A macro that looks for a file in each directory above the workspace finds other directories in
+/// another worktree. When there is no such file, the read asks for the same there. Any other path
+/// outside the workspace can come from the place of the worktree, so no read describes it.
+fn above(event: &Event, path: &Path, scene: &Scene<'_>) -> Result<Option<Read>, Fault> {
+    // Each worktree has directories above it, and the review covers what the macro asks of them. A
+    // child process gets the null device as its input.
+    if scene.cwd.starts_with(path) || path == Path::new("/dev/null") {
+        return Ok(None);
+    }
+    let is_above = path.parent().is_some_and(|dir| scene.cwd.starts_with(dir));
+    let name = path.file_name().filter(|_| is_above);
+    let read = name.map(|name| derived_read(ABOVE, &scene.cwd.join(name), scene));
+    match read.transpose()? {
+        Some(read) if fs::symlink_metadata(path).is_err() => Ok(Some(read)),
+        _ => Err(Fault::Effect {
+            image: event.image.clone(),
+            what: format!("{} outside the workspace", path.display()),
+        }),
+    }
 }
 
 fn env_read(name: &std::ffi::OsStr, scene: &Scene<'_>) -> Read {
@@ -115,7 +169,7 @@ fn content(path: &Path, scene: &Scene<'_>) -> Result<Read, Fault> {
 
 fn derived_read(kind: &str, path: &Path, scene: &Scene<'_>) -> Result<Read, Fault> {
     let full = absolute(scene.cwd, path);
-    if kind != KIND && full.exists() && !(scene.unchanged)(&full) {
+    if kind != KIND && kind != ABOVE && full.exists() && !(scene.unchanged)(&full) {
         return Err(Fault::Raced(full));
     }
     let spec = format!("{kind}{}", scene.roots.tokenize_path(path));
@@ -154,6 +208,15 @@ pub fn digest_of(spec: &str, roots: &Roots) -> Option<Digest> {
             }
             Err(e) if absent(&e) => h.str("kind", "absent"),
             Err(_) => return None,
+        }
+    } else if let Some(path) = resolve(ABOVE) {
+        let name = path.file_name()?;
+        for dir in path.ancestors().skip(2) {
+            match fs::symlink_metadata(dir.join(name)) {
+                Ok(_) => h.str("kind", "present"),
+                Err(e) if absent(&e) => {}
+                Err(_) => return None,
+            }
         }
     } else if let Some(path) = resolve(REAL) {
         match os::canonical(path) {

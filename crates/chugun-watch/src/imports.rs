@@ -34,7 +34,9 @@ const MACOS_WATCHED: &[&str] = &[
     "_access",
     "_clock_gettime",
     "_clock_gettime_nsec_np",
+    "_connect",
     "_dlsym",
+    "_fork",
     "_fstatat",
     "_getcwd",
     "_getenv",
@@ -53,6 +55,7 @@ const MACOS_WATCHED: &[&str] = &[
     "_stat",
     "_sysctlbyname",
     "_unlink",
+    "_waitpid",
 ];
 
 const MACOS_HARMLESS: &[&str] = &[
@@ -114,7 +117,9 @@ const MACOS_HARMLESS: &[&str] = &[
 const LINUX_WATCHED: &[&str] = &[
     "access",
     "clock_gettime",
+    "connect",
     "dl_iterate_phdr",
+    "fork",
     "fstatat",
     "fstatat64",
     "getcwd",
@@ -128,6 +133,7 @@ const LINUX_WATCHED: &[&str] = &[
     "openat",
     "openat64",
     "opendir",
+    "posix_spawnp",
     "readlink",
     "realpath",
     "rename",
@@ -137,6 +143,8 @@ const LINUX_WATCHED: &[&str] = &[
     "statx",
     "syscall",
     "unlink",
+    "waitid",
+    "waitpid",
 ];
 
 const LINUX_HARMLESS: &[&str] = &[
@@ -379,18 +387,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let first = |source: &str| {
             let (c, so) = (dir.path().join("m.c"), dir.path().join("m.so"));
-            std::fs::write(&c, format!("int connect(void);\n{source}\n")).unwrap();
+            std::fs::write(&c, format!("int socket(void);\n{source}\n")).unwrap();
             let mut cc = std::process::Command::new("cc");
-            cc.args(["-shared", "-fPIC", "-fuse-ld=bfd", "-Wl,-u,connect", "-o"]);
+            cc.args(["-shared", "-fPIC", "-fuse-ld=bfd", "-Wl,-u,socket", "-o"]);
             assert!(cc.arg(&so).arg(&c).status().unwrap().success());
             let bytes = std::fs::read(&so).unwrap();
-            assert!(bytes.windows(8).any(|w| w == b"connect\0"));
+            assert!(bytes.windows(7).any(|w| w == b"socket\0"));
             unknown_import(&so)
         };
         assert_eq!(first("int one(void) { return 1; }"), None);
-        let connect = Some("connect".to_owned());
-        assert_eq!(first("int call(void) { return connect(); }"), connect);
-        assert_eq!(first("int (*pointer)(void) = connect;"), connect);
+        let socket = Some("socket".to_owned());
+        assert_eq!(first("int call(void) { return socket(); }"), socket);
+        assert_eq!(first("int (*pointer)(void) = socket;"), socket);
     }
 
     #[test]

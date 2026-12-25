@@ -9,6 +9,7 @@ All notable changes to `chugun` are documented here. The format follows
 ### Added
 
 - `chugun volume` for Linux on ext4. It puts the store and the build directories of Cargo on a btrfs volume in a file, so worktrees share files there and chugun compresses them. `chugun init` and `chugun doctor` tell about it on ext4.
+- chugun caches crates that depend on sqlx (0.8.6, 0.9.0 and 0.9.1) on macOS and Linux. A crate whose queries come from `.sqlx` is cached too. A crate whose queries ask a database while it compiles is still compiled in each worktree.
 
 ### Fixed
 

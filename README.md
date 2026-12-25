@@ -153,6 +153,8 @@ Build scripts run again in every worktree, together with any C code they compile
 
 Builds with LTO or `target-cpu=native` are not cached.
 
+With sqlx, a crate that checks its queries against a live database is compiled again in every worktree. Run `cargo sqlx prepare` and set `SQLX_OFFLINE=true`, and chugun caches it too.
+
 If you only ever work in one checkout, you'll notice chugun after `cargo clean` or when you switch back to an old branch, and hardly at all otherwise.
 
 ## More commands

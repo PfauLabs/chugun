@@ -19,7 +19,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <time.h>
@@ -275,6 +277,24 @@ static int my_rename(const char *from, const char *to) {
   return rename(from, to);
 }
 INTERPOSE(my_rename, rename);
+
+static int my_connect(int fd, const struct sockaddr *address, socklen_t size) {
+  EFFECT("connect");
+  return connect(fd, address, size);
+}
+INTERPOSE(my_connect, connect);
+
+static pid_t my_fork(void) {
+  EFFECT("fork");
+  return fork();
+}
+INTERPOSE(my_fork, fork);
+
+static pid_t my_waitpid(pid_t pid, int *out, int options) {
+  EFFECT("waitpid");
+  return waitpid(pid, out, options);
+}
+INTERPOSE(my_waitpid, waitpid);
 
 static int my_posix_spawnp(pid_t *restrict pid, const char *restrict file,
                            const posix_spawn_file_actions_t *actions,

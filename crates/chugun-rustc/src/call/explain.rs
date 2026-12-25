@@ -214,6 +214,7 @@ fn derived(spec: &str) -> String {
     let phrases = [
         (observe::KIND, "The kind of"),
         (observe::LIST, "The list of files in"),
+        (observe::ABOVE, "A file in a directory above the one of"),
         (observe::REAL, "The target of the link"),
         (observe::DETAILS, "The size or the time of"),
     ];

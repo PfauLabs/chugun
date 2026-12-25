@@ -707,6 +707,9 @@ fn observed_reads(
         cwd_is_keyed: s.path_mode == PathMode::Pinned,
         unchanged: &|path| m.snapshot.unchanged(path, m.run_start),
         reads_details: &|image| {
+            if covered_effects(s, m, image).is_some() {
+                return false;
+            }
             let digest = s.services.digests.answer(image);
             let Answer::Have(digest) = digest else {
                 return true;
@@ -715,7 +718,14 @@ fn observed_reads(
                 scan::reads_details(&digest, &lineage)
             })
         },
-        locates_only: &|image| s.path_mode == PathMode::Remapped && locates(s, m, image),
+        locates_only: &|image| {
+            s.path_mode == PathMode::Remapped && moves_paths(s) && locates(s, m, image)
+        },
+        covers: &|image, effect| {
+            let names = covered_effects(s, m, image)?;
+            let is_listed = names.iter().any(|name| name == effect);
+            Some(is_listed && (effect != "getcwd" || moves_paths(s)))
+        },
     };
     observe::reads(&events, &scene).map_err(|fault| match fault {
         Fault::Effect { image, what } => Unpublished::MacroEffect { image, what }.into(),
@@ -738,15 +748,37 @@ fn locates(s: &Session<'_>, m: &Miss<'_>, image: &Path) -> bool {
     })
 }
 
-/// True when each absolute path below the working directory comes from `CARGO_MANIFEST_DIR`, so
-/// the same source names another file in another worktree. A reviewed macro makes such a path,
+/// True when the record names an absolute path below the working directory by its place there. If
+/// not, another worktree would check the files of this one.
+fn moves_paths(s: &Session<'_>) -> bool {
+    s.roots.tokenize_path(s.cwd) == s.roots.locate(s.cwd)
+}
+
+/// What the review of a macro of class `watched` covers.
+fn covered_effects<'a>(s: &Session<'_>, m: &Miss<'a>, image: &Path) -> Option<&'a [String]> {
+    let Answer::Have(digest) = s.services.digests.answer(image) else {
+        return None;
+    };
+    m.allowlist.covered_effects(&Macro {
+        dylib: image,
+        digest,
+        cwd: s.cwd,
+        lineage: &Lineage::new(s.services),
+    })
+}
+
+/// True when each absolute path below the working directory comes from `CARGO_MANIFEST_DIR`, or
+/// from the working directory that a macro of class `watched` asked for, so the same source names another file in another worktree. A reviewed macro makes such a path,
 /// and clippy does for its configuration file. A literal path in a source names the
 /// same file in each worktree, and then the unit keeps its paths.
 fn names_own_files(s: &Session<'_>, m: &Miss<'_>) -> bool {
     if s.path_mode != PathMode::Remapped {
         return false;
     }
-    let reads_dir = |e: &&Event| e.access == manifest_dir_read();
+    let reads_dir = |e: &&Event| match &e.access {
+        Access::Effect(what) => what == "getcwd" && covered_effects(s, m, &e.image).is_some(),
+        access => *access == manifest_dir_read(),
+    };
     let events = m.watched.as_deref().unwrap_or_default();
     let images: BTreeSet<&PathBuf> = events.iter().filter(reads_dir).map(|e| &e.image).collect();
     let manifests = manifest_macros(s, m);
@@ -811,6 +843,9 @@ fn macro_readers(
             cwd: s.cwd,
             lineage: &lineage,
         };
+        if m.watched.is_some() && m.allowlist.covered_effects(&loaded).is_some() {
+            continue;
+        }
         match m.allowlist.attest(&loaded) {
             Ok(attested) if attested.reader.as_deref() == Some(manifest::PACKAGE) => {
                 let direct = s.unit.externs.iter().any(|e| {

@@ -1287,6 +1287,26 @@ fn a_file_below_the_manifest_directory_is_read_in_each_worktree() {
         lab.write("two/abi.json", "{  }");
         assert_ne!(build("two").0, "hit", "an edited file");
 
+        let text = format!(
+            "// {}\npub fn f() -> usize {{ pm::size!() }}\n",
+            lab.work().join("one").display()
+        );
+        for tree in ["one", "two"] {
+            lab.write(&format!("{tree}/src/lib.rs"), &text);
+        }
+        assert_eq!(build("one").0, "miss-published");
+        assert_ne!(
+            build("two").0,
+            "hit",
+            "the unit keeps the paths of `one`, and `two` has another file"
+        );
+        for tree in ["one", "two"] {
+            lab.write(
+                &format!("{tree}/src/lib.rs"),
+                "pub fn f() -> usize { pm::size!() }\n",
+            );
+        }
+
         lab.write("one/abi.json", "{}");
         fs::write(&list, "").unwrap();
         assert_eq!(build("one").0, "miss-published");
@@ -1615,6 +1635,74 @@ fn manifest_reading_macro_keys_on_the_manifest() {
     assert_eq!(app().run().event, "miss-published");
     lab.write("app/Cargo.toml", "[package]\nname = \"app\"\n");
     assert_eq!(app().run().event, "hit");
+}
+
+/// The macros of sqlx work like this macro: they start `cargo metadata`, look for `.env` in each
+/// directory above, and read a file of the workspace or ask a database.
+#[test]
+fn a_reviewed_client_of_a_database_is_cached_while_it_reads_files() {
+    let source = "extern crate proc_macro;\nuse proc_macro::TokenStream;\n#[proc_macro]\n\
+         pub fn query(_: TokenStream) -> TokenStream {\n\
+         let echo = std::process::Command::new(\"echo\").output().unwrap();\n\
+         assert_eq!(echo.stdout, b\"\\n\");\n\
+         let dir = std::env::current_dir().unwrap();\n\
+         let found = dir.ancestors().map(|d| d.join(\".env\")).find(|f| f.exists());\n\
+         let text = found.map_or(String::new(), |f| std::fs::read_to_string(f).unwrap());\n\
+         if text == \"online\" { let _ = std::net::TcpStream::connect(\"127.0.0.1:1\"); }\n\
+         text.len().to_string().parse().unwrap() }\n\
+         #[proc_macro]\npub fn idle(_: TokenStream) -> TokenStream { \"1\".parse().unwrap() }\n";
+    for lab in watched_labs() {
+        let pm = lab.registry_package("pm", "1.0.0");
+        fs::create_dir_all(pm.join("src")).unwrap();
+        fs::write(pm.join("src/lib.rs"), source).unwrap();
+        let macros = lab.unit("pm").proc_macro();
+        macros.source(&pm.join("src/lib.rs")).run();
+        let list = lab.home().join("allow.toml");
+        let entry = "[[macro]]\nname = \"pm\"\nversion = \"1.0.0\"\nclass = \"watched\"\neffects = \
+             [\"dlsym\", \"environ\", \"fork\", \"getcwd\", \"posix_spawnp\", \"waitid\", \"waitpid\"]\n";
+        fs::write(&list, entry).unwrap();
+        let build = |tree: &str, call: &str| {
+            lab.write(
+                &format!("{tree}/src/lib.rs"),
+                &format!("pub fn f() -> usize {{ pm::{call}!() }}\n"),
+            );
+            let root = lab.work().join(tree);
+            let ran = lab
+                .unit("app")
+                .externs("pm", "pm", DLL_EXTENSION)
+                .source(Path::new("src/lib.rs"))
+                .cwd(&root)
+                .out(&root.join("target/debug/deps"))
+                .env("CHUGUN_ALLOWLIST", list.to_str().unwrap())
+                .run();
+            assert!(ran.ok, "{}", ran.stderr);
+            ran.event
+        };
+        assert_eq!(build("a/one", "query"), "miss-published");
+        assert_eq!(build("b/two", "query"), "hit", "no `.env` anywhere");
+        lab.write("b/.env", "SQLX_OFFLINE=true");
+        assert_eq!(
+            build("b/two", "query"),
+            "miss-unpublished",
+            "a file that only this worktree finds"
+        );
+        for tree in ["a/one", "b/two"] {
+            lab.write(&format!("{tree}/.env"), "offline");
+        }
+        assert_eq!(build("a/one", "query"), "miss-published", "a new file");
+        assert_eq!(build("b/two", "query"), "hit", "an equal file");
+        lab.write("b/two/.env", "online");
+        assert_eq!(build("b/two", "query"), "miss-unpublished", "a connection");
+        assert_eq!(build("a/one", "idle"), "miss-published");
+        assert_eq!(build("b/two", "idle"), "hit", "no call of the macro");
+
+        fs::write(&list, "").unwrap();
+        assert_eq!(
+            build("a/one", "query"),
+            "miss-unpublished",
+            "without a review"
+        );
+    }
 }
 
 /// The derive macros of bevy work like this macro: they look up a name in the manifest. The path

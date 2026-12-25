@@ -42,6 +42,10 @@ struct Entry {
     /// Packages of the closure that the review covers, as `name-version`.
     #[serde(default)]
     with: Vec<String>,
+    /// For the class `watched`: the watched calls whose answers reach the output only as the
+    /// place of a file.
+    #[serde(default)]
+    effects: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +60,9 @@ enum Class {
     /// that path, and names each file to rustc with `include_bytes!` or `include_str!`. Nothing
     /// else of the value reaches the output. Only a watch can attest a run of such a macro.
     Located,
+    /// Like `located`. The macro can also call system functions that a watch does not know, such
+    /// as those of a database client, but it gets no answer from outside without a watched call.
+    Watched,
 }
 
 #[derive(Deserialize)]
@@ -177,17 +184,27 @@ impl Allowlist {
             .map_err(|why| Refused::new(format!("macro {name} is not on the allowlist, and {why}")))
     }
 
-    /// True for a macro of class `located` whose reviewed packages are the ones it links.
+    /// True for a macro of class `located` or `watched` whose reviewed packages are the ones it
+    /// links.
     #[must_use]
     pub fn locates(&self, m: &Macro<'_>) -> bool {
-        let home = self.cargo_home.as_deref();
-        let Some(linked) = scan::packages(&m.digest, m.lineage, home) else {
-            return false;
-        };
+        self.reviewed(m, &[Class::Located, Class::Watched])
+            .is_some()
+    }
+
+    /// The effects that the review of a macro of class `watched` covers. `None` for another macro.
+    #[must_use]
+    pub fn covered_effects(&self, m: &Macro<'_>) -> Option<&[String]> {
+        let entry = self.reviewed(m, &[Class::Watched])?;
+        Some(&entry.effects)
+    }
+
+    fn reviewed(&self, m: &Macro<'_>, classes: &[Class]) -> Option<&Entry> {
+        let linked = scan::packages(&m.digest, m.lineage, self.cargo_home.as_deref())?;
         self.registry
             .iter()
-            .filter(|e| e.class == Class::Located)
-            .any(|e| {
+            .filter(|e| classes.contains(&e.class))
+            .find(|e| {
                 linked.contains(&format!("{}-{}", e.name, e.version))
                     && e.with.iter().all(|package| linked.contains(package))
             })
@@ -254,9 +271,9 @@ impl Allowlist {
                 )));
             }
         }
-        if entry.class == Class::Located {
+        if matches!(entry.class, Class::Located | Class::Watched) {
             return Err(Refused::new(format!(
-                "macro {pkg} reads files, and no watch ran"
+                "macro {pkg} reads files, and no watch ran, or it links packages without a review"
             )));
         }
         if entry.class == Class::Package {

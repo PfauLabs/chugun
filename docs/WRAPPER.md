@@ -327,6 +327,13 @@ On a miss, chugun puts a small library into the rustc process: with `DYLD_INSERT
 
 A macro that reads `CARGO_MANIFEST_DIR` pins a workspace unit to its worktree, because the value could reach the output in a form that no check finds. A list entry of class `located` states that the macro uses the value only to find a file, and that it names the file to rustc by its full path, as `sol!` of alloy and `embed_migrations!` of refinery do. A directory that the macro walks gives `macro-list/1` reads, so a new file is a miss. `with` lists the reviewed packages that the macro links. For such a unit, a full path below the working directory is a path of each worktree, so the record serves a worktree whose own file is equal. clippy names its configuration file in the dep-info by the full path that it found from `CARGO_MANIFEST_DIR`, so the same rule applies to a clippy unit with such a file. This does not apply when a source of the unit holds the path of the working directory as text, or when another macro read `CARGO_MANIFEST_DIR`.
 
+A list entry of class `watched` is for a macro such as the ones of sqlx, which link a database client. Such a macro imports many functions that no list knows, so the check of its imports fails. The review states that it gets no answer from outside without a call that the watch reports, and that it uses `CARGO_MANIFEST_DIR` and the working directory only to find files. `effects` names the calls that the review covers: sqlx starts `cargo metadata` to find the workspace root. These rules hold for such a macro:
+
+- A unit that loads the macro and never calls it is cached.
+- A unit whose queries come from the files of `.sqlx` has reads of these files, of `.env` and of the variables. Another file is a miss.
+- A unit that asks a database is not published: the watch reports `connect`, and for SQLite the open for writing or the clock.
+- sqlx 0.8 looks for `.env` in each directory above the workspace. When there is none, the record has the read `macro-above/1`: a lookup asks for the same file in each directory above its own workspace. A file that exists there, and any other path outside the workspace, stops the publish.
+
 The derive macro of `rust-embed` cannot have this class. With `debug_assertions`, its expansion holds the full path of the folder, and the program reads the files from there when it runs. A shared record would make the program of one worktree serve the files of another one. Without `debug_assertions`, the expansion holds the times of the files.
 
 ### Allowlist
