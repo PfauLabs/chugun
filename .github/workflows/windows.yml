@@ -22,10 +22,17 @@ jobs:
           mkdir -p /d/w && cd /d/w; for t in one two; do cargo new -q --vcs none $t --name app; echo 'pub fn n() -> u32 { 1 }' > $t/src/lib.rs; done
           for t in one two; do (cd $t; RUSTC_WRAPPER="$GITHUB_WORKSPACE/target/debug/chugun.exe" cargo build 2>&1; ./target/debug/app.exe); done; cut -c1-400 /d/s/chugun.log; export PATH="$GITHUB_WORKSPACE/target/debug:$PATH"; chugun explain app
           set +e; cd one; echo 'pub fn k(a: u32) -> u32 { return a; } #[test] fn t() { assert_eq!(k(1), 1) }' >> src/lib.rs
-          for c in "clippy" "test" "test" "compact" "gc" "sweep --report target" "status" "doctor"; do echo "== chugun $c"; timeout 300 chugun $c 2>&1 | tail -15; echo "code ${PIPESTATUS[0]}"; done; true
+          look() { powershell -c "Get-ChildItem -Recurse -File D:\w\one\target\debug,D:\s\objects | Where-Object Length -ge 16384 | ForEach-Object { (compact /q \$_.FullName | Select-String 'to 1') -replace '\s+',' ' ; \$_.FullName + ' ' + \$_.Length }" | cut -c1-150; ls -la /d/s; }
+          look > /d/before.txt
+          for c in "clippy" "test" "test" "compact" "gc" "sweep --report target" "status" "doctor"; do echo "== chugun $c"; timeout 300 chugun $c 2>&1 | tail -15; echo "code ${PIPESTATUS[0]}"; done; echo "== before"; cat /d/before.txt; echo "== after"; look; true
+      - name: refs
+        if: always()
+        run: |
+          powershell -c "\$v = New-VHD -Path C:\refs.vhdx -SizeBytes 60GB -Dynamic; Mount-VHD C:\refs.vhdx; \$d = Get-VHD C:\refs.vhdx | Get-Disk; \$d | Initialize-Disk -PartitionStyle GPT; \$d | New-Partition -UseMaximumSize -DriveLetter R | Format-Volume -FileSystem ReFS -Force" || powershell -c "Set-Content C:\dp.txt 'create vdisk file=C:\refs2.vhdx maximum=60000 type=expandable','select vdisk file=C:\refs2.vhdx','attach vdisk','create partition primary','format fs=refs quick','assign letter=R'; diskpart /s C:\dp.txt"
+          ls /r && mkdir -p /r/tmp && TMP='R:\tmp' TEMP='R:\tmp' cargo nextest run --locked --no-fail-fast -p chugun -p chugun-action -p chugun-compact -p chugun-gc -p chugun-store 2>&1 | tee "$RUNNER_TEMP/refs.log" | grep -E 'FAIL|Summary|panicked|assert' | sort -u | head -60
       - name: tests
         if: always()
         run: cargo nextest run --workspace --locked --no-fail-fast > "$RUNNER_TEMP/tests.log" 2>&1 || { grep -E 'FAIL|Summary' "$RUNNER_TEMP/tests.log" | sort -u; exit 1; }
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: tests, path: "${{ runner.temp }}/tests.log" }
+        with: { name: tests, path: "${{ runner.temp }}/*.log" }

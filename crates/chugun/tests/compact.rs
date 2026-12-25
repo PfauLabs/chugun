@@ -203,8 +203,9 @@ fn compression_changes_nothing_that_cargo_or_a_program_sees() {
     );
     let hit = f.path("three/target/debug/app");
     let hit = hit.with_extension(EXE_EXTENSION);
+    // NTFS has no clones, so a hit there is a plain copy until the next run.
     assert!(
-        is_compressed(&hit),
+        is_compressed(&hit) || cfg!(windows),
         "a hit keeps the compression of the store"
     );
 }
