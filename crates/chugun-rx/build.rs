@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(rx_attr_ir)");
+    println!("cargo::rustc-check-cfg=cfg(rx_entrypoint)");
     println!("cargo::rustc-check-cfg=cfg(rx_use_tree)");
     println!("cargo::rustc-check-cfg=cfg(rx_const_struct)");
     let rustc = std::env::var("RUSTC").expect("cargo sets RUSTC");
@@ -17,7 +19,15 @@ fn main() {
         "cargo::rustc-env=CHUGUN_RX_RUSTC={}",
         sysroot.join("bin/rustc").display()
     );
-    let hir = sysroot.join("lib/rustlib/rustc-src/rust/compiler/rustc_hir/src");
+    let compiler = sysroot.join("lib/rustlib/rustc-src/rust/compiler");
+    let hir = compiler.join("rustc_hir/src");
+    if compiler.join("rustc_attr_ir").is_dir() {
+        println!("cargo::rustc-cfg=rx_attr_ir");
+    }
+    if source(&compiler.join("rustc_driver_impl/src/lib.rs")).contains("pub fn compiler_entrypoint")
+    {
+        println!("cargo::rustc-cfg=rx_entrypoint");
+    }
     if source(&hir.join("def.rs")).contains("\n    Const {") {
         println!("cargo::rustc-cfg=rx_const_struct");
     }

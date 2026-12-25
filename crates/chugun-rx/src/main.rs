@@ -2,6 +2,8 @@
 
 extern crate rustc_abi;
 extern crate rustc_ast;
+#[cfg(rx_attr_ir)]
+extern crate rustc_attr_ir;
 extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_interface;
@@ -29,6 +31,10 @@ use std::process::{Command, ExitCode};
 use chugun_facts::codec::{decode, encode};
 use chugun_facts::model::{Facts, Header, InputRow, NONE, Names, UnitKind, sections};
 use rustc_driver::Compilation;
+#[cfg(rx_entrypoint)]
+use rustc_driver::compiler_entrypoint;
+#[cfg(not(rx_entrypoint))]
+use rustc_driver::run_compiler as compiler_entrypoint;
 use rustc_hir::def_id::LOCAL_CRATE;
 use rustc_interface::interface::Compiler;
 use rustc_middle::ty::TyCtxt;
@@ -375,6 +381,6 @@ fn main() -> ExitCode {
         args: rest,
     };
     rustc_driver::catch_with_exit_code(|| {
-        rustc_driver::run_compiler(&driver_args, &mut rx);
+        compiler_entrypoint(&driver_args, &mut rx);
     })
 }

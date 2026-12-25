@@ -13,7 +13,7 @@
 
 - `crates/chugun-rx` is its own Cargo workspace. The root workspace excludes it, because the driver needs `rustc-dev` and `RUSTC_BOOTSTRAP=1`.
 - `crates/chugun-rx/.cargo/config.toml` sets `RUSTC_BOOTSTRAP=1`. Cargo reads it when the working directory is inside `crates/chugun-rx`. The variable never reaches a crate of the user.
-- One source builds on `1.100.1` and on `nightly-2026-09-02`. Install `rustc-dev` for each toolchain. `build.rs` reads `rustc-src` when it exists, to select two API shapes.
+- One source builds on `1.101.0` and on `nightly-2026-09-02`. Install `rustc-dev` for each toolchain. `build.rs` reads `rustc-src` when it exists, to select two API shapes.
 - A driver links the compiler libraries of the toolchain that built it. `build.rs` sets the rpath. A call for another toolchain runs that rustc unchanged and writes no facts.
 - `chugun` finds the driver in `CHUGUN_RX`, or as `chugun-rx` beside the `chugun` executable.
 

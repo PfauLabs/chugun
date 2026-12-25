@@ -41,7 +41,7 @@ impl Source for Vec<u8> {
     }
 
     fn len(&self) -> io::Result<u64> {
-        Ok(self.as_slice().len() as u64)
+        Ok(Vec::len(self) as u64)
     }
 }
 

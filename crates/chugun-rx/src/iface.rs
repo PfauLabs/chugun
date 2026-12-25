@@ -1,5 +1,9 @@
 use chugun_facts::model::{DefKind, IfaceField, IfaceItem, NONE, Names, iface_flags};
+#[cfg(rx_attr_ir)]
+use rustc_attr_ir::find_attr;
 use rustc_hir::def_id::DefId;
+#[cfg(not(rx_attr_ir))]
+use rustc_hir::find_attr;
 use rustc_middle::ty::{self, TyCtxt};
 
 use crate::keys::{def_key, kind_of, type_text, vis_of};
@@ -17,7 +21,7 @@ fn fields(tcx: TyCtxt<'_>, names: &mut Names, variant: &ty::VariantDef) -> Vec<I
 
 fn flags(tcx: TyCtxt<'_>, did: DefId, kind: DefKind) -> u8 {
     let mut out = 0;
-    if rustc_hir::find_attr!(tcx, did, MustUse { .. }) {
+    if find_attr!(tcx, did, MustUse { .. }) {
         out |= iface_flags::MUST_USE;
     }
     if tcx.lookup_deprecation(did).is_some() {

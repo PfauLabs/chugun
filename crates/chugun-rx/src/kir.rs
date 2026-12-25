@@ -89,7 +89,7 @@ fn layout_row<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, names: &mut Names) -> Optio
     Some(LayoutRow {
         ty: names.intern(&type_text(ty)),
         size: layout.size.bytes(),
-        align: layout.align.abi.bytes(),
+        align: layout.align.bytes(),
         abi: abi_of(&layout),
     })
 }
