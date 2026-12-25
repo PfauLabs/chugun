@@ -8,7 +8,7 @@ All notable changes to `chugun` are documented here. The format follows
 
 ### Fixed
 
-- `cargo clippy` failed with `error finding Clippy's configuration file` on Linux on x86-64 with glibc older than 2.36, such as Ubuntu 22.04.
+- On Linux on x86-64 with glibc older than 2.36, such as Ubuntu 22.04, `cargo clippy` failed with `error finding Clippy's configuration file`, and a build with `sqlx::migrate!` failed with `error canonicalizing migration directory`.
 - `cargo clippy` ran twice, and without a cache, for a crate that uses the query macros of sqlx.
 - On Windows, a crate that uses `rustversion` 1.0.23 was not cached.
 
