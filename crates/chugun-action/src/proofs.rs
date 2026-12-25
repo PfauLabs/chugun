@@ -429,6 +429,32 @@ mod swap {
 }
 
 #[cfg(test)]
+mod delivery {
+    use std::fs::{self, File};
+    use std::time::SystemTime;
+
+    use crate::hit::touch;
+
+    /// Cargo writes a stamp after a hit. A delivered file with a later time is new for Cargo.
+    #[test]
+    fn a_delivered_file_is_never_newer_than_a_file_written_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (output, stamp) = (dir.path().join("output"), dir.path().join("stamp"));
+        File::create(&output)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let time = |path| fs::metadata(path).unwrap().modified().unwrap();
+        for _ in 0..200 {
+            touch(&output).unwrap();
+            fs::write(&stamp, "").unwrap();
+            assert!(time(&output) <= time(&stamp));
+        }
+        assert!(time(&output) > SystemTime::UNIX_EPOCH);
+    }
+}
+
+#[cfg(test)]
 mod stamps {
     use std::fs;
 

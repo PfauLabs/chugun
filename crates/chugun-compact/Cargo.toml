@@ -15,6 +15,9 @@ chugun-store.workspace = true
 chugun-sweep.workspace = true
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+chugun-seccomp.workspace = true
+
 [dev-dependencies]
 tempfile = "3"
 

@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File, Permissions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path};
-use std::time::SystemTime;
+
+use rustix::fs::{Timespec, Timestamps, UTIME_NOW, futimens};
 
 use crate::digest::{Digest, K1, K2};
 use crate::error::{AtStage, Context, Error, Result, Stage};
@@ -208,10 +209,23 @@ fn mark_executable(dest: &Path) -> Result<()> {
 }
 
 /// Build tools compare mtimes of outputs with their own stamps, so a delivered file gets the current time.
-/// An open for writing would unpack a file that the file system keeps compressed.
-fn touch(dest: &Path) -> Result<()> {
+/// The stamps of Cargo come from the clock of the file system, which on Linux is some milliseconds
+/// behind the clock of the system. So the kernel sets this time too: with a later one, Cargo builds
+/// the units that use the file again. An open for writing would unpack a file that the file system
+/// keeps compressed.
+pub(crate) fn touch(dest: &Path) -> Result<()> {
     let file = File::open(dest).context(dest.display())?;
-    file.set_modified(SystemTime::now()).context(dest.display())
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: UTIME_NOW,
+    };
+    let times = Timestamps {
+        last_access: now,
+        last_modification: now,
+    };
+    futimens(&file, &times)
+        .map_err(io::Error::from)
+        .context(dest.display())
 }
 
 fn replay(

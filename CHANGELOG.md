@@ -13,11 +13,13 @@ All notable changes to `chugun` are documented here. The format follows
 - On Linux with glibc, chugun watches what a proc macro reads, as on macOS. A macro needs no list entry any more.
 - Archives for Linux on x86-64 and arm64, for glibc 2.28 and later, and a Homebrew formula that installs them.
 - `chugun test` can keep test results on Linux, on x86-64 and arm64, with `CHUGUN_TEST_PUBLISH=1`.
+- On btrfs, chugun compresses the store and the target directories with zstd, as it does on macOS with APFS. It needs no root and no mount option.
 - On Linux file systems without clones, such as ext4, chugun compresses its store.
 - On Linux, an edited crate in a new worktree starts from the incremental state of another worktree, also on a file system without clones.
 
 ### Fixed
 
+- On Linux, a second `cargo build` after hits could build some crates again, because a delivered file had a time some milliseconds too late.
 - When `RUSTC` named the proxy of rustup or a script, and the compiler behind it changed, a build got the results of the old compiler.
 - A macro that reads a variable or a file got an old result when `RUSTC` named the proxy of rustup. The watch stayed in the proxy and did not see the macro.
 - Executables are cached with older toolchains, such as 1.90. rustc keeps the temporary files of a link in another directory there.

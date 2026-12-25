@@ -2,44 +2,40 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+
+use chugun_store::Footprint;
 
 const BUFFER: usize = 1 << 20;
 
 /// A smaller file saves less than its handling costs.
 const WORTH: u64 = 16 << 10;
 
-const COMPRESSED: u32 = 0x20;
-
 #[cfg(target_os = "macos")]
-fn flags(meta: &fs::Metadata) -> u32 {
+fn has_flag(meta: &fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt as _;
-    meta.st_flags()
+    meta.st_flags() != 0
 }
 
 #[cfg(not(target_os = "macos"))]
-fn flags(_meta: &fs::Metadata) -> u32 {
-    0
-}
-
-/// True for a compressed file with no other flag, so that a clone of it can be changed.
-#[must_use]
-pub fn is_compressed(meta: &fs::Metadata) -> bool {
-    flags(meta) == COMPRESSED
+fn has_flag(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 /// True for a plain file that a compressed copy could replace. A file with a flag, such as the
 /// one that locks it, stays as it is.
 #[must_use]
-pub fn is_loose(meta: &fs::Metadata) -> bool {
-    meta.is_file() && meta.len() >= WORTH && flags(meta) == 0
+pub fn is_loose(path: &Path, meta: &fs::Metadata) -> bool {
+    meta.is_file()
+        && meta.len() >= WORTH
+        && !has_flag(meta)
+        && !Footprint::of(path, meta).compressed
 }
 
-/// The bytes that the file takes on the disk, without regard to clones.
-#[must_use]
-pub fn space(meta: &fs::Metadata) -> u64 {
-    meta.blocks() * 512
+/// # Errors
+/// Returns an error when the file cannot be examined.
+pub fn footprint(path: &Path) -> io::Result<Footprint> {
+    Ok(Footprint::of(path, &fs::symlink_metadata(path)?))
 }
 
 /// # Errors

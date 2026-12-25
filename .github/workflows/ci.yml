@@ -89,6 +89,17 @@ jobs:
       - name: Tests
         run: cargo nextest run --workspace --locked --no-fail-fast
 
+      # The runner has ext4, which cannot compress a file.
+      - name: Tests on btrfs
+        run: |
+          truncate -s 8G "$RUNNER_TEMP/btrfs"
+          mkfs.btrfs -q "$RUNNER_TEMP/btrfs"
+          sudo mkdir /mnt/btrfs
+          sudo mount -o loop "$RUNNER_TEMP/btrfs" /mnt/btrfs
+          sudo chown "$USER" /mnt/btrfs
+          TMPDIR=/mnt/btrfs CHUGUN_TEST_COMPRESSION=1 cargo nextest run --locked --no-fail-fast \
+            -p chugun -p chugun-action -p chugun-compact -p chugun-gc -p chugun-store
+
   macos:
     name: tests on macOS
     needs: changes

@@ -14,7 +14,7 @@ use chugun_action::record::{ActionCache, Record};
 use chugun_action::services::store_root;
 use chugun_action::snapshot::Fingerprint;
 use chugun_action::worktree::{Manifest, Manifests};
-use chugun_store::{ContentKey, Packed, Store, Verify, clone_file, has_clones};
+use chugun_store::{ContentKey, Footprint, Packed, Store, Verify, has_clones, share_file};
 use chugun_sweep::{ProfileLock, lock_profile};
 
 use crate::disk;
@@ -33,9 +33,9 @@ const NAMED: usize = 10;
 const HELP: &str = "\
 Usage: chugun compact
 
-Compresses the store and, on macOS, the target directories that chugun knows. Each program still
-reads the plain bytes, and Cargo builds nothing again. On Linux it compresses the store when the
-file system has no clones, such as ext4. chugun does this by itself after builds, unless
+Compresses the store and the target directories that chugun knows, on APFS and on btrfs. Each
+program still reads the plain bytes, and Cargo builds nothing again. On a file system without
+clones, such as ext4, it compresses only the store. chugun does this by itself after builds, unless
 ~/.config/chugun/config.toml has `compress = false`.
 ";
 
@@ -145,6 +145,19 @@ pub fn run_again(root: &Path, profiles: &BTreeSet<PathBuf>) -> Result<Report> {
     work(root, Some(profiles))
 }
 
+/// True when the file system of `dir` can compress a file that each program still reads as before.
+///
+/// # Errors
+/// Returns an error when a file cannot be written to `dir`.
+pub fn can_compress(dir: &Path) -> io::Result<bool> {
+    let stage = Stage::new(dir)?;
+    let sample = stage.free();
+    fs::write(&sample, vec![0u8; 1 << 20])?;
+    // The mount options and the attributes of the directory also decide.
+    let copies = stage.press(&[&sample])?;
+    Ok(matches!(&copies[..], [Ok(Some(_))]))
+}
+
 fn work(root: &Path, only: Option<&BTreeSet<PathBuf>>) -> Result<Report> {
     let mut report = Report::default();
     let coord = Coord::open(root)?;
@@ -152,7 +165,8 @@ fn work(root: &Path, only: Option<&BTreeSet<PathBuf>>) -> Result<Report> {
         return Ok(report);
     };
     let store = Store::open(root, Verify::Off)?;
-    if !cfg!(target_os = "macos") {
+    let staging = staging(&store);
+    if !can_compress(&staging).context(staging.display())? {
         pack_store(&store, &coord, &mut report)?;
         return Ok(report);
     }
@@ -188,7 +202,7 @@ fn press_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> 
     for key in store.keys()? {
         let path = store.object_path(&key);
         let meta = report.keep(&path, fs::symlink_metadata(&path));
-        if meta.is_some_and(|meta| disk::is_loose(&meta)) {
+        if meta.is_some_and(|meta| disk::is_loose(&path, &meta)) {
             loose.push(Loose {
                 path,
                 other_names: Vec::new(),
@@ -208,9 +222,9 @@ fn press_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> 
     Ok(())
 }
 
-/// Linux has no compression that each program reads through. Where the file system has no clones, an
-/// object shares its space with no file, so the store keeps it packed. With clones, a packed object
-/// would take space that a plain one does not.
+/// For a file system without compression, such as ext4. Without clones, an object shares its space
+/// with no file, so the store keeps it packed. With clones, a packed object would take space that a
+/// plain one does not.
 fn pack_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> {
     let staging = staging(store);
     if has_clones(&staging).context(staging.display())? {
@@ -219,7 +233,7 @@ fn pack_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> {
     for key in store.keys()? {
         let path = store.object_path(&key);
         let meta = report.keep(&path, fs::symlink_metadata(&path));
-        if !meta.is_some_and(|meta| disk::is_loose(&meta)) {
+        if !meta.is_some_and(|meta| disk::is_loose(&path, &meta)) {
             continue;
         }
         // The collector deletes no object while the lock is held.
@@ -329,7 +343,7 @@ impl Profile<'_> {
 }
 
 fn is_loose(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|meta| disk::is_loose(&meta))
+    fs::metadata(path).is_ok_and(|meta| disk::is_loose(path, &meta))
 }
 
 /// A clone of the first compressed file among `sources` that has the bytes of `file`. It takes
@@ -347,9 +361,9 @@ fn clone_of<'f, 's>(
         };
         let clone = stage.free();
         // The collector can delete the source after this look at it.
-        if disk::is_compressed(&from)
+        if Footprint::of(source, &from).compressed
             && from.len() == length
-            && present(clone_file(source, &clone))?.is_some()
+            && present(share_file(source, &clone))? == Some(true)
             && let Some(copy) = Ready::check(file, clone, before)?
         {
             return Ok(Some(copy));

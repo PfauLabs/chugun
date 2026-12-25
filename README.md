@@ -105,7 +105,7 @@ The locks and the garbage collector are modelled in TLA+. [`docs/VERIFICATION.md
 
 ## Keeping the disk small
 
-After a build, at most once an hour, chugun starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS. It compresses your `target/` directories too, and programs read those files like any others. On the four projects I tried, that made them 2.4 to 2.9 times smaller. `chugun compact` does the same work right away.
+After a build, at most once an hour, chugun starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS or btrfs. It compresses your `target/` directories too, and programs read those files like any others. On the four projects I tried, that made them 2.4 to 2.9 times smaller. `chugun compact` does the same work right away.
 
 To change the defaults, create `~/.config/chugun/config.toml`:
 
@@ -120,7 +120,7 @@ compress = true   # false turns compression off
 
 ## Limits
 
-chugun is young and mostly used on macOS. On Linux it needs glibc to watch macros and to cache executables. It doesn't compress `target/` there, and on ext4, which has no clones, every worktree takes its full space. Only the store gets compressed. Windows isn't supported.
+chugun is young and mostly used on macOS. On Linux it needs glibc to watch macros and to cache executables. It compresses `target/` there only on btrfs. ext4 has no clones and no compression, so every worktree takes its full space and only the store shrinks. [`docs/COMPACT.md`](docs/COMPACT.md) shows how to keep your worktrees on btrfs inside a file. Windows isn't supported.
 
 The cache is local. To share builds between machines or with CI, use sccache.
 

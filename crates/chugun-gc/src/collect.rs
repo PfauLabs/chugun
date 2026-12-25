@@ -178,8 +178,8 @@ impl Run {
             .keys()?
             .into_iter()
             .filter_map(|key| {
-                let meta = self.store.metadata(&key)?;
-                Some((key, Size::of(&meta).physical))
+                let (path, meta) = self.store.metadata(&key)?;
+                Some((key, Size::of(&path, &meta).physical))
             })
             .collect())
     }
@@ -310,11 +310,12 @@ impl Run {
             for (path, meta) in aged(&self.store.root().join(dir), now, FACT)? {
                 // The name starts with the digest of the library.
                 let library = path.file_prefix().unwrap_or_default().to_string_lossy();
+                let size = Size::of(&path, &meta);
                 if meta.is_file()
                     && !(dir == "lineage" && delivered.contains(&*library))
-                    && fs::remove_file(path).is_ok()
+                    && fs::remove_file(&path).is_ok()
                 {
-                    self.report.stale.add(Size::of(&meta));
+                    self.report.stale.add(size);
                 }
             }
         }
@@ -349,19 +350,16 @@ impl Run {
                 continue;
             }
             // The blob is already gone.
-            let Some(meta) = self.store.metadata(key) else {
+            let Some((path, meta)) = self.store.metadata(key) else {
                 continue;
             };
+            let size = Size::of(&path, &meta);
             if self.report.apply {
                 self.store.remove(key)?;
             }
             self.say(format_args!("delblob {}", key.to_hex()));
             let kind = kinds.remove(key).unwrap_or(Kind::Orphan);
-            self.report
-                .reclaimed
-                .entry(kind)
-                .or_default()
-                .add(Size::of(&meta));
+            self.report.reclaimed.entry(kind).or_default().add(size);
         }
         Ok(())
     }
@@ -477,7 +475,7 @@ fn clean_stale(root: &Path, now: SystemTime, report: &mut Report) -> Result<()> 
                 let size = size::tree(&path).context(path.display())?;
                 (size, fs::remove_dir_all(&path))
             } else {
-                (Size::of(&meta), fs::remove_file(&path))
+                (Size::of(&path, &meta), fs::remove_file(&path))
             };
             if gone.is_ok() {
                 report.stale.add(size);

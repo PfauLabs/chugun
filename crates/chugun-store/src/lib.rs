@@ -1,11 +1,13 @@
 mod clone;
 mod error;
+mod footprint;
 mod key;
 mod pack;
 mod store;
 
-pub use clone::{clone_file, has_clones};
+pub use clone::{clone_file, has_clones, share_file};
 pub use error::StoreError;
+pub use footprint::Footprint;
 pub(crate) use key::Algorithm;
 pub use key::{ContentKey, ParseKeyError, hex, shard};
 pub use store::{Packed, Staged, Store, Verify};

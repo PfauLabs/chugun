@@ -1,6 +1,6 @@
 [package]
 name = "chugun-seccomp"
-description = "Seccomp supervisor of the Linux test fence, the only crate with unsafe code"
+description = "Raw system calls of chugun on Linux: the seccomp supervisor of the test fence and the compression by btrfs. The only crate with unsafe code"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

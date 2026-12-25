@@ -60,7 +60,7 @@ impl<'a> Ready<'a> {
     /// # Errors
     /// Returns an error when one of them cannot be examined.
     pub fn space(&self) -> io::Result<(u64, u64)> {
-        let space = |path: &Path| Ok::<_, io::Error>(disk::space(&fs::metadata(path)?));
+        let space = |path: &Path| disk::footprint(path).map(|found| found.bytes);
         Ok((space(&self.file.path)?, space(&self.copy)?))
     }
 

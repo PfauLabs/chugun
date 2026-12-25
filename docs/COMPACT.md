@@ -1,6 +1,6 @@
 # Compression
 
-`chugun compact` compresses the store and the target directories that chugun knows, in place, with the compression of APFS. The size of a file, its bytes, its mode and its modification time stay the same. An access control list on a file is lost. A build and each program read the plain bytes. This document describes macOS, and the section "Linux" describes the difference.
+`chugun compact` compresses the store and the target directories that chugun knows, in place, with the compression of APFS or btrfs. The size of a file, its bytes, its mode and its modification time stay the same. An access control list on a file is lost. A build and each program read the plain bytes. This document describes macOS. The sections "btrfs" and "Linux without compression" describe the differences.
 
 A clone of a compressed file shares its space, so a hit from a compressed object gives a compressed file and takes no space of its own.
 
@@ -41,13 +41,36 @@ An open for writing makes APFS store the plain bytes again. For this reason a hi
 
 The change time of a replaced file is new, so chugun reads the file once more to get its digest.
 
-## Linux
+## btrfs
 
-No common file system of Linux compresses one file on request in a way that chugun can check. So chugun compresses only its store, and the target directories stay as they are.
+On Linux, btrfs does the same with zstd. All rules above hold there, with these differences:
 
-- `chugun compact` first makes a clone of a small file in the store. Where that works, as on btrfs, an object shares its space with the target directories, and the store stays plain.
+- In place of `ditto`, chugun asks btrfs to write the clone again with zstd (`BTRFS_IOC_DEFRAG_RANGE`). This needs no root and no mount option. Unlike the option `compress` of a mount or an attribute of the file, it also compresses a file whose start looks random.
+- A file counts as compressed when btrfs says so for one of its extents (`FIEMAP`). A volume with `compress` can hold some files compressed already, and those stay.
+- chugun first compresses a small file in the store. Where that has no effect, as on a volume or in a directory with `nodatacow`, nothing is compressed.
+- `du` shows the plain size of a compressed file, and only root can ask for the real one. chugun takes the distance to the next extent of the file as the size of an extent. So its numbers, and the usage that it compares with `cap_gb`, can be too high but never too low.
+- Two subvolumes count as two volumes.
+
+ripgrep in two worktrees with all tests took 2342 MB with Cargo, 1187 MB with chugun, and 375 MB after `chugun compact`.
+
+## Linux without compression
+
+ext4 and XFS cannot compress a file that programs then read as before. There, the target directories stay as they are.
+
+- `chugun compact` makes a clone of a small file in the store. Where that works, as on XFS, an object shares its space with the target directories, and the store stays plain.
 - Elsewhere, as on ext4, each object is a copy of its own. chugun packs each object of at least 16 KiB with LZ4. A hit unpacks it.
 - A packed object is at `<store>/packed/sha256/<2 hex>/<62 hex>`. It holds the length of the plain bytes, an LZ4 frame with a checksum, and a fixed end. So chugun finds a file that is cut or damaged. The compile then runs plain.
 - chugun unpacks the new file and compares the digest with the key before the file gets its name. Only then the plain object goes. A killed run leaves an object with one file or with both, and each reader looks for the plain one first.
 - The work on one object holds the shared store lock, so the collector cannot delete the object in between.
 - An older chugun does not find a packed object. For it, the record is a miss.
+
+To get clones and compression on a machine with ext4, put the worktrees and the store on a btrfs volume. A file can hold one:
+
+```sh
+truncate -s 200G ~/work.btrfs    # takes only the space that is in use
+mkfs.btrfs ~/work.btrfs
+sudo mkdir -p /mnt/work
+sudo mount -o loop,noatime ~/work.btrfs /mnt/work
+sudo chown "$USER" /mnt/work
+export CHUGUN_STORE=/mnt/work/chugun
+```

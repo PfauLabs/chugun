@@ -68,6 +68,7 @@ dependencies = [
 name = "chugun-store"
 version = "0.2.1"
 dependencies = [
+ "fiemap",
  "lz4_flex",
  "reflink-copy",
  "rustix",
@@ -112,6 +113,15 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fiemap"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5df22ec34db45457baae5bc0f70f622adbf7aa2408e102fc94409ac47586e7bd"
+dependencies = [
+ "bitflags",
 ]
 
 [[package]]

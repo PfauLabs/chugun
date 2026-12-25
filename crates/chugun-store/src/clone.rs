@@ -21,7 +21,7 @@ pub fn clone_file(src: &Path, dst: &Path) -> io::Result<()> {
 ///
 /// # Errors
 /// Returns each other error of the clone.
-pub(crate) fn share_file(src: &Path, dst: &Path) -> io::Result<bool> {
+pub fn share_file(src: &Path, dst: &Path) -> io::Result<bool> {
     let refused = |e: &io::Error| {
         [Errno::OPNOTSUPP, Errno::NOTTY, Errno::XDEV, Errno::INVAL]
             .iter()

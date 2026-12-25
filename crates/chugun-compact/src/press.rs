@@ -1,16 +1,15 @@
-//! Compressed copies of files, made by `ditto` of macOS.
+//! Compressed copies of files, made by `ditto` of macOS or by btrfs.
 
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chugun_store::clone_file;
 
 use crate::disk;
 
-const DITTO: &str = "/usr/bin/ditto";
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// A private directory in the store. It goes away with the value, and the collector removes the
@@ -46,31 +45,62 @@ impl Stage {
         let (plain, pressed) = (self.dir.join("plain"), self.dir.join("pressed"));
         let mut cloned = Vec::new();
         for (i, file) in files.iter().enumerate() {
-            // `ditto` would fail for all files when it cannot read one.
+            // One file that cannot be read must not stop the others.
             let readable = File::open(file).map(drop);
             cloned.push(readable.and_then(|()| clone_file(file, &plain.join(i.to_string()))));
         }
-        // Without `--noclone`, ditto clones the plain file and compresses nothing.
-        let status = Command::new(DITTO)
-            .args(["--noclone", "--hfsCompression"])
-            .args([&plain, &pressed])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?;
-        if !status.success() {
-            return Err(io::Error::other(format!("ditto: {status}")));
-        }
-        let copy = |i: usize| {
-            let (before, after) = (plain.join(i.to_string()), pressed.join(i.to_string()));
-            let space = |path: &Path| fs::metadata(path).map(|meta| disk::space(&meta));
-            Ok((space(&after)? < space(&before)?).then_some(after))
+        squeeze(&plain, &pressed)?;
+        let copy = |(i, file): (usize, &&Path)| {
+            let after = pressed.join(i.to_string());
+            let (from, to) = (disk::footprint(file)?, disk::footprint(&after)?);
+            Ok((to.compressed && to.bytes <= from.bytes).then_some(after))
         };
-        let copies = cloned.into_iter().enumerate();
+        let copies = cloned.into_iter().zip(files.iter().enumerate());
         Ok(copies
-            .map(|(i, done)| done.and_then(|()| copy(i)))
+            .map(|(done, file)| done.and_then(|()| copy(file)))
             .collect())
     }
+}
+
+/// Fills `pressed` with a compressed copy of each file in `plain`.
+#[cfg(target_os = "macos")]
+fn squeeze(plain: &Path, pressed: &Path) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+
+    // Without `--noclone`, ditto clones the plain file and compresses nothing.
+    let status = Command::new("/usr/bin/ditto")
+        .args(["--noclone", "--hfsCompression"])
+        .args([plain, pressed])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!("ditto: {status}")));
+    }
+    Ok(())
+}
+
+/// Moves the files of `plain` to `pressed` after btrfs wrote each one again. A clone gets extents
+/// of its own that way, so the first file stays as it is.
+#[cfg(not(target_os = "macos"))]
+fn squeeze(plain: &Path, pressed: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut started = Vec::new();
+    for entry in fs::read_dir(plain)? {
+        let path = entry?.path();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let file = File::options().read(true).write(true).open(&path)?;
+        if chugun_seccomp::compress(&file)? {
+            started.push(file);
+        }
+    }
+    // An extent has its place on the disk only after the data is there.
+    for file in started {
+        rustix::fs::fsync(&file)?;
+    }
+    fs::rename(plain, pressed)
 }
 
 impl Drop for Stage {
@@ -80,7 +110,7 @@ impl Drop for Stage {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -90,6 +120,9 @@ mod tests {
         let path = |name: &str| dir.path().join(name);
         fs::write(path("large"), vec![7u8; 1 << 20]).unwrap();
         fs::write(path("empty"), "").unwrap();
+        if !crate::can_compress(dir.path()).unwrap() {
+            return;
+        }
         let stage = Stage::new(dir.path()).unwrap();
         let files = [path("gone"), path("large"), path("empty")];
         let files: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
@@ -99,5 +132,8 @@ mod tests {
         };
         assert_eq!(gone.kind(), io::ErrorKind::NotFound);
         assert!(disk::same_bytes(&path("large"), large).unwrap());
+        let found = disk::footprint(large).unwrap();
+        assert!(found.compressed && found.bytes < 1 << 19, "{found:?}");
+        assert!(!disk::footprint(&path("large")).unwrap().compressed);
     }
 }

@@ -10,8 +10,8 @@ Guidance for coding agents working in `chugun` (`PfauLabs/chugun`).
 - `crates/chugun-action` is the compiler-agnostic action cache: records, reads, hit delivery, leases and the coordinator. `crates/chugun-store` is the content-addressed blob store.
 - `crates/chugun-watch` observes what proc macros read inside rustc, with a C library for each system that chugun puts into the process.
 - `crates/chugun-gc` collects the store, also by itself after a build. `crates/chugun-sweep` removes superseded units from target directories.
-- `crates/chugun-compact` compresses the store and the target directories in place on macOS.
-- `crates/chugun-test`, `chugun-fence` and `chugun-seccomp` run and cache tests. `crates/chugun-spec` starts speculative pre-runs.
+- `crates/chugun-compact` compresses the store and the target directories in place on APFS and btrfs, and packs the store elsewhere.
+- `crates/chugun-test`, `chugun-fence` and `chugun-seccomp` run and cache tests. `chugun-seccomp` holds all `unsafe` code. `crates/chugun-spec` starts speculative pre-runs.
 - `crates/chugun-facts` and `crates/chugun-rx` answer `chugun q`. `chugun-rx` is its own Cargo workspace, because it needs `rustc-dev`.
 - `docs/WRAPPER.md` is the entry point to the design. `docs/VERIFICATION.md` lists each critical property and its evidence.
 

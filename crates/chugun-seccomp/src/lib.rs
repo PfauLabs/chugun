@@ -1,8 +1,14 @@
 //! The seccomp filters of chugun on Linux: the supervisor of the test fence with its path rules,
 //! and a guard that stops a fork. This crate holds the `unsafe` code of both: the filter, the
-//! listener calls and the descriptor passing need raw system calls. Each `unsafe` block has a
-//! `// SAFETY:` comment.
+//! listener calls and the descriptor passing need raw system calls. It also holds the one other raw
+//! call of chugun, the compression of a file by btrfs. Each `unsafe` block has a `// SAFETY:`
+//! comment.
 
+#[cfg(target_os = "linux")]
+mod btrfs;
+#[cfg(not(target_os = "linux"))]
+#[path = "no_btrfs.rs"]
+mod btrfs;
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -26,6 +32,7 @@ mod rules;
 ))]
 mod supervisor;
 
+pub use btrfs::compress;
 pub use forks::{can_deny_forks, deny_forks};
 pub use rules::{EXIST_LITERALS, READ_LITERALS, READ_TREES, Rules, WRITE_LITERALS};
 #[cfg(all(

@@ -1,16 +1,17 @@
-#![cfg(target_os = "macos")]
+//! On macOS the temporary directory is on APFS. On Linux these tests need `TMPDIR` on btrfs. With
+//! `CHUGUN_TEST_COMPRESSION=1`, a file system without compression is a failure.
 
 mod app;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, Permissions};
-use std::os::macos::fs::MetadataExt as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
-const COMPRESSED: u32 = 0x20;
+use chugun_store::Footprint;
+
 const WORTH: u64 = 16 << 10;
 
 struct Fixture {
@@ -28,13 +29,19 @@ struct Seen {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    /// `None` when the file system cannot compress.
+    fn new() -> Option<Self> {
         let dir = tempfile::tempdir().unwrap();
+        if !chugun_compact::can_compress(dir.path()).unwrap() {
+            let needed = std::env::var_os("CHUGUN_TEST_COMPRESSION").is_some();
+            assert!(!needed && cfg!(target_os = "linux"), "no compression");
+            return None;
+        }
         let fixture = Self { dir };
         for tree in ["one", "two", "three"] {
             app::write(&fixture.path(tree));
         }
-        fixture
+        Some(fixture)
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -121,7 +128,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn is_compressed(path: &Path) -> bool {
-    fs::metadata(path).unwrap().st_flags() & COMPRESSED != 0
+    Footprint::of(path, &fs::metadata(path).unwrap()).compressed
 }
 
 fn large(dir: &Path) -> Vec<PathBuf> {
@@ -133,7 +140,7 @@ fn large(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn compression_changes_nothing_that_cargo_or_a_program_sees() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     f.build("one");
     f.build("two");
     let objects = f.path("store").join("objects");
@@ -198,7 +205,7 @@ fn compression_changes_nothing_that_cargo_or_a_program_sees() {
 
 #[test]
 fn a_directory_that_cargo_uses_stays_as_it_is() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     f.build("one");
     let debug = f.path("one/target/debug");
     let lock = File::open(debug.join(".cargo-build-lock")).unwrap();
@@ -213,7 +220,7 @@ fn a_directory_that_cargo_uses_stays_as_it_is() {
 
 #[test]
 fn a_file_with_a_name_elsewhere_and_a_foreign_file_stay_as_they_are() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     f.build("one");
     let foreign = f.path("one/target/debug/live.sqlite");
     let own = f.path("one/target/my-data.bin");
@@ -233,7 +240,7 @@ fn a_file_with_a_name_elsewhere_and_a_foreign_file_stay_as_they_are() {
 
 #[test]
 fn the_background_run_compresses_unless_the_user_stops_it() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     f.build("one");
     let run = || {
         let chugun = env!("CARGO_BIN_EXE_chugun");
@@ -254,7 +261,7 @@ fn the_background_run_compresses_unless_the_user_stops_it() {
 
 #[test]
 fn an_out_dir_stays_as_it_is_and_cargo_builds_nothing_again() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     let write = |name: &str, text: &str| {
         let path = f.path("one").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -300,7 +307,7 @@ fn an_out_dir_stays_as_it_is_and_cargo_builds_nothing_again() {
 
 #[test]
 fn what_cannot_be_read_or_replaced_stops_no_other_file() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     f.build("one");
     f.build("two");
     // Other bytes, so that the store has no copy.
@@ -309,9 +316,11 @@ fn what_cannot_be_read_or_replaced_stops_no_other_file() {
         fs::write(path, vec![1u8; 1 << 20]).unwrap();
     }
     fs::set_permissions(&closed, Permissions::from_mode(0o200)).unwrap();
+    // Only root can lock a file on Linux.
+    let can_lock = cfg!(target_os = "macos");
     let chflags = |flag: &str| {
-        let status = Command::new("chflags").arg(flag).arg(&locked).status();
-        assert!(status.unwrap().success());
+        let status = || Command::new("chflags").arg(flag).arg(&locked).status();
+        assert!(!can_lock || status().unwrap().success());
     };
     chflags("uchg");
     let mut chugun = f.command(env!("CARGO_BIN_EXE_chugun"));
@@ -330,7 +339,7 @@ fn what_cannot_be_read_or_replaced_stops_no_other_file() {
             assert!(is_compressed(path), "{}", path.display());
         }
     }
-    assert!(!is_compressed(&closed) && !is_compressed(&locked));
+    assert!(!is_compressed(&closed) && is_compressed(&locked) != can_lock);
     chflags("nouchg");
     let staging = fs::read_dir(f.path("store/staging")).unwrap();
     assert_eq!(staging.count(), 0);
@@ -338,7 +347,7 @@ fn what_cannot_be_read_or_replaced_stops_no_other_file() {
 
 #[test]
 fn a_target_directory_that_the_user_deletes_does_not_come_back() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     let (target, debug) = (f.path("one/target"), f.path("one/target/debug"));
     let names = || -> Vec<PathBuf> {
         let entries = fs::read_dir(&debug).unwrap();
@@ -363,7 +372,7 @@ fn a_target_directory_that_the_user_deletes_does_not_come_back() {
 
 #[test]
 fn a_file_waits_for_the_object_that_it_shares_its_space_with() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     f.build("one");
     let objects = files(&f.path("store/objects"));
     let stored: Vec<Vec<u8>> = objects.iter().map(|o| fs::read(o).unwrap()).collect();
@@ -387,7 +396,7 @@ fn a_file_waits_for_the_object_that_it_shares_its_space_with() {
 
 #[test]
 fn a_compressed_worktree_gives_its_incremental_state_to_another_one() {
-    let f = Fixture::new();
+    let Some(f) = Fixture::new() else { return };
     // rustc takes the state of another worktree only with an unstable flag.
     let build = |tree: &str| {
         let mut cargo = f.command("cargo");

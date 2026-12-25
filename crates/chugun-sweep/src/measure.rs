@@ -4,6 +4,8 @@ use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use chugun_store::Footprint;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) struct Size {
     pub(crate) apparent: u64,
@@ -80,7 +82,7 @@ pub(crate) fn measure(
         let category = classify(rel, meta.permissions().mode(), executable);
         out.entry(category).or_default().add(Size {
             apparent: meta.len(),
-            physical: meta.blocks() * 512,
+            physical: Footprint::of(&path, &meta).bytes,
         });
     }
     Ok(out)

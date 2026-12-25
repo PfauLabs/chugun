@@ -4,8 +4,10 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// Apparent bytes are the file length. Physical bytes are the allocated blocks. A clone that
-/// shares extents with a blob counts in full in its own tree, as `du` does.
+use chugun_store::Footprint;
+
+/// Apparent bytes are the file length. Physical bytes are what the file takes on the disk. A clone
+/// that shares extents with a blob counts in full in its own tree, as `du` does.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) struct Size {
     pub apparent: u64,
@@ -14,10 +16,10 @@ pub(crate) struct Size {
 
 impl Size {
     #[must_use]
-    pub fn of(meta: &fs::Metadata) -> Self {
+    pub fn of(path: &Path, meta: &fs::Metadata) -> Self {
         Self {
             apparent: meta.len(),
-            physical: meta.blocks() * 512,
+            physical: Footprint::of(path, meta).bytes,
         }
     }
 
@@ -49,7 +51,7 @@ pub fn tree(dir: &Path) -> io::Result<Size> {
             if meta.is_dir() {
                 stack.push(entry.path());
             } else if meta.nlink() < 2 || seen.insert((meta.dev(), meta.ino())) {
-                total.add(Size::of(&meta));
+                total.add(Size::of(&entry.path(), &meta));
             }
         }
     }

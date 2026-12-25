@@ -74,9 +74,9 @@ impl Contents {
         let mut found = Vec::new();
         for (meta, mut names) in inodes.into_values() {
             let complete = u64::try_from(names.len()).is_ok_and(|n| n == meta.nlink());
-            if disk::is_loose(meta)
-                && complete
+            if complete
                 && let Some(path) = names.pop_first()
+                && disk::is_loose(path, meta)
             {
                 found.push(Loose {
                     path: path.clone(),
@@ -89,7 +89,8 @@ impl Contents {
 
     /// The files at the top, each with the made files that it could be a copy of.
     pub fn copies(&self) -> Vec<(Loose, Vec<&Path>)> {
-        let single = |(_, meta): &&(PathBuf, Metadata)| disk::is_loose(meta) && meta.nlink() == 1;
+        let single =
+            |(path, meta): &&(PathBuf, Metadata)| meta.nlink() == 1 && disk::is_loose(path, meta);
         self.top
             .iter()
             .filter(single)

@@ -88,6 +88,7 @@ name = "chugun-compact"
 version = "0.2.1"
 dependencies = [
  "chugun-action",
+ "chugun-seccomp",
  "chugun-store",
  "chugun-sweep",
  "rustix",
@@ -171,6 +172,7 @@ dependencies = [
 name = "chugun-store"
 version = "0.2.1"
 dependencies = [
+ "fiemap",
  "lz4_flex",
  "reflink-copy",
  "rustix",
@@ -183,6 +185,7 @@ name = "chugun-sweep"
 version = "0.2.1"
 dependencies = [
  "chugun-action",
+ "chugun-store",
  "proptest",
  "serde_json",
  "tempfile",
@@ -277,6 +280,15 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "fiemap"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5df22ec34db45457baae5bc0f70f622adbf7aa2408e102fc94409ac47586e7bd"
+dependencies = [
+ "bitflags",
+]
 
 [[package]]
 name = "find-msvc-tools"

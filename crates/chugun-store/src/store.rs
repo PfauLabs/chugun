@@ -80,10 +80,10 @@ impl Store {
     /// object is not there. An object gets its packed file before it loses the plain one, so a look
     /// in this order always finds it.
     #[must_use]
-    pub fn metadata(&self, key: &ContentKey) -> Option<fs::Metadata> {
+    pub fn metadata(&self, key: &ContentKey) -> Option<(PathBuf, fs::Metadata)> {
         [self.object_path(key), self.packed_path(key)]
-            .iter()
-            .find_map(|path| fs::symlink_metadata(path).ok())
+            .into_iter()
+            .find_map(|path| fs::symlink_metadata(&path).ok().map(|meta| (path, meta)))
     }
 
     #[must_use]
@@ -93,7 +93,7 @@ impl Store {
 
     #[must_use]
     pub fn contains(&self, key: &ContentKey) -> bool {
-        self.metadata(key).is_some_and(|meta| meta.is_file())
+        self.metadata(key).is_some_and(|(_, meta)| meta.is_file())
     }
 
     /// Clones the source into a private staging directory, or copies it where the file

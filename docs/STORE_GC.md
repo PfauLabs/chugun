@@ -8,7 +8,7 @@
 - `chugun gc --delete --yes` deletes.
 - `--json` prints the report as JSON.
 
-The report shows apparent and physical bytes of the store before and after, and the bytes of each deleted blob kind (`exe`, `rlib`, `rmeta`, `obj`, `diagnostics`, `orphan`). Physical bytes are `st_blocks` times 512. A worktree file that clones a deleted blob keeps the extents alive, so the physical gain can be lower than the report.
+The report shows apparent and physical bytes of the store before and after, and the bytes of each deleted blob kind (`exe`, `rlib`, `rmeta`, `obj`, `diagnostics`, `orphan`). Physical bytes are `st_blocks` times 512, and for a compressed file on btrfs the limit that `docs/COMPACT.md` describes. A worktree file that clones a deleted blob keeps the extents alive, so the physical gain can be lower than the report.
 
 ## Collection by itself
 
