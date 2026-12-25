@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{Coord, open_lock_file, trace};
+use chugun_store::os;
+
+use super::{Coord, trace};
 use crate::digest::K1;
 use crate::error::{Context, Result};
 use crate::files::{present, read_if_present};
@@ -26,6 +28,13 @@ pub struct LeaseScan {
     pub paths: BTreeSet<PathBuf>,
 }
 
+fn lease_file(path: &Path) -> Result<File> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).context(dir.display())?;
+    }
+    os::lease_file(path).context(path.display())
+}
+
 impl Coord {
     /// # Errors
     /// Returns an error when the lease file cannot be created or locked.
@@ -38,7 +47,7 @@ impl Coord {
                 .root
                 .join("leases")
                 .join(format!("{}-{nanos}", process::id()));
-            let file = open_lock_file(&path)?;
+            let file = lease_file(&path)?;
             if let Some(lease) = Lease::lock(file, path)? {
                 return Ok(lease);
             }
@@ -61,11 +70,12 @@ impl Coord {
             let entry = entry.context(dir.display())?;
             // A lease that is not there any more was removed by its owner after the listing.
             let path = entry.path();
-            let Some(file) = present(File::open(&path)).context(path.display())? else {
+            let Some(dead) = present(os::take_over(&path)).context(path.display())? else {
                 continue;
             };
-            if file.try_lock().is_ok() {
-                // Best effort: a lease with a free lock holds nothing, also when its file stays.
+            if let Some(_held) = dead {
+                // The hold stops a new owner that has the file open but not locked yet.
+                // Best effort: a lease without a holder says nothing, also when its file stays.
                 let _ = fs::remove_file(&path);
                 scan.reaped += 1;
                 continue;
@@ -90,7 +100,7 @@ impl Lease {
     /// `None` when a scan took the new file for the one of a dead session, because nothing
     /// held its lock yet. A scan that opens the file later finds the lock held.
     fn lock(file: File, path: PathBuf) -> Result<Option<Self>> {
-        file.lock().context("lease lock")?;
+        os::lock_lease(&file).context("lease lock")?;
         let here = present(fs::metadata(&path)).context(path.display())?;
         Ok(here.is_some().then_some(Self { file, path }))
     }
@@ -136,11 +146,15 @@ mod tests {
         let store = tempfile::tempdir().unwrap();
         let coord = Coord::open(store.path()).unwrap();
         let path = store.path().join("coord/leases/1-1");
-        let file = open_lock_file(&path).unwrap();
-        assert_eq!(coord.scan_leases().unwrap().reaped, 1);
-        assert!(Lease::lock(file, path.clone()).unwrap().is_none());
+        let file = lease_file(&path).unwrap();
+        // On Windows, the open is the hold.
+        let too_early = usize::from(cfg!(unix));
+        assert_eq!(coord.scan_leases().unwrap().reaped, too_early);
+        let lease = Lease::lock(file, path.clone()).unwrap();
+        assert_eq!(lease.is_none(), cfg!(unix));
+        drop(lease);
 
-        let file = open_lock_file(&path).unwrap();
+        let file = lease_file(&path).unwrap();
         let _lease = Lease::lock(file, path).unwrap().unwrap();
         let scan = coord.scan_leases().unwrap();
         assert_eq!((scan.live, scan.reaped), (1, 0));

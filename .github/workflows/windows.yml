@@ -1,0 +1,26 @@
+name: Windows
+on: { push: { branches: [windows] } }
+permissions: { contents: read }
+concurrency: { group: "windows-${{ github.ref }}", cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, NIGHTLY: nightly-2026-09-02, RUSTUP_INIT_SKIP_PATH_CHECK: "yes" }
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install && rustup toolchain install "$NIGHTLY" --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-nextest }
+      - name: build
+        run: cargo build -p chugun
+      - name: first look
+        if: always()
+        run: |
+          export CHUGUN_STORE='D:\s' CHUGUN_CONFIG='D:\none' CHUGUN_STRICT=1
+          mkdir -p /d/w && cd /d/w; for t in one two; do cargo new -q --vcs none $t --name app; echo 'pub fn n() -> u32 { 1 }' > $t/src/lib.rs; done
+          for t in one two; do (cd $t; RUSTC_WRAPPER="$GITHUB_WORKSPACE/target/debug/chugun.exe" cargo build 2>&1; ./target/debug/app.exe); done; cut -c1-400 /d/s/chugun.log
+      - name: tests
+        if: always()
+        run: cargo nextest run --workspace --locked --no-fail-fast 2>&1 | tail -400

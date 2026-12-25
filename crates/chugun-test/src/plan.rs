@@ -1,7 +1,6 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use chugun_action::digest::{Digest, frame};
@@ -25,18 +24,21 @@ fn env_value(env: &Env, name: &str) -> Option<String> {
 /// Digest of the keyed variables of the agent environment, in hex. The variables that nextest
 /// and Cargo set per test or per package are left out.
 #[must_use]
-pub fn agent_env_digest(env: &Env) -> Vec<u8> {
+pub fn agent_env_digest(env: &Env) -> String {
     let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = env
         .iter()
-        .filter(|(k, _)| classify(k.as_bytes()) == Class::Keyed && !env::is_per_test(k.as_bytes()))
-        .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
+        .filter(|(k, _)| {
+            classify(k.as_encoded_bytes()) == Class::Keyed
+                && !env::is_per_test(k.as_encoded_bytes())
+        })
+        .map(|(k, v)| (k.as_encoded_bytes().to_vec(), v.as_encoded_bytes().to_vec()))
         .collect();
     pairs.sort();
     let mut bytes = Vec::new();
     for (k, v) in pairs {
         frame(&k, &v, |c| bytes.extend_from_slice(c));
     }
-    Digest::of(&bytes).to_hex().into_bytes()
+    Digest::of(&bytes).to_hex()
 }
 
 pub struct Inputs<'a> {
@@ -138,7 +140,11 @@ pub fn build(i: &Inputs<'_>) -> Option<Plan> {
         .collect::<Option<_>>()?;
     let fenced_env = env::fenced(i.env, i.temp, &i.setup.images);
     let keyed = env::keyed(&fenced_env, &tokens);
-    let argv: Vec<Vec<u8>> = i.args.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let argv: Vec<Vec<u8>> = i
+        .args
+        .iter()
+        .map(|a| a.as_encoded_bytes().to_vec())
+        .collect();
     let toolchain = i.setup.toolchain;
     let profile_digest =
         *Digest::of(chugun_fence::profile::identity(Options::default()).as_bytes()).as_bytes();
@@ -161,8 +167,10 @@ pub fn build(i: &Inputs<'_>) -> Option<Plan> {
         literals: &literals,
         host: &host,
     };
-    let agent = env_value(i.env, ENV_DIGEST)
-        .map_or_else(|| agent_env_digest(i.env), |v| v.as_bytes().to_vec());
+    let agent = env_value(i.env, ENV_DIGEST).map_or_else(
+        || agent_env_digest(i.env).into_bytes(),
+        |v| v.as_bytes().to_vec(),
+    );
     let binary_key = key(&TestKey {
         test: b"",
         argv: &[],

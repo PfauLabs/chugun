@@ -2,16 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use chugun_action::log::{Event, Log};
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use chugun_store::os;
 
 use crate::state::Dir;
-
-pub fn kill_group(group: i32) {
-    if let Some(pid) = Pid::from_raw(group) {
-        // Harmless: the group has already ended.
-        let _ = kill_process_group(pid, Signal::TERM);
-    }
-}
 
 /// Stops the live pre-runs: the Cargo process group first, then the runner. A pre-run is live
 /// only while its runner holds the run lock, and the pid file is valid only then. The runner
@@ -50,13 +43,12 @@ pub fn cancel(store: &Path, only: Option<&Dir>) -> usize {
         if let Some(group) = group
             && dir.live()
         {
-            kill_group(group);
+            os::end_group(group);
         }
-        if let Some(pid) = runner.and_then(Pid::from_raw)
+        if let Some(pid) = runner
             && dir.live()
         {
-            // Harmless: the runner has already ended.
-            let _ = kill_process(pid, Signal::TERM);
+            os::end_process(pid);
         }
         log.event(Event::SpecCancel, "-", &dir.path.display());
         stopped += 1;

@@ -1,11 +1,10 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::fs::{self, File, Permissions};
-use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
+use std::io::Write;
 use std::path::{Component, Path};
 
-use rustix::fs::{Timespec, Timestamps, UTIME_NOW, futimens};
+use chugun_store::os;
 
 use crate::digest::{Digest, K1, K2};
 use crate::error::{AtStage, Context, Error, Result, Stage};
@@ -180,7 +179,7 @@ pub fn replace_file(dest: &Path, bytes: &[u8]) -> Result<()> {
     name.push(dest.file_name().unwrap_or_default());
     name.push(format!(".chugun{}", std::process::id()));
     let tmp = dest.with_file_name(name);
-    let written = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, dest));
+    let written = fs::write(&tmp, bytes).and_then(|()| os::replace(&tmp, dest));
     if written.is_err() {
         // Best effort: the write error goes to the caller, and a leftover temp file is
         // harmless.
@@ -197,35 +196,21 @@ fn holds_blob(l: &Lookup<'_>, output: &Output, dest: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(dest) else {
         return false;
     };
-    let executable = meta.permissions().mode() & 0o111 == 0o111;
+    let executable = os::is_executable(dest, &meta);
     meta.is_file()
         && executable == output.executable
-        && meta.permissions().mode() & 0o200 != 0
+        && !meta.permissions().readonly()
         && l.services.digests.answer(dest) == Answer::Have(want)
 }
 
 fn mark_executable(dest: &Path) -> Result<()> {
-    fs::set_permissions(dest, Permissions::from_mode(0o755)).context(dest.display())
+    os::allow_execute(dest).context(dest.display())
 }
 
-/// Build tools compare mtimes of outputs with their own stamps, so a delivered file gets the current time.
-/// The stamps of Cargo come from the clock of the file system, which on Linux is some milliseconds
-/// behind the clock of the system. So the kernel sets this time too: with a later one, Cargo builds
-/// the units that use the file again. An open for writing would unpack a file that the file system
-/// keeps compressed.
+/// Build tools compare mtimes of outputs with their own stamps, so a delivered file gets the current
+/// time of the file system. With a later one, Cargo builds the units that use the file again.
 pub(crate) fn touch(dest: &Path) -> Result<()> {
-    let file = File::open(dest).context(dest.display())?;
-    let now = Timespec {
-        tv_sec: 0,
-        tv_nsec: UTIME_NOW,
-    };
-    let times = Timestamps {
-        last_access: now,
-        last_modification: now,
-    };
-    futimens(&file, &times)
-        .map_err(io::Error::from)
-        .context(dest.display())
+    os::touch(dest).context(dest.display())
 }
 
 fn replay(

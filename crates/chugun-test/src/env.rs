@@ -1,5 +1,4 @@
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use chugun_action::bytes::replace_all;
@@ -25,7 +24,7 @@ impl Tokens {
                 let mut out = token.as_bytes().to_vec();
                 if !rest.as_os_str().is_empty() {
                     out.push(b'/');
-                    out.extend_from_slice(rest.as_os_str().as_bytes());
+                    out.extend_from_slice(rest.as_os_str().as_encoded_bytes());
                 }
                 return out;
             }
@@ -38,7 +37,7 @@ impl Tokens {
                 return out;
             }
         }
-        path.as_os_str().as_bytes().to_vec()
+        path.as_os_str().as_encoded_bytes().to_vec()
     }
 
     #[must_use]
@@ -47,7 +46,7 @@ impl Tokens {
         let mut roots: Vec<&(PathBuf, &str)> = self.0.iter().collect();
         roots.sort_by_key(|(p, _)| std::cmp::Reverse(p.as_os_str().len()));
         for (root, token) in roots {
-            out = replace_all(&out, root.as_os_str().as_bytes(), token.as_bytes());
+            out = replace_all(&out, root.as_os_str().as_encoded_bytes(), token.as_bytes());
         }
         out
     }
@@ -63,7 +62,7 @@ pub fn fenced(process: &Env, temp: &Path, images: &[PathBuf]) -> Env {
     let mut env = with_temp(
         process
             .iter()
-            .filter(|(k, _)| classify(k.as_bytes()) != Class::Removed),
+            .filter(|(k, _)| classify(k.as_encoded_bytes()) != Class::Removed),
         temp,
     );
     let holds_one = |dir: &PathBuf| {
@@ -99,8 +98,13 @@ fn with_temp<'a>(vars: impl Iterator<Item = &'a (OsString, OsString)>, temp: &Pa
 #[must_use]
 pub fn keyed(env: &Env, tokens: &Tokens) -> Vec<(Vec<u8>, Vec<u8>)> {
     env.iter()
-        .filter(|(k, _)| classify(k.as_bytes()) == Class::Keyed)
-        .map(|(k, v)| (k.as_bytes().to_vec(), tokens.bytes(v.as_bytes())))
+        .filter(|(k, _)| classify(k.as_encoded_bytes()) == Class::Keyed)
+        .map(|(k, v)| {
+            (
+                k.as_encoded_bytes().to_vec(),
+                tokens.bytes(v.as_encoded_bytes()),
+            )
+        })
         .collect()
 }
 

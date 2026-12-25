@@ -1,7 +1,9 @@
 use std::fs::File;
 use std::path::PathBuf;
 
-use super::open_lock_file;
+use chugun_store::os;
+
+use super::exclusive;
 use crate::error::{Context, Result};
 
 /// A fixed set of lock files. A held lock is one running compile on this machine.
@@ -29,7 +31,7 @@ impl SlotGuard {
     /// Returns an error when the descriptor cannot be duplicated or its flags change.
     pub fn handover(&self) -> Result<SlotHandover> {
         let copy = self.file.try_clone().context("slot handover")?;
-        rustix::io::fcntl_setfd(&copy, rustix::io::FdFlags::empty()).context("slot handover")?;
+        os::hand_down(&copy).context("slot handover")?;
         Ok(SlotHandover {
             _copies: vec![copy],
         })
@@ -59,6 +61,11 @@ impl Slots {
         self.count
     }
 
+    fn take(&self, index: usize) -> Result<Option<File>> {
+        let path = self.dir.join(format!("{index}.lock"));
+        exclusive(&path).context(path.display())
+    }
+
     /// Tries each slot without blocking, starting at `start`.
     ///
     /// # Errors
@@ -66,11 +73,8 @@ impl Slots {
     pub fn try_acquire(&self, start: usize) -> Result<Option<SlotGuard>> {
         for offset in 0..self.count {
             let index = (start + offset) % self.count;
-            let file = open_lock_file(&self.dir.join(format!("{index}.lock")))?;
-            match file.try_lock() {
-                Ok(()) => return Ok(Some(SlotGuard { file })),
-                Err(std::fs::TryLockError::WouldBlock) => {}
-                Err(std::fs::TryLockError::Error(e)) => return Err(e).context("slot lock"),
+            if let Some(file) = self.take(index)? {
+                return Ok(Some(SlotGuard { file }));
             }
         }
         Ok(None)
@@ -83,8 +87,7 @@ impl Slots {
     pub fn busy(&self) -> Result<usize> {
         let mut busy = 0;
         for index in 0..self.count {
-            let file = open_lock_file(&self.dir.join(format!("{index}.lock")))?;
-            if file.try_lock().is_err() {
+            if self.take(index)?.is_none() {
                 busy += 1;
             }
         }

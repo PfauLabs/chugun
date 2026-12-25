@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use chugun_store::Footprint;
+use chugun_store::os::Stat;
 
 /// Apparent bytes are the file length. Physical bytes are what the file takes on the disk. A clone
 /// that shares extents with a blob counts in full in its own tree, as `du` does.
@@ -50,7 +50,9 @@ pub fn tree(dir: &Path) -> io::Result<Size> {
             };
             if meta.is_dir() {
                 stack.push(entry.path());
-            } else if meta.nlink() < 2 || seen.insert((meta.dev(), meta.ino())) {
+            } else if Stat::with(&entry.path(), &meta)
+                .is_ok_and(|stat| stat.links < 2 || seen.insert(stat.inode()))
+            {
                 total.add(Size::of(&entry.path(), &meta));
             }
         }

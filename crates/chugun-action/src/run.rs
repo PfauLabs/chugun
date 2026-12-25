@@ -135,7 +135,7 @@ fn forward<W: Write>(
 /// # Errors
 /// Returns an error when the system refuses the change.
 pub fn in_background() -> io::Result<()> {
-    rustix::process::nice(19)?;
+    chugun_store::os::lower_priority()?;
     #[cfg(target_os = "macos")]
     {
         let pid = std::process::id().to_string();

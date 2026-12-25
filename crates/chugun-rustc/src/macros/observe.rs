@@ -3,14 +3,15 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use chugun_action::digest::{Digest, EnvName, KeyHasher};
 use chugun_action::record::{Read, SpecId};
 use chugun_action::roots::{Roots, TokenPath, absolute};
 use chugun_action::services::Services;
 use chugun_action::snapshot::Answer;
+use chugun_store::os;
 use chugun_watch::{Access, Event};
 
 /// The kind of a path: a file, a directory, or nothing.
@@ -163,15 +164,10 @@ pub fn digest_of(spec: &str, roots: &Roots) -> Option<Digest> {
     } else {
         match fs::symlink_metadata(resolve(DETAILS)?) {
             Ok(meta) => {
-                let numbers = [
-                    meta.len(),
-                    u64::from(meta.mode()),
-                    meta.mtime().cast_unsigned(),
-                    meta.mtime_nsec().cast_unsigned(),
-                ];
-                for number in numbers {
-                    h.bytes("number", &number.to_le_bytes());
-                }
+                h.bytes("size", &meta.len().to_le_bytes());
+                h.bytes("mode", &os::mode_bits(&meta).to_le_bytes());
+                let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+                h.bytes("modified", &modified.as_nanos().to_le_bytes());
             }
             Err(e) if absent(&e) => h.str("kind", "absent"),
             Err(_) => return None,

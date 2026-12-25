@@ -61,7 +61,12 @@ fn system_available() -> Option<u64> {
     linux::available()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn system_available() -> Option<u64> {
+    chugun_store::os::available_memory()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn system_available() -> Option<u64> {
     None
 }

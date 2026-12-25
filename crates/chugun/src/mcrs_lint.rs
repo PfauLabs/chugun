@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -38,7 +37,7 @@ pub fn main(args: &[String]) -> ExitCode {
 }
 
 fn default_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/mcrs"))
+    std::env::home_dir().map(|home| home.join(".local/mcrs"))
 }
 
 fn install(dir: &std::path::Path) -> std::io::Result<PathBuf> {
@@ -46,7 +45,7 @@ fn install(dir: &std::path::Path) -> std::io::Result<PathBuf> {
     let path = dir.join("rustc-wrapper");
     let tmp = dir.join(".rustc-wrapper.new");
     fs::write(&tmp, SCRIPT)?;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
+    chugun_store::os::allow_execute(&tmp)?;
     fs::rename(&tmp, &path)?;
     Ok(path)
 }

@@ -14,6 +14,8 @@ pub mod trace;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
+use chugun_store::os;
+
 use crate::digest::K1;
 use crate::error::{Context, Result};
 
@@ -65,6 +67,14 @@ impl Coord {
             .join(shard)
             .join(format!("{name}.{extension}"))
     }
+}
+
+/// A hold that a child can take over, see [`os::try_exclusive`].
+fn exclusive(path: &Path) -> std::io::Result<Option<File>> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    os::try_exclusive(path)
 }
 
 fn open_lock_file(path: &Path) -> Result<File> {

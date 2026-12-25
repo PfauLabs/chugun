@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -84,9 +84,12 @@ pub fn store_root() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("CHUGUN_STORE") {
         return Ok(PathBuf::from(dir));
     }
-    let home = std::env::var_os("HOME").ok_or_else(|| Error::new("HOME is not set"))?;
-    let home = Path::new(&home);
-    Ok(if cfg!(target_os = "macos") {
+    let home = std::env::home_dir().ok_or_else(|| Error::new("the home directory is unknown"))?;
+    Ok(if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map_or_else(|| home.join(r"AppData\Local"), PathBuf::from)
+            .join("chugun")
+    } else if cfg!(target_os = "macos") {
         home.join("Library/Caches/chugun")
     } else {
         std::env::var_os("XDG_CACHE_HOME")

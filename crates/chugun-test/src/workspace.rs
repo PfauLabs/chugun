@@ -1,6 +1,5 @@
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
@@ -87,7 +86,7 @@ fn selection(args: &[OsString]) -> Vec<OsString> {
 }
 
 fn digest_text(env: &[(OsString, OsString)]) -> OsString {
-    OsString::from_vec(plan::agent_env_digest(&env.to_vec()))
+    plan::agent_env_digest(&env.to_vec()).into()
 }
 
 /// Binaries that Cargo built and whose every test has a kept success under the current key.

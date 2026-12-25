@@ -17,12 +17,12 @@ chugun-compact.workspace = true
 chugun-gc.workspace = true
 chugun-rustc.workspace = true
 chugun-spec.workspace = true
+chugun-store.workspace = true
 chugun-sweep.workspace = true
 chugun-test.workspace = true
 toml_edit = "0.22"
 
 [dev-dependencies]
-chugun-store.workspace = true
 tempfile = "3"
 serde_json = "1"
 

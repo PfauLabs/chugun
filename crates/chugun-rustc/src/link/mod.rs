@@ -5,7 +5,6 @@ pub mod gnu;
 mod ld64;
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,6 +14,7 @@ use crate::toolchain::Toolchain;
 use chugun_action::digest::{Digest, KeyHasher};
 use chugun_action::roots::absolute;
 use chugun_action::snapshot::DigestCache;
+use chugun_store::os;
 
 const UNBOUNDED_ENV: &[&str] = &["COMPILER_PATH", "GCC_EXEC_PREFIX"];
 
@@ -233,7 +233,7 @@ impl Finder<'_> {
     fn program(&self, name: &OsStr) -> Option<PathBuf> {
         let executable = |p: &Path| {
             p.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .is_ok_and(|m| m.is_file() && os::is_executable(p, &m))
         };
         if Path::new(name).components().count() > 1 {
             let path = absolute(self.cwd, Path::new(name));

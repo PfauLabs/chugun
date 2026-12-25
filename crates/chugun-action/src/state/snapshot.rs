@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use chugun_store::os::Stat;
 
 use crate::digest::{Digest, hash_file};
 use crate::error::{Context, Error, Result};
@@ -107,17 +107,18 @@ impl Fingerprint {
     /// # Errors
     /// Returns an error when the file cannot be inspected.
     pub fn of(path: &Path) -> io::Result<Self> {
-        Ok(Self::from_metadata(&fs::metadata(path)?))
+        Self::from_metadata(path, &fs::metadata(path)?)
     }
 
-    fn from_metadata(m: &fs::Metadata) -> Self {
-        Self {
-            dev: m.dev(),
-            ino: m.ino(),
-            size: m.size(),
-            mtime_ns: i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec()),
-            ctime_ns: i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec()),
-        }
+    fn from_metadata(path: &Path, meta: &fs::Metadata) -> io::Result<Self> {
+        let found = Stat::with(path, meta)?;
+        Ok(Self {
+            dev: found.dev,
+            ino: found.ino,
+            size: found.size,
+            mtime_ns: found.modified_ns,
+            ctime_ns: found.changed_ns,
+        })
     }
 
     #[must_use]
@@ -315,7 +316,7 @@ impl DigestCache {
         let before = Fingerprint::of(path)?;
         let entry = self
             .dir
-            .join(Digest::of(path.as_os_str().as_bytes()).to_hex());
+            .join(Digest::of(path.as_os_str().as_encoded_bytes()).to_hex());
         if let Some(digest) = Self::lookup(&entry, before) {
             return Ok(digest);
         }
@@ -406,7 +407,10 @@ impl Batch<'_> {
         let before = match fs::metadata(path) {
             Err(e) => return (Answer::of_error(&e, path), None),
             Ok(m) if !m.is_file() => return (Answer::Refused(Refusal::NotAFile), None),
-            Ok(m) => Fingerprint::from_metadata(&m),
+            Ok(m) => match Fingerprint::from_metadata(path, &m) {
+                Ok(before) => before,
+                Err(e) => return (Answer::of_error(&e, path), None),
+            },
         };
         let Some(text) = path.to_str().filter(|t| !t.contains(['\t', '\n'])) else {
             return (self.cache.answer(path), Some(before));

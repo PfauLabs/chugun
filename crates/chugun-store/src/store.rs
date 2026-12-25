@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::clone::{clone_file, share_file};
 use crate::pack::{self, Plain};
-use crate::{Algorithm, ContentKey, StoreError};
+use crate::{Algorithm, ContentKey, Footprint, StoreError, os};
 
 static ATTEMPT: AtomicU64 = AtomicU64::new(0);
 
@@ -109,8 +108,7 @@ impl Store {
         if clone_file(src, &file).is_err() {
             copy_new(src, &file)?;
         }
-        fs::set_permissions(&file, Permissions::from_mode(0o444))
-            .map_err(|e| StoreError::io("chmod", &file, e))?;
+        os::protect(&file).map_err(|e| StoreError::io("chmod", &file, e))?;
         let key = hash_file(&file)?;
         sync_path(&file)?;
         Ok(Staged { key, dir, file })
@@ -150,7 +148,7 @@ impl Store {
     /// Returns an error when the object exists and cannot be removed.
     pub fn remove(&self, key: &ContentKey) -> Result<(), StoreError> {
         for path in [self.object_path(key), self.packed_path(key)] {
-            match fs::remove_file(&path) {
+            match os::remove(&path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(StoreError::io("remove", path, e)),
@@ -183,7 +181,7 @@ impl Store {
                 let target = self.packed_path(key);
                 let shard = target.parent().unwrap_or(&self.root);
                 fs::create_dir_all(shard).map_err(|e| StoreError::io("create", shard, e))?;
-                fs::rename(&file, &target).map_err(|e| StoreError::io("rename", &target, e))?;
+                os::replace(&file, &target).map_err(|e| StoreError::io("rename", &target, e))?;
                 sync_dir(shard)?;
                 space(&target)
             });
@@ -256,7 +254,7 @@ impl Store {
     /// Returns an error when the object is missing, cloning fails or is unsupported,
     /// or verification finds different content. A failed verification removes `dest`.
     pub fn materialize(&self, key: &ContentKey, dest: &Path) -> Result<(), StoreError> {
-        match fs::remove_file(dest) {
+        match os::remove(dest) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(StoreError::io("remove", dest, e)),
@@ -310,12 +308,7 @@ impl Store {
 
 /// Objects are read-only.
 fn make_writable(file: &Path) -> Result<(), StoreError> {
-    let mode = fs::metadata(file)
-        .map_err(|e| StoreError::io("stat", file, e))?
-        .permissions()
-        .mode();
-    fs::set_permissions(file, Permissions::from_mode(mode | 0o200))
-        .map_err(|e| StoreError::io("chmod", file, e))
+    os::make_writable(file).map_err(|e| StoreError::io("chmod", file, e))
 }
 
 impl Staged {
@@ -355,22 +348,18 @@ fn copy_new(src: &Path, dest: &Path) -> Result<(), StoreError> {
 }
 
 fn sync_dir(dir: &Path) -> Result<(), StoreError> {
-    sync_path(dir)
+    os::sync_dir(dir).map_err(|e| StoreError::io("fsync", dir, e))
 }
 
-/// A plain `fsync`, not `F_FULLFSYNC`: the fault model is a kill of a process, which the
-/// page cache survives. After a power loss, verify-on-read turns a torn blob into a miss.
-/// `F_FULLFSYNC` costs about 5 ms on APFS, and a miss stages several blobs.
+/// After a power loss, verify-on-read turns a torn blob into a miss.
 fn sync_path(path: &Path) -> Result<(), StoreError> {
-    File::open(path)
-        .and_then(|f| rustix::fs::fsync(&f).map_err(io::Error::from))
-        .map_err(|e| StoreError::io("fsync", path, e))
+    os::sync_file(path).map_err(|e| StoreError::io("fsync", path, e))
 }
 
 /// The bytes on the disk that a file takes. `None` when it is not there.
 fn space(path: &Path) -> Result<Option<u64>, StoreError> {
     match fs::metadata(path) {
-        Ok(meta) => Ok(Some(meta.blocks() * 512)),
+        Ok(meta) => Ok(Some(Footprint::of(path, &meta).bytes)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(StoreError::io("stat", path, e)),
     }

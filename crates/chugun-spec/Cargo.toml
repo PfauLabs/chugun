@@ -11,7 +11,7 @@ categories.workspace = true
 
 [dependencies]
 chugun-action.workspace = true
-rustix = { version = "1", default-features = false, features = ["std", "process"] }
+chugun-store.workspace = true
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Metadata};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use chugun_action::files::present;
 use chugun_action::worktree::Manifest;
+use chugun_store::os::{self, Stat};
 
 use crate::disk;
 use crate::place::Loose;
@@ -31,13 +31,20 @@ pub fn profiles(manifest: &Manifest) -> BTreeSet<PathBuf> {
     manifest.present.iter().filter_map(profile).collect()
 }
 
+/// One file as the listing saw it.
+struct Found {
+    path: PathBuf,
+    meta: Metadata,
+    stat: Stat,
+}
+
 /// What a profile holds.
 pub struct Contents {
     /// The files that rustc made.
-    own: Vec<(PathBuf, Metadata)>,
+    own: Vec<Found>,
     /// The files beside their directories. Cargo puts a program there, as a link or as a copy.
     /// Any other file can belong to a program that writes to it now.
-    top: Vec<(PathBuf, Metadata)>,
+    top: Vec<Found>,
 }
 
 impl Contents {
@@ -52,7 +59,7 @@ impl Contents {
             }
         }
         let sessions = profile.join("incremental");
-        own.retain(|(path, meta)| path.starts_with(&sessions) || is_made(path, meta));
+        own.retain(|f: &Found| f.path.starts_with(&sessions) || is_made(&f.path, &f.meta));
         list(profile, &mut top, &mut Vec::new())?;
         Ok(Self { own, top })
     }
@@ -60,23 +67,24 @@ impl Contents {
     /// The files that are worth a compressed copy, with all their names. A file with a name
     /// outside the profile stays as it is, because two copies would take more space than one.
     pub fn loose(&self) -> Vec<Loose> {
-        let mut inodes: BTreeMap<(u64, u64), (&Metadata, BTreeSet<&PathBuf>)> = BTreeMap::new();
-        for (path, meta) in &self.own {
-            let inode = (meta.dev(), meta.ino());
-            let (_, names) = inodes.entry(inode).or_insert((meta, BTreeSet::new()));
-            names.insert(path);
+        let mut inodes: BTreeMap<(u64, u64), (&Found, BTreeSet<&PathBuf>)> = BTreeMap::new();
+        for file in &self.own {
+            let (_, names) = inodes
+                .entry(file.stat.inode())
+                .or_insert((file, BTreeSet::new()));
+            names.insert(&file.path);
         }
-        for (path, meta) in &self.top {
-            if let Some((_, names)) = inodes.get_mut(&(meta.dev(), meta.ino())) {
-                names.insert(path);
+        for file in &self.top {
+            if let Some((_, names)) = inodes.get_mut(&file.stat.inode()) {
+                names.insert(&file.path);
             }
         }
         let mut found = Vec::new();
-        for (meta, mut names) in inodes.into_values() {
-            let complete = u64::try_from(names.len()).is_ok_and(|n| n == meta.nlink());
+        for (file, mut names) in inodes.into_values() {
+            let complete = u64::try_from(names.len()).is_ok_and(|n| n == file.stat.links);
             if complete
                 && let Some(path) = names.pop_first()
-                && disk::is_loose(path, meta)
+                && disk::is_loose(path, &file.meta)
             {
                 found.push(Loose {
                     path: path.clone(),
@@ -89,18 +97,18 @@ impl Contents {
 
     /// The files at the top, each with the made files that it could be a copy of.
     pub fn copies(&self) -> Vec<(Loose, Vec<&Path>)> {
-        let single =
-            |(path, meta): &&(PathBuf, Metadata)| meta.nlink() == 1 && disk::is_loose(path, meta);
+        let single = |f: &&Found| f.stat.links == 1 && disk::is_loose(&f.path, &f.meta);
         self.top
             .iter()
             .filter(single)
-            .map(|(path, meta)| {
-                let same_length = self.own.iter().filter(|(_, own)| own.len() == meta.len());
+            .map(|found| {
+                let length = found.meta.len();
+                let same_length = self.own.iter().filter(|own| own.meta.len() == length);
                 let file = Loose {
-                    path: path.clone(),
+                    path: found.path.clone(),
                     other_names: Vec::new(),
                 };
-                (file, same_length.map(|(own, _)| own.as_path()).collect())
+                (file, same_length.map(|own| own.path.as_path()).collect())
             })
             .collect()
     }
@@ -118,19 +126,18 @@ fn is_out_dir(dir: &Path) -> bool {
 
 fn is_made(path: &Path, meta: &Metadata) -> bool {
     let kind = path.extension().and_then(|kind| kind.to_str());
-    meta.mode() & 0o111 != 0 || kind.is_some_and(|kind| MADE.contains(&kind))
+    os::is_executable(path, meta) || kind.is_some_and(|kind| MADE.contains(&kind))
 }
 
-fn list(
-    dir: &Path,
-    files: &mut Vec<(PathBuf, Metadata)>,
-    dirs: &mut Vec<PathBuf>,
-) -> io::Result<()> {
+fn list(dir: &Path, files: &mut Vec<Found>, dirs: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in present(fs::read_dir(dir))?.into_iter().flatten() {
         let path = entry?.path();
         match present(fs::symlink_metadata(&path))? {
             Some(meta) if meta.is_dir() => dirs.push(path),
-            Some(meta) => files.push((path, meta)),
+            Some(meta) => {
+                let stat = present(Stat::with(&path, &meta))?;
+                files.extend(stat.map(|stat| Found { path, meta, stat }));
+            }
             None => {}
         }
     }

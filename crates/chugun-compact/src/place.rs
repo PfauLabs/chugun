@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use chugun_action::files::present;
 use chugun_action::snapshot::Fingerprint;
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use chugun_store::os;
 
 use crate::disk;
 
@@ -86,7 +86,7 @@ impl<'a> Ready<'a> {
 
 /// A plain rename would bring back a file that `rm` or `cargo clean` deleted a moment ago.
 fn exchange(copy: &Path, name: &Path) -> io::Result<()> {
-    Ok(renameat_with(CWD, copy, CWD, name, RenameFlags::EXCHANGE)?)
+    os::exchange(copy, name)
 }
 
 /// Brings the copies to the disk, so that a power loss after the rename leaves no empty file.
@@ -97,7 +97,7 @@ pub fn settle(ready: &[Ready<'_>]) -> io::Result<()> {
     let mut last = None;
     for copy in ready {
         let file = File::open(&copy.copy)?;
-        rustix::fs::fsync(&file)?;
+        os::sync_file(&copy.copy)?;
         last = Some(file);
     }
     // One full flush covers the cache of the drive for all of them.

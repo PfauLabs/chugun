@@ -256,18 +256,8 @@ impl ActionCache {
     /// an earlier candidate for eviction.
     pub(crate) fn touch(&self, record: &Record) {
         let target = self.k1_dir(&record.k1).join(format!("{}.json", record.k2));
-        let now = rustix::fs::Timestamps {
-            last_access: rustix::fs::Timespec {
-                tv_sec: 0,
-                tv_nsec: rustix::fs::UTIME_OMIT,
-            },
-            last_modification: rustix::fs::Timespec {
-                tv_sec: 0,
-                tv_nsec: rustix::fs::UTIME_NOW,
-            },
-        };
         // Best effort: a failed call leaves the old time, so the record only looks less recent.
-        let _ = rustix::fs::utimensat(rustix::fs::CWD, &target, &now, rustix::fs::AtFlags::empty());
+        let _ = chugun_store::os::touch(&target);
     }
 
     /// Removes a file that `scan` found opaque.

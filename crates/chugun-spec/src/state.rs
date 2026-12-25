@@ -1,9 +1,10 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use chugun_action::digest::KeyHasher;
 use chugun_action::files::{present, read_if_present};
+use chugun_store::os;
 
 const DEFAULT_DISK_GIB: u64 = 16;
 const RUNNERS: usize = 2;
@@ -44,18 +45,13 @@ impl Dir {
     /// # Errors
     /// Returns an error when the lock file cannot be opened.
     pub fn claim(&self) -> io::Result<Option<File>> {
-        let file = open_lock(&self.lock_path())?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(fs::TryLockError::WouldBlock) => Ok(None),
-            Err(fs::TryLockError::Error(e)) => Err(e),
-        }
+        os::try_exclusive(&self.lock_path())
     }
 
     /// True when a runner holds the lock now.
     #[must_use]
     pub fn live(&self) -> bool {
-        open_lock(&self.lock_path()).is_ok_and(|f| f.try_lock().is_err())
+        matches!(self.claim(), Ok(None))
     }
 
     /// # Errors
@@ -86,15 +82,6 @@ impl Dir {
     }
 }
 
-fn open_lock(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-}
-
 /// One of the runner slots, held while a pre-run runs. `None` when all are taken.
 ///
 /// # Errors
@@ -103,9 +90,9 @@ pub fn claim_runner_slot(store: &Path, count: usize) -> io::Result<Option<File>>
     let dir = store.join("spec").join("runners");
     fs::create_dir_all(&dir)?;
     for index in 0..count.min(RUNNERS) {
-        let file = open_lock(&dir.join(format!("{index}.lock")))?;
-        if file.try_lock().is_ok() {
-            return Ok(Some(file));
+        let slot = os::try_exclusive(&dir.join(format!("{index}.lock")))?;
+        if slot.is_some() {
+            return Ok(slot);
         }
     }
     Ok(None)

@@ -1,7 +1,6 @@
 //! What a file takes on the disk.
 
 use std::fs::Metadata;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 
 /// The space of one file, without regard to clones.
@@ -25,10 +24,22 @@ impl Footprint {
             };
         }
         Self {
-            bytes: meta.blocks() * 512,
+            bytes: allocated(meta),
             compressed: false,
         }
     }
+}
+
+#[cfg(unix)]
+fn allocated(meta: &Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    meta.blocks() * 512
+}
+
+/// The metadata does not hold the number of the clusters.
+#[cfg(windows)]
+fn allocated(meta: &Metadata) -> u64 {
+    meta.len()
 }
 
 #[cfg(target_os = "macos")]
@@ -36,7 +47,7 @@ fn compressed_bytes(_path: &Path, meta: &Metadata) -> Option<u64> {
     use std::os::macos::fs::MetadataExt as _;
     const COMPRESSED: u32 = 0x20;
     // With another flag, such as the one that locks a file, a clone of it could not be changed.
-    (meta.st_flags() == COMPRESSED).then(|| meta.blocks() * 512)
+    (meta.st_flags() == COMPRESSED).then(|| allocated(meta))
 }
 
 /// The blocks of a file are those of its plain bytes on btrfs, and only root can ask for the length
@@ -73,7 +84,13 @@ fn compressed_bytes(path: &Path, _meta: &Metadata) -> Option<u64> {
     )
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn compressed_bytes(path: &Path, meta: &Metadata) -> Option<u64> {
+    let bytes = chugun_seccomp::windows::stored_bytes(path).ok()?;
+    (bytes < meta.len()).then_some(bytes)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn compressed_bytes(_path: &Path, _meta: &Metadata) -> Option<u64> {
     None
 }

@@ -1,13 +1,13 @@
 //! `chugun init` makes Cargo use chugun, and `chugun doctor` tells whether that works.
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use chugun_action::error::{Context, Error, Result};
 use chugun_action::files::read_if_present;
 use chugun_action::services::store_root;
+use chugun_store::os::Stat;
 
 use crate::cargo_config;
 
@@ -113,7 +113,7 @@ fn remove() -> Result<String> {
 
 fn is_chugun(wrapper: &str) -> bool {
     Path::new(wrapper)
-        .file_name()
+        .file_stem()
         .is_some_and(|name| name == "chugun")
 }
 
@@ -122,8 +122,8 @@ fn examine() -> Result<String> {
     let mut lines = vec![active(&cwd)?];
     let store = store_root()?;
     let device = |path: &Path| {
-        let there = path.ancestors().find_map(|dir| fs::metadata(dir).ok());
-        there.map(|meta| meta.dev())
+        let there = path.ancestors().find_map(|dir| Stat::of(dir).ok());
+        there.map(|stat| stat.dev)
     };
     lines.push(if device(&store) == device(&cwd) {
         format!("store: {}", store.display())

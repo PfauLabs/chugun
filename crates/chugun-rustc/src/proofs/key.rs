@@ -1,5 +1,4 @@
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use chugun_action::digest::{Digest, EnvDigest, EnvName};
@@ -52,7 +51,12 @@ fn normalize(input: &KeyInput) -> Normal {
     for o in &input.opts {
         // A flag either always takes a value or never does, so no value and an empty one
         // never meet for one flag.
-        let value = o.value.as_deref().unwrap_or_default().as_bytes().to_vec();
+        let value = o
+            .value
+            .as_deref()
+            .unwrap_or_default()
+            .as_encoded_bytes()
+            .to_vec();
         match o.flag.as_str() {
             "--out-dir" | "-L" | "--extern" => {}
             "--cfg" | "--check-cfg" => cfgs.push((s(&o.flag), value)),
@@ -63,7 +67,7 @@ fn normalize(input: &KeyInput) -> Normal {
     Normal {
         toolchain: d(&input.toolchain),
         roots: d(&input.roots),
-        sysroot: input.sysroot.as_os_str().as_bytes().to_vec(),
+        sysroot: input.sysroot.as_os_str().as_encoded_bytes().to_vec(),
         path_marker: s(&input.path_marker),
         // Its own names, so that two variants with one name in the key fail the test.
         proof: match input.proof {
@@ -80,7 +84,7 @@ fn normalize(input: &KeyInput) -> Normal {
         driver: input.driver.as_ref().map(|k| (k.kind, d(&k.identity))),
         opts,
         cfgs,
-        input: input.input_path.as_bytes().to_vec(),
+        input: input.input_path.as_encoded_bytes().to_vec(),
         externs: input
             .externs
             .iter()
@@ -99,7 +103,7 @@ fn normalize(input: &KeyInput) -> Normal {
         search_files: input
             .search_files
             .iter()
-            .map(|f| (f.name.as_bytes().to_vec(), d(&f.digest)))
+            .map(|f| (f.name.as_encoded_bytes().to_vec(), d(&f.digest)))
             .collect(),
         env: input
             .env

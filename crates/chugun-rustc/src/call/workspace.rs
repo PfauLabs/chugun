@@ -88,8 +88,7 @@ fn load(cwd: &Path) -> Result<Option<Project>> {
 
 fn resolve(base: &Path, path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
-        Ok(rest) => std::env::var_os("HOME")
-            .map_or_else(|| base.join(path), |home| PathBuf::from(home).join(rest)),
+        Ok(rest) => std::env::home_dir().map_or_else(|| base.join(path), |home| home.join(rest)),
         Err(_) => base.join(path),
     }
 }

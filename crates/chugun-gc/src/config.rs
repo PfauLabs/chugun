@@ -91,7 +91,7 @@ fn file() -> Option<PathBuf> {
             .map(PathBuf::from)
     };
     var("CHUGUN_CONFIG").or_else(|| {
-        let base = var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))?;
+        let base = var("XDG_CONFIG_HOME").or_else(|| Some(env::home_dir()?.join(".config")))?;
         Some(base.join("chugun/config.toml"))
     })
 }

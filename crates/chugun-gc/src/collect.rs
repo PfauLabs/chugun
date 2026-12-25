@@ -9,6 +9,7 @@ use chugun_action::error::{Context, Result};
 use chugun_action::files::present;
 use chugun_action::record::{ActionCache, Record, Scan};
 use chugun_action::worktree::{Held, Manifests, older};
+use chugun_store::os;
 use chugun_store::{ContentKey, Store, Verify};
 
 use crate::plan::{self, Cap, Entry, Holder, Inputs, LastUse, Need, Reason};
@@ -206,7 +207,9 @@ impl Run {
             .map(|(_, size)| size)
             .sum();
         let usage = self.report.store_before.physical.saturating_sub(unnamed);
-        let free = free_bytes(self.store.root())?.saturating_add(unnamed);
+        let free = os::free_bytes(self.store.root())
+            .context(self.store.root().display())?
+            .saturating_add(unnamed);
         let need = Need {
             cap: usage.saturating_sub(cap.store),
             floor: cap.floor.saturating_sub(free),
@@ -387,13 +390,6 @@ fn holders<'a>(scan: &'a Scan, roots: &Held) -> Vec<Holder<'a>> {
         last_use: LastUse::Created(o.modified),
     });
     records.chain(opaque).collect()
-}
-
-fn free_bytes(root: &Path) -> Result<u64> {
-    let stat = rustix::fs::statvfs(root)
-        .map_err(std::io::Error::from)
-        .context(root.display())?;
-    Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
 fn leased_keys(keys: &BTreeSet<String>) -> BTreeSet<K1> {

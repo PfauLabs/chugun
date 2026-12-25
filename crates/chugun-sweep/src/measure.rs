@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use chugun_action::files::present;
 use chugun_store::Footprint;
+use chugun_store::os::{self, Stat};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) struct Size {
@@ -75,11 +76,14 @@ pub(crate) fn measure(
             }
             continue;
         }
-        if meta.nlink() > 1 && !seen.insert((meta.dev(), meta.ino())) {
+        let Some(stat) = present(Stat::with(&path, &meta))? else {
+            continue;
+        };
+        if stat.links > 1 && !seen.insert(stat.inode()) {
             continue;
         }
         let rel = path.strip_prefix(base).unwrap_or(&path);
-        let category = classify(rel, meta.permissions().mode(), executable);
+        let category = classify(rel, os::is_executable(&path, &meta), executable);
         out.entry(category).or_default().add(Size {
             apparent: meta.len(),
             physical: Footprint::of(&path, &meta).bytes,
@@ -88,7 +92,7 @@ pub(crate) fn measure(
     Ok(out)
 }
 
-fn classify(rel: &Path, mode: u32, executable: Category) -> Category {
+fn classify(rel: &Path, can_run: bool, executable: Category) -> Category {
     let in_dsym = rel
         .components()
         .any(|c| c.as_os_str().to_string_lossy().ends_with(".dSYM"));
@@ -104,7 +108,7 @@ fn classify(rel: &Path, mode: u32, executable: Category) -> Category {
         (_, Some("rlib")) => Category::Rlib,
         (_, Some("rmeta")) => Category::Rmeta,
         (_, Some("dylib" | "so" | "dll")) => Category::Dylib,
-        (_, None) if mode & 0o111 != 0 => executable,
+        (_, None) if can_run => executable,
         _ => Category::Other,
     }
 }

@@ -1,9 +1,7 @@
 use std::ffi::OsStr;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process;
 
@@ -11,6 +9,8 @@ use hmac::digest::{Key, KeyInit};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
+
+use chugun_store::os;
 
 use crate::error::{Error, Result};
 
@@ -143,7 +143,7 @@ impl KeyHasher {
     }
 
     pub fn os(&mut self, tag: &str, value: &OsStr) {
-        self.bytes(tag, value.as_bytes());
+        self.bytes(tag, value.as_encoded_bytes());
     }
 
     pub fn digest(&mut self, tag: &str, value: &Digest) {
@@ -237,14 +237,11 @@ impl EnvHasher {
             return Self::from_bytes(&bytes);
         }
         let mut key = [0u8; 32];
-        io::Read::read_exact(&mut File::open("/dev/urandom")?, &mut key)?;
+        getrandom::fill(&mut key).map_err(io::Error::from)?;
         let tmp = path.with_extension(format!("tmp{}", process::id()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        // Best effort: only a killed process with the same number leaves one.
+        let _ = fs::remove_file(&tmp);
+        let mut file = os::create_private(&tmp)?;
         file.write_all(&key)?;
         file.sync_all()?;
         let linked = fs::hard_link(&tmp, path);
@@ -279,7 +276,7 @@ impl EnvHasher {
         let mut mac = <Hmac<Sha256> as KeyInit>::new(&block);
         mac.update(name.0.as_bytes());
         mac.update(&[0]);
-        mac.update(value.as_bytes());
+        mac.update(value.as_encoded_bytes());
         EnvDigest::Set(Digest(mac.finalize().into_bytes().into()))
     }
 }

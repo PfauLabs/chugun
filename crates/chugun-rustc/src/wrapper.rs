@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::Read as _;
-use std::os::unix::process::CommandExt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -21,6 +20,7 @@ use chugun_action::run;
 use chugun_action::services::Services;
 use chugun_action::snapshot::{Answer, Nanos, Snapshot};
 use chugun_action::worktree::Manifests;
+use chugun_store::os;
 use chugun_watch::Watch;
 
 use crate::allowlist::Allowlist;
@@ -320,13 +320,10 @@ fn start_collection(coord: &Coord, log: &Log) {
         return;
     }
     let started = std::env::current_exe().and_then(|chugun| {
-        Command::new(chugun)
-            .args(["gc", "--auto"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
+        let mut command = Command::new(chugun);
+        command.args(["gc", "--auto"]).stdin(Stdio::null());
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        os::detach(&mut command).spawn()
     });
     if let Err(e) = started {
         log.event(Event::Collected, "gc", &format_args!("not started: {e}"));
@@ -720,7 +717,7 @@ fn target_root(out_dir: &Path) -> Option<PathBuf> {
 fn cargo_home() -> Option<PathBuf> {
     std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cargo")))
+        .or_else(|| std::env::home_dir().map(|home| home.join(".cargo")))
 }
 
 fn pwd_alias(cwd: &Path) -> Option<PathBuf> {

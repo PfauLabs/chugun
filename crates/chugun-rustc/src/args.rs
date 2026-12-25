@@ -1,7 +1,6 @@
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::policy::Unsupported;
@@ -185,12 +184,12 @@ pub fn serial_frontend(args: &[OsString]) -> Vec<OsString> {
     let mut out = Vec::with_capacity(args.len());
     let mut it = args.iter().peekable();
     while let Some(arg) = it.next() {
-        let bytes = arg.as_bytes();
+        let bytes = arg.as_encoded_bytes();
         if bytes.starts_with(b"-Zthreads=") || bytes.starts_with(b"--jobs-frontend=") {
             continue;
         }
         let joined = |next: Option<&&OsString>, prefix: &[u8]| {
-            next.is_some_and(|n| n.as_bytes().starts_with(prefix))
+            next.is_some_and(|n| n.as_encoded_bytes().starts_with(prefix))
         };
         if (bytes == b"-Z" && joined(it.peek(), b"threads=")) || bytes == b"--jobs-frontend" {
             it.next();
@@ -209,7 +208,7 @@ pub fn with_out_dir(args: &[OsString], dir: &Path) -> Vec<OsString> {
     while let Some(arg) = it.next() {
         if arg == "--out-dir" {
             it.next();
-        } else if !arg.as_bytes().starts_with(b"--out-dir=") {
+        } else if !arg.as_encoded_bytes().starts_with(b"--out-dir=") {
             out.push(arg.clone());
             continue;
         }

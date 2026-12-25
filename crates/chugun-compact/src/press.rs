@@ -1,4 +1,4 @@
-//! Compressed copies of files, made by `ditto` of macOS or by btrfs.
+//! Compressed copies of files, made by `ditto` of macOS, by btrfs or by NTFS.
 
 use std::fs::{self, File};
 use std::io;
@@ -83,7 +83,7 @@ fn squeeze(plain: &Path, pressed: &Path) -> io::Result<()> {
 
 /// Moves the files of `plain` to `pressed` after btrfs wrote each one again. A clone gets extents
 /// of its own that way, so the first file stays as it is.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn squeeze(plain: &Path, pressed: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -101,6 +101,23 @@ fn squeeze(plain: &Path, pressed: &Path) -> io::Result<()> {
         rustix::fs::fsync(&file)?;
     }
     fs::rename(plain, pressed)
+}
+
+/// Moves the files of `plain` to `pressed` after NTFS compressed each one. `compact` fails for the
+/// other files when it cannot do one, so its status says nothing. The caller looks at each file.
+#[cfg(windows)]
+fn squeeze(plain: &Path, pressed: &Path) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+
+    fs::rename(plain, pressed)?;
+    Command::new("compact")
+        .args(["/C", "/I", "/Q", "/EXE:XPRESS16K", "*"])
+        .current_dir(pressed)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    Ok(())
 }
 
 impl Drop for Stage {

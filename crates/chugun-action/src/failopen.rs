@@ -1,8 +1,9 @@
 use std::ffi::OsString;
-use std::os::unix::process::CommandExt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::process::{Command, ExitCode};
+
+use chugun_store::os;
 
 use crate::error::Error;
 use crate::fallback::Fallback;
@@ -92,7 +93,11 @@ fn strict_failure(why: &Fallback) -> ExitCode {
 }
 
 fn exec_plain(program: &OsString, args: &[OsString]) -> ExitCode {
-    let err = Command::new(program).args(args).exec();
-    eprintln!("chugun: cannot run {}: {err}", Path::new(program).display());
-    ExitCode::from(1)
+    match os::replace_process(Command::new(program).args(args)) {
+        Ok(code) => ExitCode::from(Status::from_code(code).0),
+        Err(e) => {
+            eprintln!("chugun: cannot run {}: {e}", Path::new(program).display());
+            ExitCode::from(1)
+        }
+    }
 }

@@ -3,7 +3,6 @@ use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -37,6 +36,7 @@ use chugun_action::snapshot::{
     Answer, Batch, Fingerprint, Nanos, Refusal, Snapshot, Stamps, reread,
 };
 use chugun_action::swap;
+use chugun_store::os;
 use chugun_watch::{Access, Event};
 
 pub struct Miss<'a> {
@@ -980,7 +980,7 @@ fn store_outputs(s: &Session<'_>, m: &Miss<'_>) -> Gate<Stored> {
             name,
             blob: BlobKey(key),
             size: meta.len(),
-            executable: s.unit.is_linked() && meta.permissions().mode() & 0o111 != 0,
+            executable: s.unit.is_linked() && os::is_executable(&path, &meta),
             keep: s.unit.is_executable(),
         });
         paths.push(path);

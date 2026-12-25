@@ -1,0 +1,255 @@
+//! The calls of Windows that the standard library does not offer.
+
+use std::fs::File;
+use std::io;
+use std::os::windows::ffi::OsStrExt as _;
+use std::os::windows::io::{AsRawHandle as _, RawHandle};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{mem, ptr};
+
+use windows_sys::Win32::Foundation::{
+    FILETIME, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_READONLY, FILE_BASIC_INFO, FILE_ID_INFO,
+    FILE_STANDARD_INFO, FileBasicInfo, FileIdInfo, FileStandardInfo, GetCompressedFileSizeW,
+    GetDiskFreeSpaceExW, GetFileAttributesW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, INVALID_FILE_ATTRIBUTES, INVALID_FILE_SIZE, ReplaceFileW,
+    SetFileAttributesW,
+};
+use windows_sys::Win32::System::SystemInformation::{
+    GetSystemTimeAsFileTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, IDLE_PRIORITY_CLASS, SetPriorityClass,
+};
+
+/// What names a file on its volume, and when it changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileInfo {
+    pub volume: u64,
+    pub id: u128,
+    pub links: u32,
+    pub size: u64,
+    /// 100 ns units since 1601. A write and each change of an attribute move the change time, also
+    /// when the write time is put back.
+    pub written: i64,
+    pub changed: i64,
+}
+
+/// A structure that the system fills in. Each one below holds integers only, so all zeros is a
+/// valid value.
+trait Plain: Sized {}
+impl Plain for BY_HANDLE_FILE_INFORMATION {}
+impl Plain for FILE_BASIC_INFO {}
+impl Plain for FILE_ID_INFO {}
+impl Plain for FILE_STANDARD_INFO {}
+impl Plain for MEMORYSTATUSEX {}
+
+fn zeroed<T: Plain>() -> T {
+    // SAFETY: `Plain` is private and only for structures of integers.
+    unsafe { mem::zeroed() }
+}
+
+fn size_of<T>() -> u32 {
+    u32::try_from(mem::size_of::<T>()).unwrap_or(0)
+}
+
+fn done(answer: i32) -> io::Result<()> {
+    if answer == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn ask<T: Plain>(file: &File, class: i32) -> io::Result<T> {
+    let mut answer = zeroed::<T>();
+    // SAFETY: the handle is open, and the system writes at most the size of the local above.
+    done(unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            class,
+            (&raw mut answer).cast(),
+            size_of::<T>(),
+        )
+    })?;
+    Ok(answer)
+}
+
+/// # Errors
+/// Returns an error when the system refuses the question.
+pub fn file_info(file: &File) -> io::Result<FileInfo> {
+    let basic: FILE_BASIC_INFO = ask(file, FileBasicInfo)?;
+    let standard: FILE_STANDARD_INFO = ask(file, FileStandardInfo)?;
+    // ReFS has identifiers of 128 bits. A file system without them has the older ones.
+    let (volume, id) = match ask::<FILE_ID_INFO>(file, FileIdInfo) {
+        Ok(found) => (
+            found.VolumeSerialNumber,
+            u128::from_le_bytes(found.FileId.Identifier),
+        ),
+        Err(_) => older_id(file)?,
+    };
+    Ok(FileInfo {
+        volume,
+        id,
+        links: standard.NumberOfLinks,
+        size: u64::try_from(standard.EndOfFile).unwrap_or(0),
+        written: basic.LastWriteTime,
+        changed: basic.ChangeTime,
+    })
+}
+
+fn older_id(file: &File) -> io::Result<(u64, u128)> {
+    let mut found = zeroed::<BY_HANDLE_FILE_INFORMATION>();
+    // SAFETY: the handle is open, and the system fills the local above.
+    done(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut found) })?;
+    let id = u128::from(found.nFileIndexHigh) << 32 | u128::from(found.nFileIndexLow);
+    Ok((u64::from(found.dwVolumeSerialNumber), id))
+}
+
+/// The bytes that a file takes on the disk, after compression.
+///
+/// # Errors
+/// Returns an error when the file cannot be examined.
+pub fn stored_bytes(path: &Path) -> io::Result<u64> {
+    let name = wide(path)?;
+    let mut high = 0;
+    // SAFETY: the name ends with a zero, and the system writes one integer to the local above.
+    let low = unsafe { GetCompressedFileSizeW(name.as_ptr(), &raw mut high) };
+    if low == INVALID_FILE_SIZE {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(0) {
+            return Err(error);
+        }
+    }
+    Ok(u64::from(high) << 32 | u64::from(low))
+}
+
+/// # Errors
+/// Returns an error when the attribute cannot be changed.
+pub fn clear_read_only(path: &Path) -> io::Result<()> {
+    let name = wide(path)?;
+    // SAFETY: the name ends with a zero, and the call only reads it.
+    let attributes = unsafe { GetFileAttributesW(name.as_ptr()) };
+    if attributes == INVALID_FILE_ATTRIBUTES {
+        return Err(io::Error::last_os_error());
+    }
+    if attributes & FILE_ATTRIBUTE_READONLY == 0 {
+        return Ok(());
+    }
+    // SAFETY: the name ends with a zero, and the call only reads it.
+    done(unsafe { SetFileAttributesW(name.as_ptr(), attributes & !FILE_ATTRIBUTE_READONLY) })
+}
+
+/// Puts `new` in the place of `old` under its name. It fails when `old` is not there.
+///
+/// # Errors
+/// Returns an error when the file cannot be replaced.
+pub fn replace_existing(old: &Path, new: &Path) -> io::Result<()> {
+    let (old, new) = (wide(old)?, wide(new)?);
+    // SAFETY: both names end with a zero, and the call takes null for what nobody wants.
+    done(unsafe {
+        ReplaceFileW(
+            old.as_ptr(),
+            new.as_ptr(),
+            ptr::null(),
+            0,
+            ptr::null(),
+            ptr::null(),
+        )
+    })
+}
+
+/// The free space that this user can take on the volume of `dir`.
+///
+/// # Errors
+/// Returns an error when the volume does not answer.
+pub fn free_bytes(dir: &Path) -> io::Result<u64> {
+    let name = wide(dir)?;
+    let mut free = 0;
+    // SAFETY: the name ends with a zero, the system writes one integer to the local above, and it
+    // takes null for an answer that nobody wants.
+    done(unsafe {
+        GetDiskFreeSpaceExW(
+            name.as_ptr(),
+            &raw mut free,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    })?;
+    Ok(free)
+}
+
+/// The clock of the file system. It moves on once in some milliseconds, so it is behind the one of
+/// [`SystemTime::now`].
+#[must_use]
+pub fn file_clock() -> SystemTime {
+    let mut now = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    // SAFETY: the system fills the local above.
+    unsafe { GetSystemTimeAsFileTime(&raw mut now) };
+    let ticks = u64::from(now.dwHighDateTime) << 32 | u64::from(now.dwLowDateTime);
+    let since_1970 = ticks.saturating_sub(116_444_736_000_000_000);
+    UNIX_EPOCH + Duration::from_nanos(since_1970.saturating_mul(100))
+}
+
+/// The memory that the system can hand out without paging.
+#[must_use]
+pub fn available_memory() -> Option<u64> {
+    let mut status = zeroed::<MEMORYSTATUSEX>();
+    status.dwLength = size_of::<MEMORYSTATUSEX>();
+    // SAFETY: the system fills the local above, whose first field gives its size.
+    done(unsafe { GlobalMemoryStatusEx(&raw mut status) }).ok()?;
+    Some(status.ullAvailPhys)
+}
+
+/// Each program that this process starts from now on gets the handle.
+///
+/// # Errors
+/// Returns an error when the system refuses the change.
+pub fn hand_down(file: &File) -> io::Result<()> {
+    set_inherit(file.as_raw_handle(), HANDLE_FLAG_INHERIT)
+}
+
+/// No program that this process starts gets the standard handles by accident. A program in the
+/// background would keep the pipe of the caller open, and the caller waits for the end of it.
+/// `Command` still gives a child the streams that it names.
+pub fn keep_standard_handles() {
+    let handles = [
+        io::stdin().as_raw_handle(),
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ];
+    for handle in handles {
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            // Best effort: a handle that is closed already is not inherited.
+            let _ = set_inherit(handle, 0);
+        }
+    }
+}
+
+fn set_inherit(handle: RawHandle, flag: u32) -> io::Result<()> {
+    // SAFETY: the call changes one flag of a handle of this process and touches no memory.
+    done(unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, flag) })
+}
+
+/// Lowers the priority of this process. Each program that it starts inherits it.
+///
+/// # Errors
+/// Returns an error when the system refuses the change.
+pub fn lower_priority() -> io::Result<()> {
+    // SAFETY: the call takes the pseudo handle of this process and touches no memory.
+    done(unsafe { SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS) })
+}
+
+fn wide(path: &Path) -> io::Result<Vec<u16>> {
+    let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if name.contains(&0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    name.push(0);
+    Ok(name)
+}

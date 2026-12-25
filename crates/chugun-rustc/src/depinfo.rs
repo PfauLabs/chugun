@@ -1,9 +1,9 @@
 use std::ffi::OsString;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use chugun_action::bytes::split_once;
+use chugun_action::bytes::{replace_all, split_once};
 use chugun_action::roots::Roots;
+use chugun_store::os;
 
 const ENV_MARKER: &[u8] = b"\x1eENV\x1e";
 const ENV_PREFIX: &[u8] = b"# env-dep:";
@@ -140,21 +140,24 @@ pub fn without_files(text: &[u8], drop: impl Fn(&Path) -> bool) -> Vec<u8> {
 #[must_use]
 pub fn with_full_out_dir(text: &[u8], dir: &Path, full: &Path) -> Vec<u8> {
     const NOTICE: &[u8] = b"{\"$message_type\":\"artifact\",\"artifact\":\"";
-    let full = full.join("").into_os_string().into_vec();
-    let dir = dir.join("").into_os_string().into_vec();
+    let full = full.join("").into_os_string().into_encoded_bytes();
+    let dir = dir.join("").into_os_string().into_encoded_bytes();
+    let special: &[u8] = if cfg!(windows) { b" \"" } else { b" \\\"" };
     if full
         .iter()
-        .any(|b| b" \\\"".contains(b) || b.is_ascii_control())
+        .any(|b| special.contains(b) || b.is_ascii_control())
     {
         return text.to_vec();
     }
+    // JSON doubles each backslash of a path of Windows.
+    let [full_text, dir_text] = [&full, &dir].map(|path| replace_all(path, b"\\", b"\\\\"));
     let lines = text.split(|b| *b == b'\n').map(|line| {
-        let (before, named) = match line.strip_prefix(NOTICE) {
-            Some(named) => (NOTICE, named),
-            None => (&[][..], line),
+        let (before, named, dir, full) = match line.strip_prefix(NOTICE) {
+            Some(named) => (NOTICE, named, &dir_text, &full_text),
+            None => (&[][..], line, &dir, &full),
         };
         match named.strip_prefix(dir.as_slice()) {
-            Some(rest) => [before, &full, rest].concat(),
+            Some(rest) => [before, full, rest].concat(),
             None => line.to_vec(),
         }
     });
@@ -173,7 +176,7 @@ fn kept_line(line: &[u8], drop: &impl Fn(&Path) -> bool) -> Option<Vec<u8>> {
     }
     let Some(at) = memchr::memmem::find(line, b": ") else {
         return match line.strip_suffix(b":") {
-            Some(path) if drop(&unescape_bytes(path)) => None,
+            Some(path) if unescape_bytes(path).is_some_and(|path| drop(&path)) => None,
             _ => Some(line.to_vec()),
         };
     };
@@ -198,13 +201,14 @@ fn rule_tokens(deps: &[u8]) -> Option<Vec<(&[u8], PathBuf)>> {
     if deps.is_empty() {
         return Some(Vec::new());
     }
-    if deps.iter().rev().take_while(|b| **b == b'\\').count() % 2 == 1 {
+    if !cfg!(windows) && deps.iter().rev().take_while(|b| **b == b'\\').count() % 2 == 1 {
         return None;
     }
     let mut escaped = false;
     deps.split(|&b| {
         let separates = !escaped && b == b' ';
-        escaped = !escaped && b == b'\\';
+        // On Windows, a backslash before another one is a part of the path, see `escapes`.
+        escaped = (cfg!(windows) || !escaped) && b == b'\\';
         separates
     })
     .map(token)
@@ -212,20 +216,30 @@ fn rule_tokens(deps: &[u8]) -> Option<Vec<(&[u8], PathBuf)>> {
 }
 
 fn token(raw: &[u8]) -> Option<(&[u8], PathBuf)> {
-    (!raw.is_empty()).then(|| (raw, unescape_bytes(raw)))
+    if raw.is_empty() {
+        return None;
+    }
+    Some((raw, unescape_bytes(raw)?))
 }
 
-fn unescape_bytes(raw: &[u8]) -> PathBuf {
+/// The path that rustc wrote. `None` for bytes that are no path of this system.
+fn unescape_bytes(raw: &[u8]) -> Option<PathBuf> {
     let mut out = Vec::with_capacity(raw.len());
-    let mut bytes = raw.iter().copied();
+    let mut bytes = raw.iter().copied().peekable();
     while let Some(b) = bytes.next() {
-        if b == b'\\' {
+        if escapes(b, bytes.peek().copied()) {
             out.extend(bytes.next());
         } else {
             out.push(b);
         }
     }
-    PathBuf::from(OsString::from_vec(out))
+    os::bytes_to_os(out).map(PathBuf::from)
+}
+
+/// True when `byte` only keeps `next` from its meaning. rustc writes a backslash before each space
+/// and changes nothing else, so on Windows any other backslash is a part of the path.
+fn escapes(byte: u8, next: Option<u8>) -> bool {
+    byte == b'\\' && (!cfg!(windows) || next == Some(b' '))
 }
 
 /// Rebuilds dep-info text from a template for the current roots and environment.
@@ -251,7 +265,7 @@ pub fn expand_template(
                 out.extend_from_slice(name);
                 out.push(b'=');
                 let value = env(std::str::from_utf8(name).ok()?)?;
-                out.extend_from_slice(&escape_env(value.as_bytes()));
+                out.extend_from_slice(&escape_env(value.as_encoded_bytes()));
             }
             None => out.extend_from_slice(rest),
         }
@@ -294,7 +308,7 @@ fn parse_env(rest: &[u8]) -> Option<(String, Option<OsString>)> {
     match split_once(rest, b"=") {
         Some((name, value)) => Some((
             String::from_utf8(name.to_vec()).ok()?,
-            Some(OsString::from_vec(unescape_env(value))),
+            Some(os::bytes_to_os(unescape_env(value))?),
         )),
         None => Some((String::from_utf8(rest.to_vec()).ok()?, None)),
     }
@@ -308,36 +322,14 @@ fn parse_checksum(rest: &[u8]) -> Option<Checksum> {
     Some(Checksum {
         algorithm: algorithm.to_owned(),
         hex: hex.to_owned(),
-        path: PathBuf::from(unescape_path(path)),
+        path: unescape_bytes(path.as_bytes())?,
     })
 }
 
 fn parse_rule(line: &[u8]) -> Option<Vec<PathBuf>> {
     let (_, listed) = split_once(line, b": ")?;
-    let mut files = Vec::new();
-    let mut current = Vec::new();
-    let mut bytes = listed.iter().copied();
-    while let Some(b) = bytes.next() {
-        match b {
-            b'\\' => current.push(bytes.next()?),
-            b' ' => {
-                if !current.is_empty() {
-                    files.push(PathBuf::from(OsString::from_vec(std::mem::take(
-                        &mut current,
-                    ))));
-                }
-            }
-            _ => current.push(b),
-        }
-    }
-    if !current.is_empty() {
-        files.push(PathBuf::from(OsString::from_vec(current)));
-    }
-    Some(files)
-}
-
-fn unescape_path(text: &str) -> OsString {
-    unescape_bytes(text.as_bytes()).into_os_string()
+    let tokens = rule_tokens(listed)?;
+    Some(tokens.into_iter().map(|(_, path)| path).collect())
 }
 
 #[cfg(test)]

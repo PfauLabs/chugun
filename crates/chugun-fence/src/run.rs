@@ -1,7 +1,6 @@
 use std::ffi::OsString;
-use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 
 use crate::profile::Rules;
 
@@ -65,7 +64,7 @@ pub fn run(spawn: &Spawn<'_>) -> std::io::Result<Outcome> {
         .current_dir(spawn.cwd)
         .stdin(std::process::Stdio::null())
         .output()?;
-    if let Some(signal) = out.status.signal() {
+    if let Some(signal) = signal(out.status) {
         return Ok(if signal == SIGKILL {
             Outcome::Killed
         } else {
@@ -92,6 +91,18 @@ pub fn run(spawn: &Spawn<'_>) -> std::io::Result<Outcome> {
     })
 }
 
+#[cfg(unix)]
+fn signal(status: ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt as _;
+    status.signal()
+}
+
+/// Windows has no signals.
+#[cfg(not(unix))]
+fn signal(_status: ExitStatus) -> Option<i32> {
+    None
+}
+
 /// The seccomp fence kills a denied path with `SIGKILL` and a denied fork with `SIGSYS`.
 #[cfg(all(
     target_os = "linux",
@@ -112,7 +123,7 @@ fn linux_fenced(spawn: &Spawn<'_>) -> Outcome {
         Ok(out) => out,
         Err(why) => return Outcome::Unavailable(why.to_string()),
     };
-    match out.status.signal() {
+    match signal(out.status) {
         Some(SIGKILL | SIGSYS) => Outcome::Killed,
         Some(signal) => Outcome::Exited {
             code: 128 + signal,

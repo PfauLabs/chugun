@@ -9,16 +9,16 @@ pub mod elf;
 mod imports;
 
 use std::env::consts::DLL_SUFFIX;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chugun_action::digest::Digest;
 use chugun_action::hit::replace_file;
+use chugun_store::os;
 
 pub use elf::word;
 pub use imports::unknown_import;
@@ -83,7 +83,7 @@ impl Watch {
         // The loader of Linux splits the variable at these characters.
         if library
             .as_os_str()
-            .as_bytes()
+            .as_encoded_bytes()
             .iter()
             .any(|b| b" :".contains(b))
         {
@@ -145,11 +145,13 @@ fn parse(log: &[u8]) -> Option<Vec<Event>> {
 }
 
 fn event(line: &[u8]) -> Option<Event> {
-    let mut parts = line.splitn(3, |b| *b == b'\t').map(OsStr::from_bytes);
-    let (kind, image, argument) = (parts.next()?, parts.next()?, parts.next()?);
-    let path = || PathBuf::from(argument);
-    let access = match kind.as_bytes() {
-        b"E" => Access::Env(argument.to_owned()),
+    let mut parts = line.splitn(3, |b| *b == b'\t');
+    let kind = parts.next()?;
+    let mut text = || os::bytes_to_os(parts.next()?.to_vec());
+    let (image, argument) = (text()?, text()?);
+    let path = || PathBuf::from(&argument);
+    let access = match kind {
+        b"E" => Access::Env(argument.clone()),
         b"R" => Access::Open(path()),
         b"T" => Access::Stat(path()),
         b"D" => Access::List(path()),

@@ -1,20 +1,35 @@
 use std::io;
 use std::path::Path;
 
-use rustix::io::Errno;
-
-/// Makes `dst` a copy of `src`. Many Linux file systems, such as ext4, have no clone, so a copy
-/// of the bytes stands in for it there. `dst` must not exist.
+/// Makes `dst` a copy of `src`. ext4 and NTFS have no clone, so a copy of the bytes stands in for
+/// it on Linux and Windows. `dst` must not exist.
 ///
 /// # Errors
 /// Returns an error when the copy cannot be made.
 pub fn clone_file(src: &Path, dst: &Path) -> io::Result<()> {
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", windows)) {
         reflink_copy::reflink_or_copy(src, dst).map(|_| ())
     } else {
         reflink_copy::reflink(src, dst)
     }
 }
+
+/// What a file system without clones answers.
+#[cfg(unix)]
+const REFUSED: [i32; 4] = {
+    use rustix::io::Errno;
+    [
+        Errno::OPNOTSUPP.raw_os_error(),
+        Errno::NOTTY.raw_os_error(),
+        Errno::XDEV.raw_os_error(),
+        Errno::INVAL.raw_os_error(),
+    ]
+};
+
+/// `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SAME_DEVICE`, `ERROR_NOT_SUPPORTED`,
+/// `ERROR_INVALID_PARAMETER` and `ERROR_BLOCK_TOO_MANY_REFERENCES`.
+#[cfg(windows)]
+const REFUSED: [i32; 5] = [1, 17, 50, 87, 347];
 
 /// Makes `dst` a clone of `src`. False when no clone is possible there. It never copies the bytes.
 /// `dst` must not exist.
@@ -22,11 +37,7 @@ pub fn clone_file(src: &Path, dst: &Path) -> io::Result<()> {
 /// # Errors
 /// Returns each other error of the clone.
 pub fn share_file(src: &Path, dst: &Path) -> io::Result<bool> {
-    let refused = |e: &io::Error| {
-        [Errno::OPNOTSUPP, Errno::NOTTY, Errno::XDEV, Errno::INVAL]
-            .iter()
-            .any(|errno| e.raw_os_error() == Some(errno.raw_os_error()))
-    };
+    let refused = |e: &io::Error| e.raw_os_error().is_some_and(|code| REFUSED.contains(&code));
     match reflink_copy::reflink(src, dst) {
         Ok(()) => Ok(true),
         Err(e) if refused(&e) || e.kind() == io::ErrorKind::Unsupported => Ok(false),

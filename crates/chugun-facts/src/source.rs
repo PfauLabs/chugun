@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::FileExt;
 
 /// Random access to the bytes of a segment. The index reads rows by offset through this,
 /// with `pread` for a file, so no segment is mapped or loaded whole.
@@ -48,7 +47,7 @@ impl Source for Vec<u8> {
 
 impl Source for File {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-        self.read_exact_at(buf, offset)
+        chugun_store::os::read_exact_at(self, buf, offset)
     }
 
     fn len(&self) -> io::Result<u64> {

@@ -5,12 +5,13 @@
 //! first, and `END`. The decoder takes a frame that ends after a whole block for a complete one, so
 //! the end finds a cut. The checksum of the frame finds another damage.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom, Take, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use lz4_flex::frame::{BlockSize, FrameDecoder, FrameEncoder, FrameInfo};
+
+use crate::os;
 
 const END: [u8; 8] = *b"\0chugun\n";
 
@@ -18,11 +19,7 @@ const END: [u8; 8] = *b"\0chugun\n";
 pub(crate) fn pack(from: &Path, to: &Path) -> io::Result<()> {
     let mut plain = File::open(from)?;
     let length = plain.metadata()?.len();
-    let mut out = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o444)
-        .open(to)?;
+    let mut out = os::create_sealed(to)?;
     out.write_all(&length.to_le_bytes())?;
     let frame = FrameInfo::new()
         .block_size(BlockSize::Max4MB)
@@ -31,7 +28,8 @@ pub(crate) fn pack(from: &Path, to: &Path) -> io::Result<()> {
     io::copy(&mut plain, &mut packed)?;
     let mut out = packed.finish().map_err(io::Error::other)?;
     out.write_all(&END)?;
-    rustix::fs::fsync(&out).map_err(io::Error::from)
+    drop(out);
+    os::sync_file(to)
 }
 
 /// Reads the plain bytes of a packed file.
@@ -78,11 +76,7 @@ impl Read for Plain {
 /// there.
 pub(crate) fn unpack(packed: &Path, dest: &Path) -> io::Result<()> {
     let mut plain = Plain::open(packed)?;
-    let mut out = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(dest)?;
+    let mut out = File::create_new(dest)?;
     let done = io::copy(&mut plain, &mut out).map(|_| ());
     if done.is_err() {
         // Best effort: the error goes to the caller, who writes no output then.

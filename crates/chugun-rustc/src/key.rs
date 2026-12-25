@@ -2,7 +2,6 @@
 //! environment variable. The module `gather` fills the snapshot.
 
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use crate::args::Opt;
@@ -153,7 +152,7 @@ pub fn fields(input: &KeyInput, field: &mut dyn FnMut(&str, &[u8])) {
     field("phase", b"k1");
     field("toolchain", input.toolchain.as_bytes());
     field("roots", input.roots.as_bytes());
-    field("sysroot", input.sysroot.as_os_str().as_bytes());
+    field("sysroot", input.sysroot.as_os_str().as_encoded_bytes());
     field("path-mode", input.path_marker.as_bytes());
     field("closure-proof", input.proof.name().as_bytes());
     field("allowlist", input.allowlist.as_bytes());
@@ -186,7 +185,7 @@ pub fn fields(input: &KeyInput, field: &mut dyn FnMut(&str, &[u8])) {
         None => {}
     }
     opt_fields(&input.opts, field);
-    field("input", input.input_path.as_bytes());
+    field("input", input.input_path.as_encoded_bytes());
     for e in &input.externs {
         field("extern-prefix", e.prefix.as_bytes());
         field("extern", e.name.as_bytes());
@@ -202,7 +201,7 @@ pub fn fields(input: &KeyInput, field: &mut dyn FnMut(&str, &[u8])) {
         field("link-dir", dir.path.as_bytes());
     }
     for f in &input.search_files {
-        field("search-file", f.name.as_bytes());
+        field("search-file", f.name.as_encoded_bytes());
         field("search-digest", f.digest.as_bytes());
     }
     for e in &input.env {
@@ -223,14 +222,14 @@ fn opt_fields(opts: &[Opt], field: &mut dyn FnMut(&str, &[u8])) {
             "--cfg" | "--check-cfg" => cfgs.push((flag.as_str(), value)),
             _ => {
                 field("flag", flag.as_bytes());
-                field("value", value.as_bytes());
+                field("value", value.as_encoded_bytes());
             }
         }
     }
     cfgs.sort();
     for (flag, value) in cfgs {
         field("cfg-flag", flag.as_bytes());
-        field("cfg", value.as_bytes());
+        field("cfg", value.as_encoded_bytes());
     }
 }
 

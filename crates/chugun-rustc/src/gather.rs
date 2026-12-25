@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use crate::allowlist::Allowlist;
@@ -24,6 +23,7 @@ use chugun_action::error::{Context, Result};
 use chugun_action::roots::{RootName, Roots, absolute};
 use chugun_action::services::Services;
 use chugun_action::snapshot::Stamps;
+use chugun_store::os;
 
 const KEY_ENV: &[&str] = &[
     "MACOSX_DEPLOYMENT_TARGET",
@@ -169,7 +169,8 @@ fn loader_override() -> Option<String> {
     std::env::vars_os()
         .map(|(k, _)| k)
         .find(|k| {
-            k != loader::SEARCH_PATH && (k.as_bytes().starts_with(b"DYLD_") || k == "LD_PRELOAD")
+            k != loader::SEARCH_PATH
+                && (k.as_encoded_bytes().starts_with(b"DYLD_") || k == "LD_PRELOAD")
         })
         .map(|k| k.to_string_lossy().into_owned())
 }
@@ -321,8 +322,10 @@ fn environment(g: &Gather<'_>, searches: bool) -> Vec<EnvInput> {
             let tokenized = (g.path_mode == PathMode::Remapped
                 && (name.0.starts_with("CARGO_") || name.0 == "CLIPPY_CONF_DIR"))
                 .then(|| {
-                    let text = g.roots.tokenize_everywhere(value.as_deref()?.as_bytes())?;
-                    Some(OsString::from_vec(text))
+                    let text = g
+                        .roots
+                        .tokenize_everywhere(value.as_deref()?.as_encoded_bytes())?;
+                    os::bytes_to_os(text)
                 })
                 .flatten();
             EnvInput {

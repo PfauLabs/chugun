@@ -1,6 +1,5 @@
 use std::ffi::OsString;
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -9,6 +8,7 @@ use chugun_action::coord::slot_count;
 use chugun_action::log::{Event, Log};
 use chugun_action::run::in_background;
 use chugun_action::services::store_root;
+use chugun_store::os;
 
 use crate::load;
 use crate::plan::{Kind, cargo_args};
@@ -88,9 +88,8 @@ fn run_kind(dir: &Dir, kind: Kind, user: &[OsString], limit: f64) -> io::Result<
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
-    let mut child = cmd.spawn()?;
+        .stderr(Stdio::null());
+    let mut child = os::detach(&mut cmd).spawn()?;
     if let Err(e) = dir.write_pids(std::process::id(), Some(child.id())) {
         stop(&mut child);
         return Err(e);
@@ -101,7 +100,7 @@ fn run_kind(dir: &Dir, kind: Kind, user: &[OsString], limit: f64) -> io::Result<
 }
 
 fn stop(child: &mut Child) {
-    crate::cancel::kill_group(i32::try_from(child.id()).unwrap_or(0));
+    os::end_group(i32::try_from(child.id()).unwrap_or(0));
     // Harmless: the child has ended, and the call only reaps it.
     let _ = child.wait();
 }

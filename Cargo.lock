@@ -73,10 +73,10 @@ name = "chugun-action"
 version = "0.3.0"
 dependencies = [
  "chugun-store",
+ "getrandom",
  "hmac",
  "memchr",
  "proptest",
- "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -125,7 +125,6 @@ dependencies = [
  "chugun-compact",
  "chugun-store",
  "proptest",
- "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -156,6 +155,7 @@ name = "chugun-seccomp"
 version = "0.3.0"
 dependencies = [
  "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -163,8 +163,8 @@ name = "chugun-spec"
 version = "0.3.0"
 dependencies = [
  "chugun-action",
+ "chugun-store",
  "proptest",
- "rustix",
  "tempfile",
 ]
 
@@ -172,6 +172,7 @@ dependencies = [
 name = "chugun-store"
 version = "0.3.0"
 dependencies = [
+ "chugun-seccomp",
  "fiemap",
  "lz4_flex",
  "reflink-copy",
@@ -210,6 +211,7 @@ name = "chugun-watch"
 version = "0.3.0"
 dependencies = [
  "chugun-action",
+ "chugun-store",
  "iced-x86",
  "tempfile",
 ]

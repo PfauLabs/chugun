@@ -8,12 +8,12 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use chugun_action::bytes::split_once;
 use chugun_action::error::{Context, Error, Result};
 use chugun_action::snapshot::Nanos;
+use chugun_store::os;
 
 use crate::link::Linkers;
 
@@ -108,12 +108,12 @@ impl LinkReport {
         while let Some((&opcode, tail)) = rest.split_first() {
             let (text, after) = split_once(tail, b"\0")?;
             rest = after;
-            let path = || PathBuf::from(OsString::from_vec(text.to_vec()));
+            let path = os::bytes_to_os(text.to_vec()).map(PathBuf::from);
             match opcode {
                 VERSION => versions += 1,
                 OUTPUT => outputs += 1,
-                INPUT if !text.is_empty() => report.inputs.push(path()),
-                NOT_FOUND if !text.is_empty() => report.not_found.push(path()),
+                INPUT if !text.is_empty() => report.inputs.push(path?),
+                NOT_FOUND if !text.is_empty() => report.not_found.push(path?),
                 _ => return None,
             }
         }

@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -14,6 +13,7 @@ use chugun_action::record::{ActionCache, Record};
 use chugun_action::services::store_root;
 use chugun_action::snapshot::Fingerprint;
 use chugun_action::worktree::{Manifest, Manifests};
+use chugun_store::os::Stat;
 use chugun_store::{ContentKey, Footprint, Packed, Store, Verify, has_clones, share_file};
 use chugun_sweep::{ProfileLock, lock_profile};
 
@@ -282,7 +282,7 @@ impl Profile<'_> {
             Contents::of(self.dir)?
         };
         let staging = staging(self.store);
-        if fs::metadata(self.dir)?.dev() != fs::metadata(&staging)?.dev() {
+        if Stat::of(self.dir)?.dev != Stat::of(&staging)?.dev {
             return Err(io::Error::other("not on the volume of the store"));
         }
         for batch in batches(contents.loose()) {

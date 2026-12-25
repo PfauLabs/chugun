@@ -1,9 +1,9 @@
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use chugun_action::digest::{Digest, hash_file};
+use chugun_store::os;
 use sha2::{Digest as _, Sha256};
 
 use crate::key::Literal;
@@ -40,14 +40,14 @@ fn walk(root: &Path, dir: &Path, excluded: &[PathBuf], hasher: &mut Sha256) -> i
         let kind = meta.file_type();
         if kind.is_dir() {
             field(hasher, b"d");
-            field(hasher, &(meta.mode() & 0o7777).to_le_bytes());
+            field(hasher, &(os::mode_bits(&meta) & 0o7777).to_le_bytes());
             walk(root, &path, excluded, hasher)?;
         } else if kind.is_symlink() {
             field(hasher, b"l");
             field(hasher, fs::read_link(&path)?.as_os_str().as_encoded_bytes());
         } else if kind.is_file() {
             field(hasher, b"f");
-            field(hasher, &(meta.mode() & 0o7777).to_le_bytes());
+            field(hasher, &(os::mode_bits(&meta) & 0o7777).to_le_bytes());
             field(hasher, hash_file(&path)?.as_bytes());
         } else {
             field(hasher, b"o");

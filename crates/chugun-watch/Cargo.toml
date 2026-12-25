@@ -11,6 +11,7 @@ categories.workspace = true
 
 [dependencies]
 chugun-action.workspace = true
+chugun-store.workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 iced-x86 = { version = "1", default-features = false, features = ["std", "decoder"] }

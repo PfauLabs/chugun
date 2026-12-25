@@ -1,6 +1,6 @@
 [package]
 name = "chugun-seccomp"
-description = "Raw system calls of chugun on Linux: the seccomp supervisor of the test fence and the compression by btrfs. The only crate with unsafe code"
+description = "Raw system calls of chugun: the seccomp supervisor of the test fence, the compression by btrfs and the calls of Windows. The only crate with unsafe code"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,15 @@ categories.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

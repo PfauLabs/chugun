@@ -2,6 +2,7 @@ mod clone;
 mod error;
 mod footprint;
 mod key;
+pub mod os;
 mod pack;
 mod store;
 
