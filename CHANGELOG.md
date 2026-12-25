@@ -15,6 +15,7 @@ All notable changes to `chugun` are documented here. The format follows
 
 ### Fixed
 
+- When `RUSTC` named the proxy of rustup or a script, and the compiler behind it changed, a build got the results of the old compiler.
 - A macro that reads a variable or a file got an old result when `RUSTC` named the proxy of rustup. The watch stayed in the proxy and did not see the macro.
 - Executables are cached with older toolchains, such as 1.90. rustc keeps the temporary files of a link in another directory there.
 - `chugun doctor` on Linux accepts a working setup. It always reported an error.

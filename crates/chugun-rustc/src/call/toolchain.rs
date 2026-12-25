@@ -54,7 +54,7 @@ impl Toolchain {
         let version = run_text(rustc, &["-vV"])?;
         let sysroot = run_text(rustc, &["--print", "sysroot"])?;
         let sysroot = sysroot.trim_end().to_owned();
-        if let Some(entry) = entry {
+        if let Some(entry) = entry.filter(|_| is_the_compiler(rustc, Path::new(&sysroot))) {
             let tmp = entry.with_extension(format!("t{}", std::process::id()));
             let written = fs::create_dir_all(cache_dir)
                 .and_then(|()| fs::write(&tmp, format!("{sysroot}\n{version}")))
@@ -202,13 +202,23 @@ impl Toolchain {
 
 fn cache_entry(rustc: &OsStr, cache_dir: &Path) -> Option<PathBuf> {
     let fp = Fingerprint::of(Path::new(rustc)).ok()?;
-    let mut h = KeyHasher::new("probe/v1");
+    let mut h = KeyHasher::new("probe/v2");
     h.os("rustc", rustc);
     h.str("fingerprint", &format!("{fp:?}"));
     for var in ["RUSTUP_TOOLCHAIN", "RUSTC_BOOTSTRAP"] {
         h.os(var, &std::env::var_os(var).unwrap_or_else(OsString::new));
     }
     Some(cache_dir.join(h.finish().to_hex()))
+}
+
+/// False for a proxy, such as the one of rustup, and for a script. The compiler behind it can change
+/// while its own file stays the same, so its answer is good for one call only. A file in the store of
+/// Nix never changes, and what it starts is in the store too.
+fn is_the_compiler(rustc: &OsStr, sysroot: &Path) -> bool {
+    let (Ok(rustc), Ok(sysroot)) = (fs::canonicalize(rustc), fs::canonicalize(sysroot)) else {
+        return false;
+    };
+    rustc.parent() == Some(&sysroot.join("bin")) || rustc.starts_with("/nix/store")
 }
 
 fn run_text(rustc: &OsStr, args: &[&str]) -> Result<String> {

@@ -1793,6 +1793,32 @@ fn input_that_moves_during_the_run_is_raced_and_never_published() {
     assert_eq!(counters, "raced\n");
 }
 
+/// `rustup update`, `rustup default` and a `rust-toolchain.toml` change the compiler behind a proxy,
+/// and the file of the proxy stays the same.
+#[test]
+fn another_compiler_behind_the_same_proxy_misses() {
+    let (Some(stable), Some(nightly)) = (rustc(STABLE), rustc(NIGHTLY)) else {
+        return;
+    };
+    let lab = Lab::new(stable.clone());
+    lab.write("w/src/lib.rs", "pub fn f() -> u32 { 1 }\n");
+    let proxy = lab.home().join("rustc-proxy");
+    let chosen = lab.home().join("chosen");
+    let text = format!("#!/bin/sh\nexec \"$(cat '{}')\" \"$@\"\n", chosen.display());
+    fs::write(&proxy, text).unwrap();
+    fs::set_permissions(&proxy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let build = |compiler: &Path| {
+        fs::write(&chosen, compiler.to_str().unwrap()).unwrap();
+        let ran = lab.unit("w").rustc(&proxy).run();
+        assert!(ran.ok, "{}", ran.stderr);
+        ran.event
+    };
+    assert_eq!(build(&stable), "miss-published");
+    assert_eq!(build(&nightly), "miss-published");
+    assert_eq!(build(&stable), "hit");
+    assert_eq!(build(&nightly), "hit");
+}
+
 /// rustc links the metadata of an incremental compile into the state directory when the compile
 /// ends, and by then Cargo has started the dependents.
 #[test]
