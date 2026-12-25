@@ -32,29 +32,27 @@ enum Access {
     Exec,
 }
 
-impl Rules {
-    /// Whether the fence lets a process make `access` to the absolute, resolved `path`.
-    fn allows(&self, path: &Path, access: Access) -> bool {
-        if self.denied_trees.iter().any(|t| path.starts_with(t))
-            || self.denied_files.iter().any(|f| path == f)
-        {
-            return false;
-        }
-        let writable = self.write_trees.iter().any(|t| path.starts_with(t))
-            || WRITE_LITERALS.iter().any(|l| path == Path::new(l));
-        let granted = writable
-            || self.read_literals.iter().any(|l| path == l)
-            || self.read_trees.iter().any(|t| path.starts_with(t));
-        // Another program reads files of its own.
-        let readable = granted || !self.deny_fork;
-        match access {
-            Access::Exec => path == self.exec || !self.deny_fork,
-            Access::Write => writable,
-            Access::Read => readable,
-            Access::List => writable || (readable && self.listing),
-            Access::Exists => {
-                granted || !self.deny_existence || self.exist_literals.iter().any(|l| path == l)
-            }
+/// Whether the fence lets a process make `access` to the absolute, resolved `path`.
+fn allows(rules: &Rules, path: &Path, access: Access) -> bool {
+    if rules.denied_trees.iter().any(|t| path.starts_with(t))
+        || rules.denied_files.iter().any(|f| path == f)
+    {
+        return false;
+    }
+    let writable = rules.write_trees.iter().any(|t| path.starts_with(t))
+        || WRITE_LITERALS.iter().any(|l| path == Path::new(l));
+    let granted = writable
+        || rules.read_literals.iter().any(|l| path == l)
+        || rules.read_trees.iter().any(|t| path.starts_with(t));
+    // Another program reads files of its own.
+    let readable = granted || !rules.deny_fork;
+    match access {
+        Access::Exec => path == rules.exec || !rules.deny_fork,
+        Access::Write => writable,
+        Access::Read => readable,
+        Access::List => writable || (readable && rules.listing),
+        Access::Exists => {
+            granted || !rules.deny_existence || rules.exist_literals.iter().any(|l| path == l)
         }
     }
 }
@@ -439,7 +437,7 @@ fn decide(fd: RawFd, req: &libc::seccomp_notif, rules: &Rules) -> bool {
         if path.starts_with(&own) && matches!(access, Access::Read | Access::Exists) {
             continue;
         }
-        if !rules.allows(&path, access) {
+        if !allows(rules, &path, access) {
             return false;
         }
     }
