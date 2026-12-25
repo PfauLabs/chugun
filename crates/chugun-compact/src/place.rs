@@ -132,10 +132,13 @@ mod tests {
             Ready::check(&self.file, self.copy(bytes), before).unwrap()
         }
 
-        /// Writes after the clock of the file system moved on. Two writes in one tick look the same.
+        /// Writes until the time of the file moves on. Two writes in one tick of the file system look
+        /// the same.
         fn write_later(&self, bytes: &str) {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            fs::write(&self.file.path, bytes).unwrap();
+            let before = Fingerprint::of(&self.file.path).unwrap();
+            while Fingerprint::of(&self.file.path).unwrap() == before {
+                fs::write(&self.file.path, bytes).unwrap();
+            }
         }
 
         fn text(&self) -> [String; 2] {
