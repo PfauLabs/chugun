@@ -20,7 +20,9 @@ jobs:
         run: |
           export CHUGUN_STORE='D:\s' CHUGUN_CONFIG='D:\none' CHUGUN_STRICT=1
           mkdir -p /d/w && cd /d/w; for t in one two; do cargo new -q --vcs none $t --name app; echo 'pub fn n() -> u32 { 1 }' > $t/src/lib.rs; done
-          for t in one two; do (cd $t; RUSTC_WRAPPER="$GITHUB_WORKSPACE/target/debug/chugun.exe" cargo build 2>&1; ./target/debug/app.exe); done; cut -c1-400 /d/s/chugun.log; "$GITHUB_WORKSPACE/target/debug/chugun.exe" explain app
+          for t in one two; do (cd $t; RUSTC_WRAPPER="$GITHUB_WORKSPACE/target/debug/chugun.exe" cargo build 2>&1; ./target/debug/app.exe); done; cut -c1-400 /d/s/chugun.log; export PATH="$GITHUB_WORKSPACE/target/debug:$PATH"; chugun explain app
+          set +e; cd one; echo 'pub fn k(a: u32) -> u32 { return a; } #[test] fn t() { assert_eq!(k(1), 1) }' >> src/lib.rs
+          for c in "clippy" "test" "test" "compact" "gc" "sweep --report target" "status" "doctor"; do echo "== chugun $c"; timeout 300 chugun $c 2>&1 | tail -15; echo "code ${PIPESTATUS[0]}"; done; true
       - name: tests
         if: always()
         run: cargo nextest run --workspace --locked --no-fail-fast > "$RUNNER_TEMP/tests.log" 2>&1 || { grep -E 'FAIL|Summary' "$RUNNER_TEMP/tests.log" | sort -u; exit 1; }

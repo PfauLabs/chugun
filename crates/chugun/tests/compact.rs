@@ -202,6 +202,7 @@ fn compression_changes_nothing_that_cargo_or_a_program_sees() {
         "{log}"
     );
     let hit = f.path("three/target/debug/app");
+    let hit = hit.with_extension(EXE_EXTENSION);
     assert!(
         is_compressed(&hit),
         "a hit keeps the compression of the store"

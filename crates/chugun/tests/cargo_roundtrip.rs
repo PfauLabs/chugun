@@ -202,8 +202,12 @@ fn workspace_members_share_across_worktrees_and_stay_correct() {
             .any(|(_, b)| contains(b, &two.join("c")))
     );
 
-    let remap = format!("--remap-path-prefix={}=/chugun/cwd", two.display());
-    let shim = flags::wrapper(&base.join("remap-only"), &[remap]);
+    let profile = two.join("target").join("debug");
+    let remaps = [
+        format!("--remap-path-prefix={}=/chugun/cwd", two.display()),
+        format!("--remap-path-prefix={}=/chugun/target", profile.display()),
+    ];
+    let shim = flags::wrapper(&base.join("remap-only"), &remaps);
     cargo(&two, &store, &["clean"]);
     cargo_with(&shim, &two, &store, &["build"]);
     for (krate, hit) in ["a", "b", "c"].iter().zip(&hit_bytes) {

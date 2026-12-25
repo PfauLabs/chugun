@@ -32,7 +32,6 @@ fn system_variables() -> impl Iterator<Item = (&'static str, OsString)> {
         "SystemRoot",
         "TEMP",
         "TMP",
-        "USERPROFILE",
     ];
     names
         .into_iter()
@@ -221,6 +220,7 @@ impl Unit<'_> {
         cmd.current_dir(&self.cwd)
             .env_clear()
             .env("HOME", self.lab.home())
+            .env("USERPROFILE", self.lab.home())
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .envs(system_variables())
             .env("CHUGUN_STORE", &self.store)

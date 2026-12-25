@@ -1036,7 +1036,11 @@ fn reading_macro(body: &str) -> String {
     )
 }
 
+/// None on Windows, where chugun has no library to put into rustc.
 fn watched_labs() -> Vec<Lab> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let nightly = rustc(NIGHTLY).map(Lab::new);
     [Some(stable_lab()), nightly]
         .into_iter()
@@ -1470,10 +1474,10 @@ fn a_char_literal_does_not_hide_the_read_of_a_macro() {
 use proc_macro::TokenStream;
 #[proc_macro]
 pub fn forty_two(_: TokenStream) -> TokenStream {{
-    match 'x' {{ '\''|'"' => TokenStream::new(), _ => std::fs::read_to_string("{}").unwrap().parse().unwrap() }}
+    match 'x' {{ '\''|'"' => TokenStream::new(), _ => std::fs::read_to_string({:?}).unwrap().parse().unwrap() }}
 }}
 "#,
-            lab.work().join("world.txt").display()
+            lab.work().join("world.txt")
         ),
     );
     lab.write("app/src/lib.rs", "pub fn f() -> u32 { pm::forty_two!() }\n");
