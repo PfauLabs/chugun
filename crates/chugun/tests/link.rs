@@ -1,5 +1,3 @@
-#![cfg(target_os = "macos")]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -68,10 +66,18 @@ fn workspace(root: &Path, base_value: u32) {
         root,
         "app/build.rs",
         "fn main() {\n\
-         println!(\"cargo:rustc-link-lib=framework=CoreFoundation\");\n\
-         println!(\"cargo:rerun-if-env-changed=CHUGUN_TEST_HEADERPAD\");\n\
-         let pad = std::env::var(\"CHUGUN_TEST_HEADERPAD\").unwrap_or_else(|_| \"0x400\".into());\n\
-         println!(\"cargo:rustc-link-arg-bins=-Wl,-headerpad,{pad}\");\n}\n",
+         println!(\"cargo:rerun-if-env-changed=CHUGUN_TEST_LIBRARY\");\n\
+         println!(\"cargo:rerun-if-env-changed=CHUGUN_TEST_NUMBER\");\n\
+         let mac = std::env::var(\"CARGO_CFG_TARGET_OS\").unwrap() == \"macos\";\n\
+         let (library, option) = if mac {\n\
+             (\"framework=CoreFoundation\", \"-headerpad,\")\n\
+         } else {\n\
+             (\"dylib=m\", \"-z,stack-size=\")\n\
+         };\n\
+         let library = std::env::var(\"CHUGUN_TEST_LIBRARY\").unwrap_or_else(|_| library.into());\n\
+         println!(\"cargo:rustc-link-lib={library}\");\n\
+         let number = std::env::var(\"CHUGUN_TEST_NUMBER\").unwrap_or_else(|_| \"0x400000\".into());\n\
+         println!(\"cargo:rustc-link-arg-bins=-Wl,{option}{number}\");\n}\n",
     );
 }
 
@@ -169,10 +175,14 @@ fn plain_with_chugun_flags(base: &Path, root: &Path, store: &Path) {
         &shim,
         format!(
             "#!/bin/sh\nr=\"$1\"; shift\nexec \"$r\" --remap-path-prefix={cwd}=/chugun/cwd \
-             --remap-path-prefix={profile}=/chugun/target \
-             -Clink-arg=-Wl,-oso_prefix,{profile}/ \"$@\"\n",
+             --remap-path-prefix={profile}=/chugun/target {link} \"$@\"\n",
             cwd = root.display(),
             profile = profile.display(),
+            link = if cfg!(target_os = "macos") {
+                format!("-Clink-arg=-Wl,-oso_prefix,{}/", profile.display())
+            } else {
+                String::new()
+            },
         ),
     )
     .unwrap();
@@ -215,7 +225,9 @@ fn executables_hit_in_another_worktree_and_equal_a_plain_build() {
     }
 
     let delivered = link_outputs(&two);
-    assert!(delivered.keys().any(|k| k.ends_with(".rcgu.o")));
+    assert!(!delivered.is_empty());
+    let has_objects = delivered.keys().any(|k| k.ends_with(".rcgu.o"));
+    assert_eq!(has_objects, cfg!(target_os = "macos"));
     for (name, bytes) in &delivered {
         assert!(!contains(bytes, &one), "{name} holds the other worktree");
         assert!(!contains(bytes, &two), "{name} holds its own worktree");
@@ -294,14 +306,14 @@ fn a_changed_link_argument_or_dependency_misses() {
     let first = link_outputs(&root);
 
     let seen = events(&store, 0).len();
-    cargo.build_all(&root, &[("CHUGUN_TEST_HEADERPAD", "0x500")]);
+    cargo.build_all(&root, &[("CHUGUN_TEST_NUMBER", "0x500000")]);
     let padded = events(&store, seen);
     assert!(has(&padded, "miss-published", "app"), "{padded:?}");
     assert_ne!(link_outputs(&root), first);
 
     let seen = events(&store, 0).len();
     workspace(&root, 2);
-    cargo.build_all(&root, &[("CHUGUN_TEST_HEADERPAD", "0x500")]);
+    cargo.build_all(&root, &[("CHUGUN_TEST_NUMBER", "0x500000")]);
     let edited = events(&store, seen);
     for label in ["app", "it", "ex"] {
         assert!(has(&edited, "miss-published", label), "{edited:?}");
@@ -382,6 +394,7 @@ fn a_nightly_record_reads_every_rlib_that_the_link_loaded() {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn sdk_path() -> PathBuf {
     let out = Command::new("xcrun")
         .args(["--show-sdk-path", "--sdk", "macosx"])
@@ -390,8 +403,10 @@ fn sdk_path() -> PathBuf {
     PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
 }
 
+#[cfg(target_os = "macos")]
 const FRAMEWORK_TBD: &str = "System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd";
 
+#[cfg(target_os = "macos")]
 #[test]
 fn a_changed_framework_file_of_the_sdk_misses() {
     let dir = TempDir::new().unwrap();
@@ -439,4 +454,67 @@ fn a_changed_framework_file_of_the_sdk_misses() {
     let changed = events(&store, seen);
     assert!(has(&changed, "miss-published", "app"), "{changed:?}");
     assert!(!has(&changed, "hit", "app"), "{changed:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn another_file_for_a_system_library_misses() {
+    let dir = TempDir::new().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("ws");
+    let store = base.join("store");
+    let library = |place: &str, kind: &str, value: u32| {
+        write(
+            &base,
+            "ping.c",
+            &format!("int ping(void) {{ return {value}; }}\n"),
+        );
+        fs::create_dir_all(base.join(place)).unwrap();
+        let file = base.join(place).join(format!("libping.{kind}"));
+        let object = base.join("ping.o");
+        let run = |program: &str, args: &[&str], to: &Path, from: &Path| {
+            let mut command = Command::new(program);
+            let done = command.args(args).arg(to).arg(from).status().unwrap();
+            assert!(done.success());
+        };
+        if kind == "so" {
+            run(
+                "cc",
+                &["-shared", "-fPIC", "-o"],
+                &file,
+                &base.join("ping.c"),
+            );
+        } else {
+            run("cc", &["-c", "-o"], &object, &base.join("ping.c"));
+            run("ar", &["rcs"], &file, &object);
+        }
+    };
+    library("second", "so", 1);
+    workspace(&root, 1);
+    let cargo = Cargo {
+        wrapper: chugun(),
+        store: &store,
+        toolchain: None,
+    };
+    let places = std::env::join_paths(["first", "second"].map(|p| base.join(p))).unwrap();
+    let env = [
+        ("LIBRARY_PATH", places.to_str().unwrap()),
+        ("CHUGUN_TEST_LIBRARY", "dylib=ping"),
+    ];
+    let built = |event: &str, why: &str| {
+        let seen = events(&store, 0).len();
+        cargo.run(&root, &["clean"], &[]);
+        cargo.build_all(&root, &env);
+        let new = events(&store, seen);
+        assert!(has(&new, event, "app"), "{why}: {new:?}");
+    };
+    built("miss-published", "the first build");
+    built("hit", "nothing changed");
+    library("second", "so", 2);
+    built("miss-published", "the library changed");
+    library("second", "a", 3);
+    built("miss-published", "another kind of the library appeared");
+    library("first", "so", 4);
+    built("miss-published", "the search finds another file first");
+    built("hit", "nothing changed");
 }

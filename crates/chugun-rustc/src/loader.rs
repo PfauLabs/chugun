@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use chugun_watch::word;
+use chugun_watch::{elf, word};
 
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const HEADER: usize = 32;
@@ -19,12 +19,23 @@ const DEPENDENCY_COMMANDS: [u32; 5] = [
 const SHARED_CACHE: [&str; 2] = ["/usr/lib/", "/System/Library/"];
 const MAX_COMMANDS: u32 = 1 << 20;
 
-/// True unless the file is a 64-bit Mach-O whose dependencies all have a path in the dyld
-/// shared cache. dyld finds such a dependency without `DYLD_FALLBACK_LIBRARY_PATH`. Any other
-/// dependency name, and any file that chugun cannot read as such a Mach-O, can reach the
-/// fallback path.
+/// The variable whose directories the loader searches for a library that it does not find by
+/// another way.
+pub const SEARCH_PATH: &str = if cfg!(target_os = "macos") {
+    "DYLD_FALLBACK_LIBRARY_PATH"
+} else {
+    "LD_LIBRARY_PATH"
+};
+
+/// True unless the loader finds each dependency of the file without `SEARCH_PATH`: a 64-bit
+/// Mach-O whose dependencies all have a path in the dyld shared cache, or an ELF file that needs
+/// only libraries that rustc itself has loaded. A file that chugun cannot read as one of these
+/// can reach the search path.
 #[must_use]
-pub fn reaches_fallback_path(dylib: &Path) -> bool {
+pub fn reaches_search_path(dylib: &Path) -> bool {
+    if let Some(needed) = elf::needed(dylib) {
+        return !needed.iter().all(|name| elf::is_base_library(name));
+    }
     commands(dylib).is_none_or(|(count, bytes)| reaches(count, &bytes))
 }
 
@@ -119,7 +130,29 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_a_mach_o_reaches_the_fallback_path() {
-        assert!(reaches_fallback_path(Path::new("/nonexistent/lib.dylib")));
-        assert!(reaches_fallback_path(Path::new(file!())));
+        assert!(reaches_search_path(Path::new("/nonexistent/lib.dylib")));
+        assert!(reaches_search_path(Path::new(file!())));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_base_libraries_keep_the_loader_of_linux_off_the_search_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name).display().to_string();
+        std::fs::write(at("ping.c"), "int ping(void) { return 1; }\n").unwrap();
+        std::fs::write(
+            at("pong.c"),
+            "int ping(void); int pong(void) { return ping(); }\n",
+        )
+        .unwrap();
+        let shared = |out: &str, from: &[String]| {
+            let mut cc = std::process::Command::new("cc");
+            cc.args(["-shared", "-fPIC", "-o", &at(out)]).args(from);
+            assert!(cc.status().unwrap().success());
+        };
+        shared("libping.so", &[at("ping.c")]);
+        shared("libpong.so", &[at("pong.c"), at("libping.so")]);
+        assert!(!reaches_search_path(&dir.path().join("libping.so")));
+        assert!(reaches_search_path(&dir.path().join("libpong.so")));
     }
 }

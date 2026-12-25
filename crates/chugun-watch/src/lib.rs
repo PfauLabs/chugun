@@ -5,6 +5,7 @@
 //! A macro reaches the world only through functions that its dylib imports. So the lines are
 //! complete for a dylib whose imports are all known: each one is watched or harmless.
 
+pub mod elf;
 mod imports;
 
 use std::ffi::{OsStr, OsString};

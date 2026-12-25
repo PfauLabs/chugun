@@ -207,8 +207,8 @@ fn probe(chugun: &Path) -> Result<String> {
     )))
 }
 
-/// The library, and on macOS the program too: elsewhere chugun does not store what a linker makes.
-const UNITS: usize = if cfg!(target_os = "macos") { 2 } else { 1 };
+/// The library and the program.
+const UNITS: usize = 2;
 
 fn is_hit(line: &str) -> bool {
     line.split_whitespace().any(|word| word == "hit")

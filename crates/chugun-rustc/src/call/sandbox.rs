@@ -1,4 +1,5 @@
-//! Runs a clippy-driver call under a Seatbelt profile that kills a process that forks.
+//! Runs a clippy-driver call under a guard that kills a process that forks: a Seatbelt profile
+//! on macOS, and a seccomp filter on Linux.
 //!
 //! The lints of the `clippy::cargo` group run `cargo metadata` as a subprocess. Their answer
 //! depends on manifests that no read covers. A record of such a run would be wrong, whatever
@@ -6,10 +7,14 @@
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
+use std::io;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
-use chugun_action::run::Env;
+use chugun_action::coord::SlotHandover;
+use chugun_action::run::{self, Env, Run};
 use chugun_fence::{SANDBOX_EXEC, fork_guard};
+use chugun_seccomp::{can_deny_forks, deny_forks};
 
 /// `sandbox-exec` is a restricted binary, so the system removes the `DYLD_` variables from
 /// the environment that it passes on. The script puts the values back before the exec.
@@ -36,25 +41,52 @@ fn script(env: impl Fn(&str) -> Option<OsString>) -> String {
     text
 }
 
-/// False when the platform has no `sandbox-exec`.
+/// False when the platform has no guard.
 #[must_use]
 pub fn is_available() -> bool {
-    Path::new(SANDBOX_EXEC).exists()
+    can_deny_forks() || Path::new(SANDBOX_EXEC).exists()
 }
 
-/// How to run a program under the profile.
+/// How to run a program under the guard.
 pub struct Fenced {
     pub program: OsString,
     pub args: Vec<OsString>,
-    /// The variables that `sandbox-exec` gets in addition to ours.
+    /// The variables that the program gets in addition to ours.
     pub env: Vec<(OsString, OsString)>,
+    prepare: fn(&mut Command),
 }
 
-/// The program gets the variables of `env` in addition to ours. The variables of the loader go
-/// only through the script: with System Integrity Protection off, `sandbox-exec` keeps them, and
-/// it stops when it cannot load a library that is made for the program.
+impl Fenced {
+    /// Runs the program and holds its output back.
+    ///
+    /// # Errors
+    /// Returns an error when the program cannot be started.
+    pub fn run(&self, stdin: Stdio, slot: SlotHandover) -> io::Result<Run> {
+        let Self {
+            program, args, env, ..
+        } = self;
+        run::capture(program, args, env, stdin, slot, self.prepare)
+    }
+}
+
+/// The program gets the variables of `env` in addition to ours.
 #[must_use]
 pub fn wrap(program: &OsString, args: &[OsString], env: &Env) -> Fenced {
+    if can_deny_forks() {
+        return Fenced {
+            program: program.clone(),
+            args: args.to_vec(),
+            env: env.to_vec(),
+            prepare: deny_forks,
+        };
+    }
+    in_seatbelt(program, args, env)
+}
+
+/// The variables of the loader go only through the script: with System Integrity Protection off,
+/// `sandbox-exec` keeps them, and it stops when it cannot load a library that is made for the
+/// program.
+fn in_seatbelt(program: &OsString, args: &[OsString], env: &Env) -> Fenced {
     let value = |name: &str| {
         let added = env.iter().rev().find(|(n, _)| n == name);
         added
@@ -80,6 +112,7 @@ pub fn wrap(program: &OsString, args: &[OsString], env: &Env) -> Fenced {
             .filter(|(name, _)| !for_the_script(name))
             .cloned()
             .collect(),
+        prepare: |_| {},
     }
 }
 
@@ -91,7 +124,7 @@ mod tests {
     fn a_loader_variable_reaches_the_program_and_not_the_fence() {
         let log = ("CHUGUN_WATCH_LOG".into(), "/store/log".into());
         let insert = ("DYLD_INSERT_LIBRARIES".into(), "/store/watch.dylib".into());
-        let fenced = wrap(&"driver".into(), &[], &[insert, log.clone()]);
+        let fenced = in_seatbelt(&"driver".into(), &[], &[insert, log.clone()]);
         let restored = "export DYLD_INSERT_LIBRARIES='/store/watch.dylib'; ";
         let has = |arg: &OsString| arg.to_str().is_some_and(|text| text.contains(restored));
         assert!(fenced.args.iter().any(has), "{:?}", fenced.args);

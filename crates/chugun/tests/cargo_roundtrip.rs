@@ -70,13 +70,18 @@ fn cargo_accepts_delivered_outputs_as_fresh() {
     write(&root, "b/src/lib.rs", "pub fn b() -> u32 { a::a() + 1 }\n");
 
     cargo(&root, &store, &["build"]);
-    assert_eq!(events(&store), ["miss-published a", "miss-published b"]);
+    // Cargo starts `b` when the metadata of `a` is there, so `b` can end first.
+    let mut cold = events(&store);
+    cold.sort();
+    assert_eq!(cold, ["miss-published a", "miss-published b"]);
 
     cargo(&root, &store, &["clean"]);
     let started = SystemTime::now();
     let rebuilt = cargo(&root, &store, &["build"]);
     assert!(rebuilt.contains("Compiling a") && rebuilt.contains("Compiling b"));
-    assert_eq!(&events(&store)[2..], ["hit a", "hit b"]);
+    let mut warm = events(&store).split_off(2);
+    warm.sort();
+    assert_eq!(warm, ["hit a", "hit b"]);
     let rlib = fs::read_dir(root.join("target/debug/build/b"))
         .unwrap()
         .flatten()

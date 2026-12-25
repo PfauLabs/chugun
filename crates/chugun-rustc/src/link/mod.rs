@@ -1,0 +1,294 @@
+//! Inputs of the link step of an executable. Every input that chugun cannot bound makes the
+//! call a pass-through. A bounded input becomes part of one identity digest in the key.
+
+pub mod gnu;
+mod ld64;
+
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::args::{LinkDir, Opt, Unit};
+use crate::policy::{RustcPolicy, Unsupported};
+use crate::toolchain::Toolchain;
+use chugun_action::digest::{Digest, KeyHasher};
+use chugun_action::roots::absolute;
+use chugun_action::snapshot::DigestCache;
+
+const UNBOUNDED_ENV: &[&str] = &["COMPILER_PATH", "GCC_EXEC_PREFIX"];
+
+/// The linkers whose inputs chugun can bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Linkers {
+    /// The linker of macOS.
+    Ld64,
+    /// The linkers of a GNU system: ld, gold, lld and mold.
+    Gnu,
+}
+
+impl Linkers {
+    #[must_use]
+    pub fn of(host: &str) -> Option<Self> {
+        if host.ends_with("-apple-darwin") {
+            Some(Self::Ld64)
+        } else if host.ends_with("-linux-gnu") {
+            Some(Self::Gnu)
+        } else {
+            None
+        }
+    }
+}
+
+pub struct LinkInput {
+    pub identity: Digest,
+    pub linkers: Linkers,
+    /// The directories of a library search, for a linker whose report does not name the paths
+    /// that it did not find.
+    pub search: Vec<PathBuf>,
+}
+
+fn unbounded(what: impl Into<String>) -> RustcPolicy {
+    RustcPolicy::UnboundedLinkInput(what.into())
+}
+
+/// The linker, the SDK and the libraries that the arguments name, as one digest.
+///
+/// # Errors
+/// Returns the policy that makes the link a pass-through.
+pub fn identify(
+    unit: &Unit,
+    toolchain: &Toolchain,
+    cwd: &Path,
+    has_target_root: bool,
+    cache: &DigestCache,
+) -> Result<LinkInput, RustcPolicy> {
+    let linkers = check_target(unit, toolchain)?;
+    if !has_target_root {
+        return Err(unbounded(
+            "the output directory has no build or deps ancestor",
+        ));
+    }
+    check_unset(UNBOUNDED_ENV)?;
+    unit.opts.iter().try_for_each(check_flavor)?;
+    let mut h = KeyHasher::new("link-identity/v1");
+    library_path(&mut h)?;
+    let find = Finder { cwd, cache };
+    let strip = |h: &mut KeyHasher| strip_identity(h, unit, toolchain, &find);
+    let search = match linkers {
+        Linkers::Ld64 => {
+            ld64::identify(&mut h, unit, &find, &strip)?;
+            Vec::new()
+        }
+        Linkers::Gnu => {
+            h.str("linkers", "gnu/v1");
+            strip(&mut h)?;
+            gnu::identify(&mut h, unit, toolchain, &find)?
+        }
+    };
+    wrapper_environment(&mut h);
+    Ok(LinkInput {
+        identity: h.finish(),
+        linkers,
+        search,
+    })
+}
+
+/// The compiler driver of Nix is a script that takes flags from these variables.
+fn wrapper_environment(h: &mut KeyHasher) {
+    let mut found: Vec<(OsString, OsString)> = std::env::vars_os()
+        .filter(|(name, _)| name.as_encoded_bytes().starts_with(b"NIX_"))
+        .collect();
+    found.sort();
+    for (name, value) in found {
+        h.os("wrapper-variable", &name);
+        h.os("wrapper-value", &value);
+    }
+}
+
+/// rustc copies a static library into the rlib or links it. The key holds each `.a` file in the
+/// `-L native` directories, so the library must be one of them.
+///
+/// # Errors
+/// Returns the policy that makes the call a pass-through.
+pub fn check_static_libraries(unit: &Unit, cwd: &Path) -> Result<(), RustcPolicy> {
+    let named = unit.opts.iter().filter(|o| o.flag == "-l");
+    for name in named.filter_map(|o| static_library(o.value_str())) {
+        if static_file(&unit.link_dirs, cwd, &name).is_none() {
+            return Err(RustcPolicy::Unsupported(Unsupported::StaticNativeLibrary));
+        }
+    }
+    Ok(())
+}
+
+/// The file name of the library in `static[:modifiers]=name[:rename]`.
+fn static_library(spec: &str) -> Option<String> {
+    let (kind, name) = spec.split_once('=')?;
+    let (kind, modifiers) = kind.split_once(':').unwrap_or((kind, ""));
+    let name = name.split(':').next().unwrap_or(name);
+    if !kind.starts_with("static") {
+        return None;
+    }
+    let verbatim = modifiers.split(',').any(|m| m == "+verbatim");
+    Some(if verbatim {
+        name.to_owned()
+    } else {
+        format!("lib{name}.a")
+    })
+}
+
+fn static_file(dirs: &[LinkDir], cwd: &Path, file: &str) -> Option<PathBuf> {
+    dirs.iter()
+        .filter(|d| d.is_native_dir())
+        .map(|d| absolute(cwd, &d.path).join(file))
+        .find(|p| p.is_file() && p.extension().is_some_and(|e| e == "a"))
+}
+
+fn check_target(unit: &Unit, toolchain: &Toolchain) -> Result<Linkers, RustcPolicy> {
+    let host = &toolchain.host;
+    let linkers = Linkers::of(host).ok_or_else(|| unbounded(format!("host {host}")))?;
+    match unit.target.as_deref() {
+        Some(target) if target != host => Err(unbounded(format!("target {target}"))),
+        _ => Ok(linkers),
+    }
+}
+
+fn check_unset(names: &[&str]) -> Result<(), RustcPolicy> {
+    match names.iter().find(|name| std::env::var_os(name).is_some()) {
+        Some(name) => Err(unbounded(format!("environment variable {name}"))),
+        None => Ok(()),
+    }
+}
+
+/// The value is a key input, and every file that a search finds or misses is a read of the
+/// record. The reads alone would not bound the link: another directory order could find a
+/// library that the record never looked for. A relative entry names a directory below the
+/// working directory, which the key does not hold, so it passes through.
+fn library_path(h: &mut KeyHasher) -> Result<(), RustcPolicy> {
+    let Some(value) = std::env::var_os("LIBRARY_PATH") else {
+        return Ok(());
+    };
+    if std::env::split_paths(&value).any(|dir| !dir.is_absolute()) {
+        return Err(unbounded("LIBRARY_PATH with a relative or empty entry"));
+    }
+    h.os("library-path", &value);
+    Ok(())
+}
+
+fn check_flavor(opt: &Opt) -> Result<(), RustcPolicy> {
+    if opt.flag != "-C" {
+        return Ok(());
+    }
+    let value = opt.value_str();
+    match value.split_once('=').unwrap_or((value, "")) {
+        (name @ ("linker-flavor" | "link-self-contained"), _) => {
+            Err(unbounded(format!("-C {name}")))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Finds and reads the programs of a link.
+struct Finder<'a> {
+    cwd: &'a Path,
+    cache: &'a DigestCache,
+}
+
+/// The program that rustc starts to link, such as `cc`.
+struct Driver(PathBuf);
+
+impl Driver {
+    fn text(&self, args: &[&str]) -> Option<String> {
+        run_text(&self.0, args).map(|text| text.trim_end().to_owned())
+    }
+}
+
+impl Finder<'_> {
+    fn digest(&self, h: &mut KeyHasher, tag: &str, file: &Path) -> Result<(), RustcPolicy> {
+        let digest = self.cache.answer(file).have(file);
+        h.digest(tag, &digest.map_err(|e| unbounded(e.to_string()))?);
+        Ok(())
+    }
+
+    /// The linker of `-C linker`, or `cc`, with its version in the key.
+    fn driver(&self, h: &mut KeyHasher, unit: &Unit) -> Result<Driver, RustcPolicy> {
+        let named = |o: &Opt| {
+            let value = (o.flag == "-C").then(|| o.value_str())?;
+            value.strip_prefix("linker=").map(OsString::from)
+        };
+        let name = unit.opts.iter().rev().find_map(named);
+        let linker = self
+            .program(name.as_deref().unwrap_or(OsStr::new("cc")))
+            .ok_or_else(|| unbounded("the linker is not found"))?;
+        self.digest(h, "linker", &linker)?;
+        let version = run_text(&linker, &["--version"])
+            .ok_or_else(|| unbounded("the linker does not print its version"))?;
+        h.str("linker-version", &version);
+        Ok(Driver(linker))
+    }
+
+    fn program(&self, name: &OsStr) -> Option<PathBuf> {
+        let executable = |p: &Path| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        };
+        if Path::new(name).components().count() > 1 {
+            let path = absolute(self.cwd, Path::new(name));
+            return executable(&path).then_some(path);
+        }
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|dir| absolute(self.cwd, &dir).join(name))
+            .find(|p| executable(p))
+    }
+}
+
+/// With `-C strip`, rustc runs a tool on the linked file: the `rust-objcopy` of the toolchain,
+/// or `/usr/bin/strip` in older versions. The key holds each one that exists. A run whose tool
+/// fails gives a warning and a file that is not stripped, and the publish gate refuses it.
+fn strip_identity(
+    h: &mut KeyHasher,
+    unit: &Unit,
+    toolchain: &Toolchain,
+    find: &Finder<'_>,
+) -> Result<(), RustcPolicy> {
+    let strips = |o: &Opt| {
+        o.flag == "-C"
+            && o.value_str()
+                .strip_prefix("strip=")
+                .is_some_and(|v| v != "none")
+    };
+    if !unit.opts.iter().any(strips) {
+        return Ok(());
+    }
+    let objcopy = toolchain
+        .sysroot
+        .join("lib/rustlib")
+        .join(&toolchain.host)
+        .join("bin/rust-objcopy");
+    let real_strip =
+        run_text(Path::new("xcrun"), &["-f", "strip"]).map(|p| PathBuf::from(p.trim()));
+    let tools = [Some(objcopy), Some("/usr/bin/strip".into()), real_strip];
+    for tool in tools.into_iter().flatten().filter(|p| p.is_file()) {
+        find.digest(h, "strip-tool", &tool)?;
+    }
+    Ok(())
+}
+
+/// The library of a `-l` option and whether it is a framework.
+fn library_name(spec: &str) -> Result<(bool, &str), RustcPolicy> {
+    let (kind, rest) = spec.split_once('=').unwrap_or(("", spec));
+    let kind = kind.split(':').next().unwrap_or("");
+    let name = rest.split(':').next().unwrap_or("");
+    match kind {
+        "" | "dylib" if !name.is_empty() => Ok((false, name)),
+        "framework" if !name.is_empty() => Ok((true, name)),
+        _ => Err(unbounded(format!("-l {spec}"))),
+    }
+}
+
+fn run_text(program: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new(program).args(args).output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8(out.stdout).ok())?
+}

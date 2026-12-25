@@ -10,6 +10,7 @@ use crate::args;
 use crate::depinfo::{
     DepInfo, escape_env, expand_template, unescape_env, with_full_out_dir, without_files,
 };
+use crate::link::Linkers;
 use crate::link_report::{INPUT, LinkReport, NOT_FOUND, OUTPUT, VERSION};
 
 /// The escaping of `escape_dep_filename` in `rustc_interface/src/passes.rs`.
@@ -276,7 +277,8 @@ proptest! {
 
     #[test]
     fn link_report_parse_never_panics(bytes in vec(any::<u8>(), 0..64)) {
-        let _ = LinkReport::parse(&bytes);
+        let _ = LinkReport::parse(&bytes, Linkers::Ld64);
+        let _ = LinkReport::parse(&bytes, Linkers::Gnu);
     }
 
     /// ld64 writes one record per opcode: the byte, the text, and a NUL.
@@ -293,7 +295,7 @@ proptest! {
         };
         let empty_path = records.iter().any(|(o, t)| (*o == INPUT || *o == NOT_FOUND) && t.is_empty());
         let complete = count(VERSION) == 1 && count(OUTPUT) == 1 && !empty_path;
-        match LinkReport::parse(&bytes) {
+        match LinkReport::parse(&bytes, Linkers::Ld64) {
             Some(report) => {
                 prop_assert!(complete);
                 prop_assert_eq!(report.inputs, paths(INPUT));

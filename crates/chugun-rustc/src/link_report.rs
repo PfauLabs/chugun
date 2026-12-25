@@ -1,7 +1,11 @@
-//! The binary file that `ld -dependency_info` writes: a version record, one record per input
-//! file that the linker opened, one per file that it looked for and did not find, and the
-//! output file. Each record is one opcode byte and a NUL-terminated string.
+//! What a linker writes about the files that it opened.
+//!
+//! `ld -dependency_info` of macOS writes a version record, one record per input file, one per
+//! file that it looked for and did not find, and the output file. Each record is one opcode byte
+//! and a NUL-terminated string. `--dependency-file` of a GNU linker is a rule for make, with an
+//! empty rule for each input file, and names no file that was not found.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
@@ -10,6 +14,8 @@ use std::path::{Path, PathBuf};
 use chugun_action::bytes::split_once;
 use chugun_action::error::{Context, Error, Result};
 use chugun_action::snapshot::Nanos;
+
+use crate::link::Linkers;
 
 pub(crate) const VERSION: u8 = 0x00;
 pub(crate) const INPUT: u8 = 0x10;
@@ -43,8 +49,11 @@ impl Scratch {
     }
 
     #[must_use]
-    pub fn flag(&self) -> OsString {
-        let mut flag = OsString::from("-Clink-arg=-Wl,-dependency_info,");
+    pub fn flag(&self, linkers: Linkers) -> OsString {
+        let mut flag = OsString::from(match linkers {
+            Linkers::Ld64 => "-Clink-arg=-Wl,-dependency_info,",
+            Linkers::Gnu => "-Clink-arg=-Wl,--dependency-file=",
+        });
         flag.push(&self.0);
         flag
     }
@@ -62,10 +71,34 @@ pub struct LinkReport {
 }
 
 impl LinkReport {
+    #[must_use]
+    pub fn parse(bytes: &[u8], linkers: Linkers) -> Option<Self> {
+        match linkers {
+            Linkers::Ld64 => Self::records(bytes),
+            Linkers::Gnu => Self::rules(bytes),
+        }
+    }
+
+    /// `None` when the first rule and the empty rules name other files. A cut file and a path
+    /// with a blank or another character that make reads give such a difference.
+    fn rules(bytes: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(bytes).ok()?.replace("\\\n", " ");
+        let mut rules = text.strip_suffix('\n')?.lines().filter(|l| !l.is_empty());
+        let (_, listed) = rules.next()?.split_once(": ")?;
+        let listed: BTreeSet<&str> = listed.split_whitespace().collect();
+        let alone = rules
+            .map(|rule| rule.strip_suffix(':'))
+            .collect::<Option<BTreeSet<&str>>>()?;
+        let special = |c: char| matches!(c, '\\' | '$' | '#') || c.is_whitespace();
+        (listed == alone && !alone.iter().any(|p| p.contains(special))).then(|| Self {
+            inputs: listed.into_iter().map(PathBuf::from).collect(),
+            not_found: Vec::new(),
+        })
+    }
+
     /// `None` when the bytes are not a complete report: no version record, no output record,
     /// an unknown opcode, or a record without its terminator.
-    #[must_use]
-    pub fn parse(bytes: &[u8]) -> Option<Self> {
+    fn records(bytes: &[u8]) -> Option<Self> {
         let mut report = Self {
             inputs: Vec::new(),
             not_found: Vec::new(),
@@ -105,13 +138,32 @@ mod tests {
         bytes.extend(record(0x10, "/sdk/a.tbd"));
         bytes.extend(record(0x11, "/sdk/b.dylib"));
         bytes.extend(record(0x40, "out"));
-        let report = LinkReport::parse(&bytes).unwrap();
+        let report = LinkReport::records(&bytes).unwrap();
         assert_eq!(report.inputs, [PathBuf::from("/sdk/a.tbd")]);
         assert_eq!(report.not_found, [PathBuf::from("/sdk/b.dylib")]);
-        assert!(LinkReport::parse(&bytes[..bytes.len() - 1]).is_none());
-        assert!(LinkReport::parse(&bytes[..bytes.len() - 5]).is_none());
+        assert!(LinkReport::records(&bytes[..bytes.len() - 1]).is_none());
+        assert!(LinkReport::records(&bytes[..bytes.len() - 5]).is_none());
         let mut unknown = bytes.clone();
         unknown.extend(record(0x20, "x"));
-        assert!(LinkReport::parse(&unknown).is_none());
+        assert!(LinkReport::records(&unknown).is_none());
+    }
+
+    #[test]
+    fn a_rule_file_names_each_input_twice() {
+        let gnu =
+            b"o/main: \\\n  /usr/lib/Scrt1.o \\\n  o/main.o\n\n/usr/lib/Scrt1.o:\n\no/main.o:\n";
+        let mold = b"o/main: /usr/lib/Scrt1.o o/main.o\n\n/usr/lib/Scrt1.o:\n\no/main.o:\n";
+        for text in [&gnu[..], &mold[..]] {
+            let report = LinkReport::rules(text).unwrap();
+            let expected = ["/usr/lib/Scrt1.o", "o/main.o"].map(PathBuf::from);
+            assert_eq!(report.inputs, expected);
+            for end in 0..text.len() {
+                assert!(LinkReport::rules(&text[..end]).is_none(), "{end}");
+            }
+        }
+        for path in ["a b.o", "a\\ b.o", "a$$b.o", "a\\#b.o"] {
+            let text = format!("out: {path}\n\n{path}:\n");
+            assert!(LinkReport::rules(text.as_bytes()).is_none(), "{path}");
+        }
     }
 }

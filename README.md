@@ -120,7 +120,7 @@ compress = true   # false turns compression off
 
 ## Limits
 
-chugun is young and mostly used on macOS. On Linux it caches libraries and `cargo check`, but links executables every time and compresses nothing. It can't watch macros there, so it only caches crates whose macros pass a source check or are on a reviewed list. ext4 has no clones, so copies take real space. Windows isn't supported.
+chugun is young and mostly used on macOS. On Linux it compresses nothing. It can't watch macros there, so it only caches crates whose macros pass a source check or are on a reviewed list. ext4 has no clones, so copies take real space. Windows isn't supported.
 
 The cache is local. To share builds between machines or with CI, use sccache.
 

@@ -12,6 +12,7 @@ categories.workspace = true
 [dependencies]
 chugun-action.workspace = true
 chugun-fence.workspace = true
+chugun-seccomp.workspace = true
 chugun-store.workspace = true
 chugun-watch.workspace = true
 serde = { version = "1", features = ["derive"] }

@@ -44,7 +44,7 @@ crates/chugun-facts/src/query.rs crates/chugun/tests/oindex.rs
 crates/chugun-facts/src/session.rs crates/chugun/tests/oindex.rs
 crates/chugun-rustc/src/call/workspace.rs crates/chugun/tests/workspace_wrapper.rs
 crates/chugun-rustc/src/call/members.rs crates/chugun/tests/workspace_wrapper.rs
-crates/chugun-seccomp/src/ crates/chugun-fence/tests/seccomp.rs docs/FENCE.md
+crates/chugun-seccomp/src/ crates/chugun-fence/tests/seccomp.rs docs/FENCE.md docs/VERIFICATION.md
 crates/chugun-rustc/src/incremental/ crates/chugun/tests/wrapper.rs docs/VERIFICATION.md
 crates/chugun-rustc/src/path_mode.rs crates/chugun/tests/wrapper.rs crates/chugun-rustc/src/proofs/
 crates/chugun-rustc/src/lineage.rs crates/chugun/tests/wrapper.rs docs/VERIFICATION.md
@@ -52,3 +52,4 @@ crates/chugun-rustc/src/macros/scan.rs crates/chugun-rustc/src/loader.rs crates/
 crates/chugun-watch/src/ crates/chugun/tests/wrapper.rs crates/chugun-watch/src/imports.rs
 crates/chugun-rustc/src/macros/observe.rs crates/chugun/tests/wrapper.rs docs/VERIFICATION.md
 crates/chugun-compact/src/ crates/chugun/tests/compact.rs docs/VERIFICATION.md
+crates/chugun-rustc/src/link/ crates/chugun/tests/link.rs docs/VERIFICATION.md

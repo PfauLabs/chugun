@@ -18,13 +18,11 @@ use std::sync::mpsc;
 use std::thread;
 
 use crate::Rules;
+use crate::filter;
 use crate::rules::Access;
 
 const PATH_MAX: usize = 4096;
 const POLL_MS: i32 = 50;
-const X32_SYSCALL_BIT: u32 = 0x4000_0000;
-const AUDIT_ARCH_X86_64: u32 = 0xc000_003e;
-const CLONE_THREAD: u32 = 0x0001_0000;
 
 #[derive(Clone, Copy)]
 struct PathCall {
@@ -105,9 +103,6 @@ const REFUSED: &[i64] = &[
     libc::SYS_fanotify_init,
 ];
 
-/// Calls that start a process. The default fence kills the caller.
-const FORKS: &[i64] = &[libc::SYS_fork, libc::SYS_vfork];
-
 const fn call(nr: i64, dirfd: Option<usize>, path: usize, access: Access) -> PathCall {
     PathCall {
         nr,
@@ -117,64 +112,23 @@ const fn call(nr: i64, dirfd: Option<usize>, path: usize, access: Access) -> Pat
     }
 }
 
-fn stmt(code: u32, k: u32) -> libc::sock_filter {
-    jump(code, k, 0, 0)
-}
-
-fn jump(code: u32, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
-    libc::sock_filter {
-        code: u16::try_from(code).unwrap_or(u16::MAX),
-        jt,
-        jf,
-        k,
-    }
-}
-
-fn nr(n: i64) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-/// The filter program. It kills a foreign architecture and an x32 call, sends each listed
-/// path call to the supervisor, refuses a call that hides a path, and kills a fork.
+/// The filter program. It kills a foreign architecture, sends each listed path call to the
+/// supervisor, refuses a call that hides a path, and kills a fork.
 fn program(deny_fork: bool) -> Vec<libc::sock_filter> {
-    use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_JSET, BPF_K, BPF_LD, BPF_RET, BPF_W};
-    const NR: u32 = 0;
-    const ARCH: u32 = 4;
-    const ARG0_LOW: u32 = 16;
-    let kill = libc::SECCOMP_RET_KILL_PROCESS;
-    let mut p = vec![
-        stmt(BPF_LD | BPF_W | BPF_ABS, ARCH),
-        jump(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
-        stmt(BPF_RET | BPF_K, kill),
-        stmt(BPF_LD | BPF_W | BPF_ABS, NR),
-        jump(BPF_JMP | BPF_JGE | BPF_K, X32_SYSCALL_BIT, 0, 1),
-        stmt(BPF_RET | BPF_K, kill),
-    ];
-    let mut notify: Vec<u32> = PATH_CALLS.iter().map(|c| nr(c.nr)).collect();
+    let mut p = filter::start();
+    let mut notify: Vec<i64> = PATH_CALLS.iter().map(|c| c.nr).collect();
     notify.sort_unstable();
     notify.dedup();
     for n in notify {
-        p.push(jump(BPF_JMP | BPF_JEQ | BPF_K, n, 0, 1));
-        p.push(stmt(BPF_RET | BPF_K, libc::SECCOMP_RET_USER_NOTIF));
+        filter::answer(&mut p, n, libc::SECCOMP_RET_USER_NOTIF);
     }
     for &n in REFUSED {
-        p.push(jump(BPF_JMP | BPF_JEQ | BPF_K, nr(n), 0, 1));
-        p.push(stmt(
-            BPF_RET | BPF_K,
-            libc::SECCOMP_RET_ERRNO | nr(i64::from(libc::ENOSYS)),
-        ));
+        filter::answer(&mut p, n, filter::NOT_SUPPORTED);
     }
     if deny_fork {
-        for &n in FORKS {
-            p.push(jump(BPF_JMP | BPF_JEQ | BPF_K, nr(n), 0, 1));
-            p.push(stmt(BPF_RET | BPF_K, kill));
-        }
-        p.push(jump(BPF_JMP | BPF_JEQ | BPF_K, nr(libc::SYS_clone), 0, 3));
-        p.push(stmt(BPF_LD | BPF_W | BPF_ABS, ARG0_LOW));
-        p.push(jump(BPF_JMP | BPF_JSET | BPF_K, CLONE_THREAD, 1, 0));
-        p.push(stmt(BPF_RET | BPF_K, kill));
+        filter::kill_forks(&mut p);
     }
-    p.push(stmt(BPF_RET | BPF_K, libc::SECCOMP_RET_ALLOW));
+    filter::allow_the_rest(&mut p);
     p
 }
 
@@ -206,33 +160,6 @@ fn limits() -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Installs the filter in the calling process and returns the listener descriptor.
-fn install(program: &[libc::sock_filter]) -> io::Result<RawFd> {
-    let prog = libc::sock_fprog {
-        len: u16::try_from(program.len())
-            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?,
-        filter: program.as_ptr().cast_mut(),
-    };
-    // SAFETY: prctl with PR_SET_NO_NEW_PRIVS takes integer arguments only.
-    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `prog` points to `program`, which outlives the call. The kernel copies the
-    // program and keeps no pointer.
-    let fd = unsafe {
-        libc::syscall(
-            libc::SYS_seccomp,
-            libc::SECCOMP_SET_MODE_FILTER,
-            libc::SECCOMP_FILTER_FLAG_NEW_LISTENER,
-            &raw const prog,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    RawFd::try_from(fd).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
 }
 
 /// Sends one descriptor over the socket with system calls only, so a forked child may call it.
@@ -344,7 +271,7 @@ pub fn run(command: &mut Command, rules: Rules) -> Result<Output, FenceError> {
     unsafe {
         command.pre_exec(move || {
             limits()?;
-            let listener = install(&program)?;
+            let listener = filter::install(&program, libc::SECCOMP_FILTER_FLAG_NEW_LISTENER)?;
             send_fd(child_fd, listener)?;
             libc::close(listener);
             Ok(())

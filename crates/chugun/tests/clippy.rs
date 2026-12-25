@@ -100,10 +100,6 @@ fn fixture() -> (TempDir, PathBuf, PathBuf) {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn replayed_clippy_answer_equals_a_real_run_in_another_worktree() {
     let (_dir, base, store) = fixture();
     for tree in ["one", "two", "plain"] {
@@ -133,10 +129,6 @@ fn replayed_clippy_answer_equals_a_real_run_in_another_worktree() {
 
 /// clippy names its configuration file by the full path in the dep-info.
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn a_configuration_file_in_the_workspace_is_read_in_each_worktree() {
     let (_dir, base, store) = fixture();
     let source =
@@ -203,10 +195,6 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn a_worktree_at_another_depth_replays_clippy() {
     let (_dir, base, store) = fixture();
     for tree in ["one", "some/more/dirs/two"] {
@@ -268,10 +256,6 @@ fn what_a_macro_reads_under_clippy_is_a_read_of_the_record() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn a_clippy_configuration_in_an_ancestor_directory_stops_the_replay() {
     let (_dir, base, store) = fixture();
     let root = base.join("outer/ws");
@@ -344,10 +328,6 @@ fn driver_call(root: &Path, store: &Path, env: &[(&str, &str)]) -> (String, Vec<
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn a_crate_that_became_primary_is_never_answered_by_a_lint_free_record() {
     let (_dir, base, store) = fixture();
     let root = base.join("ws");
@@ -427,10 +407,6 @@ fn a_crate_that_enables_the_cargo_group_is_never_cached() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn a_cargo_lint_in_a_spelling_that_no_scan_reads_is_never_cached() {
     let (_dir, base, store) = fixture();
     let root = base.join("ws");
@@ -482,10 +458,6 @@ fn a_check_of_a_binary_and_of_its_tests_replays() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn the_check_and_clippy_commands_run_cargo_through_the_wrapper() {
     let (_dir, base, store) = fixture();
     for tree in ["one", "two"] {

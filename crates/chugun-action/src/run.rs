@@ -29,17 +29,12 @@ pub fn tee(
     handover: SlotHandover,
     before_line: &(dyn Fn(&[u8]) + Sync),
 ) -> io::Result<Run> {
-    run(
-        program,
-        args,
-        env,
-        stdin,
-        handover,
-        Forward::Live(before_line),
-    )
+    let command = tool(program, args, env);
+    run(command, stdin, handover, Forward::Live(before_line))
 }
 
 /// Runs a tool like `tee` but forwards nothing. The caller decides what reaches the output.
+/// `prepare` can change how the tool starts.
 ///
 /// # Errors
 /// Returns an error when the tool cannot be started.
@@ -49,8 +44,19 @@ pub fn capture(
     env: &Env,
     stdin: Stdio,
     handover: SlotHandover,
+    prepare: fn(&mut Command),
 ) -> io::Result<Run> {
-    run(program, args, env, stdin, handover, Forward::Held)
+    let mut command = tool(program, args, env);
+    prepare(&mut command);
+    run(command, stdin, handover, Forward::Held)
+}
+
+fn tool(program: &OsString, args: &[OsString], env: &Env) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .envs(env.iter().map(|(name, value)| (name, value)));
+    command
 }
 
 /// Whether the output of the tool reaches the caller while the tool runs.
@@ -61,16 +67,12 @@ enum Forward<'a> {
 }
 
 fn run(
-    program: &OsString,
-    args: &[OsString],
-    env: &Env,
+    mut command: Command,
     stdin: Stdio,
     handover: SlotHandover,
     forwarding: Forward<'_>,
 ) -> io::Result<Run> {
-    let mut child = Command::new(program)
-        .args(args)
-        .envs(env.iter().map(|(name, value)| (name, value)))
+    let mut child = command
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -104,10 +104,6 @@ fn reap(child: &mut Child) {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn a_pre_run_builds_in_a_private_directory_and_the_next_call_replays_it() {
     let ws = workspace(None);
     let lock_before = fs::read(ws.root.join("Cargo.lock")).unwrap();
@@ -139,10 +135,6 @@ fn a_pre_run_builds_in_a_private_directory_and_the_next_call_replays_it() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "clippy results are stored only behind the fence, which only macOS has"
-)]
 fn a_check_starts_the_pre_runs_that_follow_it() {
     let ws = workspace(None);
     let out = chugun(&ws, &["check"]).output().unwrap();

@@ -6,9 +6,15 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- On Linux, chugun caches executables, tests, build scripts and proc macros. It works with ld, gold, lld and mold.
+- On Linux, `cargo clippy` uses the cache.
+
 ### Fixed
 
-- `chugun doctor` on Linux accepts a working setup. It expected an executable from the store, which chugun keeps only on macOS, and always reported an error.
+- `chugun doctor` on Linux accepts a working setup. It always reported an error.
+- On Linux, a crate whose macro loads a library from `LD_LIBRARY_PATH` is not shared with a build that has another path.
 
 ## [0.2.1] - 2026-12-24
 

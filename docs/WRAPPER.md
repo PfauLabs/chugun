@@ -40,12 +40,12 @@ The log has one line per wrapper decision: `<ms> pid=<pid> <event> label=<name> 
 
 The wrapper caches a rustc call only when all of these hold.
 
-- The crate type is `lib` or `rlib`, or the unit is an executable: `--crate-type bin`, or a test harness (`--test`, which has no crate type). See "Executables". On macOS a `proc-macro` crate is cached too, under the rules of an executable. Its output is the dylib.
+- The crate type is `lib` or `rlib`, or the unit is an executable: `--crate-type bin`, or a test harness (`--test`, which has no crate type). See "Executables". A `proc-macro` crate is cached too, under the rules of an executable. Its output is the dynamic library.
 - `--emit` lists only `link`, `metadata` and `dep-info`, and includes `dep-info`.
 - Every flag is known. `-C lto`, `-C target-cpu=native` and profile flags pass through. A `-l static` library must be a `.a` file in a `-L native` directory. K1 holds each such file.
 - A `-L` kind other than `dependency`, `crate` and `native` (including a bare `-L dir`) runs plain rustc. So does `--sysroot`.
 - Only these `-Z` flags are known: `unstable-options`, `macro-backtrace`, `binary-dep-depinfo`, `threads`, `checksum-hash-algorithm`, `embed-metadata`, `share-generics`, `cache-proc-macros` and `terminal-urls`, and `codegen-backend` with a plain backend name. Cargo adds `-Z terminal-urls=yes` when its terminal shows links. The flag changes only the text of diagnostics, and the key holds it. A backend path runs plain rustc. The toolchain identity covers the backend libraries of the sysroot. `share-generics` changes only which generic instances a crate exports. A crate decides this from its own flag and from the metadata of the libraries that it loads, and the record reads those libraries. `cache-proc-macros` acts only when a compile reuses incremental state (`rustc_expand/src/proc_macro.rs`), and chugun does not publish such a compile. The lint level flags `--allow`, `--warn`, `--deny` and `--forbid` are known. `--jobs-frontend`, the new name of `-Z threads`, is known: it sets the number of threads of the rustc front end and is part of the key, as `-Z threads` is.
-- The environment holds no `DYLD_*` variable except `DYLD_FALLBACK_LIBRARY_PATH`, and no `LD_PRELOAD`.
+- The environment holds no `DYLD_*` variable except `DYLD_FALLBACK_LIBRARY_PATH` on macOS, and no `LD_PRELOAD`.
 - The target is a built-in triple, or a JSON file that chugun can read.
 
 Dynamic libraries, static libraries and all probe calls (`-vV`, `--print`) pass through. Each compile runs without `-Z threads` and `--jobs-frontend`, and the key does not hold them. A front end with more than one thread can give other bytes for the same source. A second run of one key then makes a new blob, and each unit that loads it keys on its digest, so the misses go up the graph. A serial front end gives one blob for one key, also for a compile that passes through, such as a proc-macro dylib. A check of a binary or a test harness (`--emit=dep-info,metadata`) is cached like a library check.
@@ -56,9 +56,9 @@ An executable is a `bin` crate (also an example or a build script) or a test or 
 
 K1 holds the same parts as for a library, and these parts in addition.
 
-- The linker identity: the digest of the linker program (`-C linker`, or `cc` from `PATH`), its `--version` text, and the digests of the `ld` and `clang` programs that it names. The wrapper asks the linker on every call, so a switch of Xcode changes K1.
-- The SDK: the real path of `SDKROOT` or of `xcrun --show-sdk-path --sdk macosx`, and the digests of `SDKSettings.json` and `usr/lib/libSystem.tbd`. `MACOSX_DEPLOYMENT_TARGET` and `SDKROOT` are key environment variables already. These digests are a cheap pre-filter. The exact SDK inputs are read facts, see "Linker inputs".
-- The libraries named by `-l`: a `-L native` directory file, or the SDK file that `ld` finds. A `.dylib` or `.tbd` file in a `-L native` directory is a key input, like a `.a` file.
+- The linker identity: the digest of the linker program (`-C linker`, or `cc` from `PATH`), its `--version` text, and the digests of the `ld` and `clang` programs that it names. The wrapper asks the linker on every call, so a switch of Xcode changes K1. "Links on Linux" has the parts of a GNU linker.
+- On macOS, the SDK: the real path of `SDKROOT` or of `xcrun --show-sdk-path --sdk macosx`, and the digests of `SDKSettings.json` and `usr/lib/libSystem.tbd`. `MACOSX_DEPLOYMENT_TARGET` and `SDKROOT` are key environment variables already. These digests are a cheap pre-filter. The exact SDK inputs are read facts, see "Linker inputs".
+- On macOS, the libraries named by `-l`: a `-L native` directory file, or the SDK file that `ld` finds. A `.dylib` or `.tbd` file in a `-L native` directory is a key input, like a `.a` file.
 - The path of the output directory and the path of each `--extern` file, with root tokens, because the debug map holds them.
 - For a stable toolchain, the digest of each `.rlib` in the `-L dependency` directories that rustc can load. See "Lineage". An `.rmeta` does not stand for its `.rlib`, because the link reads the rlib bytes.
 
@@ -66,13 +66,13 @@ On nightly, binary dep-info lists every `.rlib` that the link loaded, also the t
 
 These inputs make the call a pass-through, with the reason `policy:unbounded-link-input`.
 
-- The host is not `*-apple-darwin`, or `--target` differs from the host.
+- The host is neither `*-apple-darwin` nor `*-linux-gnu`, or `--target` differs from the host.
 - The output directory has no `build` or `deps` ancestor.
 - `COMPILER_PATH` or `GCC_EXEC_PREFIX` is set. They change which tools the driver finds.
 - `LIBRARY_PATH` has a relative or empty entry. Such an entry names a directory below the working directory, which the key does not hold.
-- The `ld` of the linker is not ld64, so it cannot write `-dependency_info`.
+- The `ld` of the linker cannot report the files that it reads. On macOS, this is each linker other than ld64.
 - `-C split-debuginfo=packed`, `-C linker-flavor` or `-C link-self-contained` is set.
-- A `-C link-arg` or `-C link-args` value is not one of these forms: `-Wl,-dead_strip`, `-Wl,-export_dynamic`, `-Wl,-undefined,dynamic_lookup`, `-Wl,-headerpad,<number>`, `-Wl,-stack_size,<number>`, `-Wl,-rpath,<string>`. Other forms could read a file or change the search path.
+- A `-C link-arg` or `-C link-args` value is not one of these forms: `-Wl,-dead_strip`, `-Wl,-export_dynamic`, `-Wl,-undefined,dynamic_lookup`, `-Wl,-headerpad,<number>`, `-Wl,-stack_size,<number>`, `-Wl,-rpath,<string>`. Other forms could read a file or change the search path. Linux has a list of its own, see "Links on Linux".
 - A `-l` kind other than the default, `dylib` and `framework`, or a name that no native directory and no SDK file provides.
 - A linked dynamic library that is not an allowlisted proc macro (see "Publish gates").
 
@@ -88,6 +88,20 @@ After a successful run the record gets these reads.
 A file that changed while the linker ran, or a probed path that exists after the run, stops the publish with `raced`. A report that is missing, truncated or has an unknown record stops the publish with `reason=link-report-unreadable`. The build result stays valid in both cases.
 
 `LIBRARY_PATH` with absolute entries is allowed, and its value is part of K1. The reads alone are not enough: another directory order could find a library that the record never probed, and every read would still hold. With the value in K1, a record serves only the same search order. Xcode `git` hooks set this variable, so they no longer pass through.
+
+### Links on Linux
+
+ld, gold, lld and mold take `--dependency-file=<file>`. The wrapper adds it in place of `-dependency_info`. The file is a rule for make that names each file that the linker opened, and one empty rule for each of these files. A report whose two lists differ, or with a path that make would quote, stops the publish with `reason=link-report-unreadable`.
+
+No GNU linker names the paths that it did not find. The wrapper derives them. A search can visit these directories: the ones that `cc -print-search-dirs` names, the `SEARCH_DIR` entries of the script of GNU ld, the entries of `LIBRARY_PATH`, the `-L native` directories, and the library directory of the toolchain. For each input file in one of these directories, the record reads every path with the same name in the other ones. For `lib<name>.so` it also reads `lib<name>.a`, and the reverse. Each path gives a `file` or an `absent` read. A search directory that does not exist gives one `absent` read. So a library that appears earlier in the search is a miss.
+
+K1 holds these parts of the linker.
+
+- The compiler driver with its `--version` text and the configuration files that this text names, `collect2`, the linker plugin and the `specs` file of gcc.
+- The `ld` of the driver, or the linker of `-fuse-ld`, with its `--version` text and the shared libraries that it loads, such as `libbfd`. Without `-fuse-ld`, rustc can choose the lld of the toolchain, so K1 also holds that one.
+- The search directories, and each variable that starts with `NIX_`, which the compiler driver of Nix reads.
+
+These inputs make the call a pass-through on Linux: `LD_RUN_PATH`, `LDEMULATION` or `CCC_OVERRIDE_OPTIONS` in the environment, a linker without `--dependency-file`, a `-C split-debuginfo` other than `off`, and a link argument that is not on the list in `link/gnu.rs`. The list has the arguments that read no file and add no search directory, such as `-fuse-ld=mold`, `-Wl,-z,<word>`, `-Wl,--as-needed`, `-Wl,-rpath,<path>` and `-l<name>`.
 
 ### Paths in executables
 
@@ -241,7 +255,7 @@ After the run, the wrapper looks for the working directory path in the outputs (
 
 `CARGO_*` variables such as `CARGO_MANIFEST_DIR` and `CARGO_MANIFEST_PATH` hold the worktree path. In `remapped` mode, K1 holds the digest of the value with the working directory replaced by a token. This is safe only because of this rule: a variable that dep-info lists in a `# env-dep:` line (read through `env!` or `option_env!`) gets an `env` read with the digest of the real value. A unit that embeds `env!("CARGO_MANIFEST_DIR")` therefore hits only in the same directory. Other variables, such as the ones in `KEY_ENV`, keep their real value in K1.
 
-`DYLD_FALLBACK_LIBRARY_PATH` is a key variable only when a dylib that the unit loads can reach it. `cargo run` sets it with a path into the worktree, so a tool that `cargo run` starts gives each worktree a different value. rustc finds its own libraries through the run paths of the toolchain, and the toolchain identity covers them. A proc-macro dylib reaches the fallback path when one of its dependencies has a name outside `/usr/lib/` and `/System/Library/`, the paths of the dyld shared cache. A file that chugun cannot read as a 64-bit Mach-O also reaches it. A Rust proc macro depends only on `libSystem`, so its unit keys no loader path.
+`DYLD_FALLBACK_LIBRARY_PATH`, and `LD_LIBRARY_PATH` on Linux, is a key variable only when a dylib that the unit loads can reach it. On Linux, a library reaches it when it needs more than the libraries of glibc and gcc, which each process of rustc has loaded. `cargo run` sets it with a path into the worktree, so a tool that `cargo run` starts gives each worktree a different value. rustc finds its own libraries through the run paths of the toolchain, and the toolchain identity covers them. A proc-macro dylib reaches the fallback path when one of its dependencies has a name outside `/usr/lib/` and `/System/Library/`, the paths of the dyld shared cache. A file that chugun cannot read as a 64-bit Mach-O also reaches it. A Rust proc macro depends only on `libSystem`, so its unit keys no loader path.
 
 An `env` read of a value that is an absolute path under the target directory, such as `OUT_DIR`, hashes the `$TARGET` token path in place of the real path. Two worktrees then share the record of a crate that includes a generated file. The files under the path stay `file` reads by content digest. A path that reaches an output as text makes the leak check pin `$TARGET`. Any other value keeps its real text. The crate hash in the rmeta holds the value of each `env!` literal that stays in the code, so a value under the working directory, such as `MCRS_WORKSPACE_ROOT`, gives another rmeta in another worktree even when no output holds the path as text. The value of `CARGO_TARGET_TMPDIR` is the root `$TEST_TMP`. The key holds the variable as a token path, so an integration test harness that does not read it hits in another target directory, and an `env` read of it keeps the real value.
 
@@ -354,7 +368,7 @@ An audit can also report an `.rmeta` that differs in one short range at the same
 - Cargo calls `chugun clippy-driver rustc ...` for a workspace unit. The wrapper accepts this call only when the driver is the `bin/clippy-driver` of the probed sysroot. A workspace wrapper that `chugun.toml` declares is a known driver, see "Workspace wrapper". Any other workspace wrapper, and any call with `__CARGO_FIX_PLZ` in the environment, passes through.
 - The key of a clippy unit adds the digest of the driver binary and every variable that starts with `CLIPPY_`, and `SYSROOT`. A call passes through when `SYSROOT` names another directory than the probed sysroot, or when `CLIPPY_CONF_DIR` is set and empty. `CARGO_PRIMARY_PACKAGE` is a key variable through the `CARGO_` rule. A crate that is not primary gets no lints from the driver, so its record never answers a primary request.
 - The record holds one derived read for the configuration lookup. It answers `File` or `Absent` for `.clippy.toml` and `clippy.toml` in the start directory and in each ancestor, by the lexical path and by the resolved path. The digest holds each file that exists and the number of directories below it. It holds no path and nothing about the directories above the last file, so a record serves a worktree at another depth whose directories answer the same way. A candidate that cannot be read stops the publish.
-- A lint of the `clippy::cargo` group runs `cargo metadata`, whose answer no read covers. A call whose flags or `CLIPPY_ARGS` name such a lint passes through. The check splits `CLIPPY_ARGS` at `__CLIPPY_HACKERY__`, strips `-W`, `-A`, `-D` and `-F`, and compares whole names. The scan of a source ignores blanks around `::`. A source file that names one stops the publish. The list of names is checked against `clippy-driver -W help`. The name check is only a fast path. A call of a clippy-driver that will be recorded runs under a Seatbelt profile that kills a process that forks. The `cargo` lints start `cargo metadata`, so such a run is killed, runs again without the profile, and publishes nothing. Without `sandbox-exec`, a clippy call publishes nothing. The profile also holds back the output of the first run until it ends.
+- A lint of the `clippy::cargo` group runs `cargo metadata`, whose answer no read covers. A call whose flags or `CLIPPY_ARGS` name such a lint passes through. The check splits `CLIPPY_ARGS` at `__CLIPPY_HACKERY__`, strips `-W`, `-A`, `-D` and `-F`, and compares whole names. The scan of a source ignores blanks around `::`. A source file that names one stops the publish. The list of names is checked against `clippy-driver -W help`. The name check is only a fast path. A call of a clippy-driver that will be recorded runs under a guard that kills a process that forks: a Seatbelt profile on macOS, a seccomp filter on Linux. The `cargo` lints start `cargo metadata`, so such a run is killed, runs again without the guard, and publishes nothing. On a system without a guard, a clippy call publishes nothing. The guard also holds back the output of the first run until it ends.
 - A diagnostic that names a `.long-type-` file under the target directory stops the publish.
 - Before the publish, each rule-derived `Absent` read is read again. A file that appeared stops the publish with `raced`.
 
@@ -423,5 +437,5 @@ After a successful `chugun check`, chugun starts a detached `chugun spec run` th
 
 - chugun builds and runs on Linux. The store, the key, the coordinator and the hit path are the same as on macOS.
 - A store file system without clones gives a copy in place of each clone. A hit then costs a copy of each output.
-- A link passes through with `policy:unbounded-link-input`, because the link identity covers the macOS linker and SDK only. Libraries and `cargo check` units are cached.
-- There is no `sandbox-exec`, so a clippy-driver call runs unfenced and is not published.
+- Links are cached on `*-linux-gnu` hosts, see "Links on Linux".
+- A clippy-driver call runs under a seccomp filter. When the kernel does not permit the filter, as in some containers, the call is not published.

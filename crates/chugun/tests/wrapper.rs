@@ -1003,10 +1003,6 @@ fn app_unit(lab: &Lab) -> lab::Unit<'_> {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
-)]
 fn a_pure_macro_is_cached_on_stable_and_an_impure_one_is_not() {
     let lab = stable_lab().unwatched();
     macro_chain(&lab);
@@ -1024,10 +1020,6 @@ fn a_pure_macro_is_cached_on_stable_and_an_impure_one_is_not() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
-)]
 fn a_macro_that_plain_rustc_built_is_not_attested_by_the_source_check() {
     let lab = stable_lab().unwatched();
     lab.write("pm/src/lib.rs", &macro_source(42));
@@ -1360,10 +1352,6 @@ fn a_file_that_rustc_cannot_load_stays_out_of_the_key_on_stable() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
-)]
 fn proc_macro_closure_needs_an_allowlist_entry_on_nightly() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
@@ -1397,10 +1385,6 @@ fn proc_macro_closure_needs_an_allowlist_entry_on_nightly() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
-)]
 fn a_macro_that_names_no_world_api_needs_no_entry() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
@@ -1418,10 +1402,6 @@ fn a_macro_that_names_no_world_api_needs_no_entry() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
-)]
 fn a_char_literal_does_not_hide_the_read_of_a_macro() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
@@ -1452,10 +1432,6 @@ pub fn forty_two(_: TokenStream) -> TokenStream {{
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "chugun does not see a link outside macOS, so it cannot check the sources of a macro"
-)]
 fn the_source_check_finds_the_crate_root_after_the_inputs_of_a_driver() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
@@ -1488,16 +1464,18 @@ fn a_loader_path_that_no_macro_dependency_reaches_stays_out_of_the_key() {
     let Some(nightly) = rustc(NIGHTLY) else {
         return;
     };
-    if !cfg!(target_os = "macos") {
-        return;
-    }
     let lab = Lab::new(nightly);
     macro_chain(&lab);
     let first = app_unit(&lab).run();
     assert_eq!(first.event, "miss-published", "{}", first.detail);
     let elsewhere = lab.home().join("worktree-b/target/debug");
+    let search_path = if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
     let moved = app_unit(&lab)
-        .env("DYLD_FALLBACK_LIBRARY_PATH", elsewhere.to_str().unwrap())
+        .env(search_path, elsewhere.to_str().unwrap())
         .run();
     assert_eq!(moved.event, "hit", "{}", moved.detail);
 }

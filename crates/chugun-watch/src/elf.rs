@@ -1,0 +1,137 @@
+//! The parts of a 64-bit little-endian ELF file that say what it needs from other files.
+
+use std::fs;
+use std::path::Path;
+
+const MAGIC: &[u8] = b"\x7fELF\x02\x01";
+const SECTION: usize = 64;
+const SHT_DYNAMIC: u32 = 6;
+const DT_NEEDED: u64 = 1;
+const DYNAMIC_ENTRY: usize = 16;
+
+/// Libraries of the C library and of the compiler. Each process of rustc has them already, so
+/// the loader searches no directory for them.
+const BASE: &[&str] = &[
+    "libc.so.6",
+    "libdl.so.2",
+    "libgcc_s.so.1",
+    "libm.so.6",
+    "libpthread.so.0",
+    "librt.so.1",
+];
+
+#[must_use]
+pub fn is_base_library(name: &str) -> bool {
+    BASE.contains(&name) || name.starts_with("ld-linux")
+}
+
+/// The names of the libraries that the file loads. `None` for another kind of file.
+#[must_use]
+pub fn needed(file: &Path) -> Option<Vec<String>> {
+    let bytes = fs::read(file).ok()?;
+    let elf = Elf::of(&bytes)?;
+    let Some(dynamic) = elf.section(SHT_DYNAMIC) else {
+        return Some(Vec::new());
+    };
+    let entries = elf.data(dynamic)?.as_chunks::<DYNAMIC_ENTRY>().0;
+    entries
+        .iter()
+        .filter(|entry| long(*entry, 0) == Some(DT_NEEDED))
+        .map(|entry| elf.name(dynamic, long(entry, 8)?))
+        .collect()
+}
+
+struct Elf<'a> {
+    bytes: &'a [u8],
+    sections: Vec<Section>,
+}
+
+struct Section {
+    kind: u32,
+    offset: usize,
+    size: usize,
+    /// The index of the section that holds the names.
+    link: usize,
+}
+
+impl<'a> Elf<'a> {
+    fn of(bytes: &'a [u8]) -> Option<Self> {
+        if !bytes.starts_with(MAGIC) {
+            return None;
+        }
+        let table = size(long(bytes, 0x28)?)?;
+        let count = usize::from(short(bytes, 0x3c)?);
+        if table == 0 || usize::from(short(bytes, 0x3a)?) != SECTION {
+            return None;
+        }
+        let sections = (0..count)
+            .map(|i| Section::of(bytes.get(table.checked_add(i * SECTION)?..)?))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { bytes, sections })
+    }
+
+    fn section(&self, kind: u32) -> Option<&Section> {
+        self.sections.iter().find(|s| s.kind == kind)
+    }
+
+    fn data(&self, section: &Section) -> Option<&'a [u8]> {
+        self.bytes
+            .get(section.offset..section.offset.checked_add(section.size)?)
+    }
+
+    fn name(&self, section: &Section, at: u64) -> Option<String> {
+        let names = self.data(self.sections.get(section.link)?)?;
+        let name = names.get(size(at)?..)?.split(|b| *b == 0).next()?;
+        String::from_utf8(name.to_vec()).ok()
+    }
+}
+
+impl Section {
+    fn of(header: &[u8]) -> Option<Self> {
+        Some(Self {
+            kind: word(header, 4)?,
+            offset: size(long(header, 24)?)?,
+            size: size(long(header, 32)?)?,
+            link: usize::try_from(word(header, 40)?).ok()?,
+        })
+    }
+}
+
+fn size(value: u64) -> Option<usize> {
+    usize::try_from(value).ok()
+}
+
+fn long(bytes: &[u8], at: usize) -> Option<u64> {
+    let slice = bytes.get(at..at.checked_add(8)?)?;
+    Some(u64::from_le_bytes(slice.try_into().ok()?))
+}
+
+fn short(bytes: &[u8], at: usize) -> Option<u16> {
+    let slice = bytes.get(at..at.checked_add(2)?)?;
+    Some(u16::from_le_bytes(slice.try_into().ok()?))
+}
+
+/// The little-endian word at a byte offset.
+fn word(bytes: &[u8], at: usize) -> Option<u32> {
+    crate::word(bytes, at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_kind_of_file_has_no_answer() {
+        assert!(needed(Path::new("/nonexistent")).is_none());
+        assert!(needed(Path::new(file!())).is_none());
+        assert!(Elf::of(MAGIC).is_none(), "a cut header");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_test_needs_the_c_library() {
+        let names = needed(&std::env::current_exe().unwrap()).unwrap();
+        assert!(names.iter().any(|n| n == "libc.so.6"), "{names:?}");
+        assert!(names.iter().all(|n| is_base_library(n)), "{names:?}");
+    }
+}

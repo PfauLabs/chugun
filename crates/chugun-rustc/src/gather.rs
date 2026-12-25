@@ -37,8 +37,6 @@ const KEY_ENV: &[&str] = &[
     "RUSTC_OVERRIDE_VERSION_STRING",
 ];
 
-const LOADER_FALLBACK: &str = "DYLD_FALLBACK_LIBRARY_PATH";
-
 const CARGO_SKIP_EXACT: &[&str] = &[
     "CARGO_MAKEFLAGS",
     "CARGO_TARGET_DIR",
@@ -135,7 +133,7 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
         externs,
         link_dirs: link_dirs(g),
         search_files,
-        env: environment(g, dylibs.iter().any(|d| loader::reaches_fallback_path(d))),
+        env: environment(g, dylibs.iter().any(|d| loader::reaches_search_path(d))),
         root_source,
         loader_override: loader_override(),
         driver: g.driver,
@@ -171,8 +169,7 @@ fn loader_override() -> Option<String> {
     std::env::vars_os()
         .map(|(k, _)| k)
         .find(|k| {
-            k != "DYLD_FALLBACK_LIBRARY_PATH"
-                && (k.as_bytes().starts_with(b"DYLD_") || k == "LD_PRELOAD")
+            k != loader::SEARCH_PATH && (k.as_bytes().starts_with(b"DYLD_") || k == "LD_PRELOAD")
         })
         .map(|k| k.to_string_lossy().into_owned())
 }
@@ -262,7 +259,7 @@ fn search_files(
                 && ext == "rlib"
                 && file.file_stem().is_some_and(|s| metas.contains(s));
             let wanted = if dir.is_native_dir() {
-                ext == "a" || (g.link.is_some() && matches!(ext, "dylib" | "tbd"))
+                ext == "a" || (g.link.is_some() && matches!(ext, "dylib" | "tbd" | "so"))
             } else {
                 lineage::is_library(&file)
                     && closure.is_none_or(|c| lineage::stem(&file).is_some_and(|s| c.contains(&s)))
@@ -294,13 +291,13 @@ fn search_files(
 /// then holds the tokenized value. A unit that reads the variable with `env!` gets an `env`
 /// read of the real value, because the crate hash holds the value of each `env!` literal.
 ///
-/// rustc finds its own libraries through the run paths of the toolchain, so
-/// `DYLD_FALLBACK_LIBRARY_PATH` can only change a dylib that the unit loads. The key holds it
-/// when such a dylib names a dependency that dyld can look up on that path.
-fn environment(g: &Gather<'_>, loader_fallback: bool) -> Vec<EnvInput> {
+/// rustc finds its own libraries through the run paths of the toolchain, so the search path of
+/// the loader can only change a dylib that the unit loads. The key holds the path when such a
+/// dylib names a dependency that the loader can look up there.
+fn environment(g: &Gather<'_>, searches: bool) -> Vec<EnvInput> {
     let mut names: BTreeSet<EnvName> = KEY_ENV.iter().map(|n| EnvName((*n).to_owned())).collect();
-    if loader_fallback {
-        names.insert(EnvName(LOADER_FALLBACK.to_owned()));
+    if searches {
+        names.insert(EnvName(loader::SEARCH_PATH.to_owned()));
     }
     if g.driver.is_some_and(|d| d.kind == DriverKind::Clippy) {
         names.extend(clippy::ENV.iter().map(|n| EnvName((*n).to_owned())));
