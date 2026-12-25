@@ -11,6 +11,7 @@ use crate::args::{Opt, Unit};
 use crate::policy::RustcPolicy;
 use crate::toolchain::Toolchain;
 use chugun_action::digest::KeyHasher;
+use chugun_store::os;
 use chugun_watch::elf;
 
 /// Variables that change what the compiler driver or the linker does.
@@ -261,7 +262,7 @@ fn check_link_arg(arg: &str) -> Result<(), RustcPolicy> {
 /// for all paths in it.
 #[must_use]
 pub fn probes(inputs: &BTreeSet<PathBuf>, search: &[PathBuf]) -> BTreeSet<PathBuf> {
-    let real = |p: &Path| p.canonicalize().ok();
+    let real = |p: &Path| os::canonical(p).ok();
     let (mut dirs, mut probed) = (BTreeSet::new(), BTreeSet::new());
     for dir in search {
         match real(dir) {
@@ -354,7 +355,7 @@ mod tests {
     #[test]
     fn a_probe_names_each_other_place_of_a_library_that_was_found() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = os::canonical(dir.path()).unwrap();
         for sub in ["a", "b", "elsewhere"] {
             std::fs::create_dir(root.join(sub)).unwrap();
         }

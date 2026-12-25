@@ -1,8 +1,10 @@
+#![cfg(unix)]
+
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chugun_store::os;
 use tempfile::TempDir;
 
 const DRIVER: &str = r#"#!/bin/sh
@@ -38,7 +40,7 @@ fn write(root: &Path, rel: &str, text: &str, executable: bool) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, text).unwrap();
     if executable {
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        os::allow_execute(&path).unwrap();
     }
 }
 
@@ -143,7 +145,7 @@ fn events(store: &Path) -> Vec<String> {
 
 fn fixture() -> (TempDir, PathBuf, PathBuf) {
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let store = base.join("store");
     (dir, base, store)
 }

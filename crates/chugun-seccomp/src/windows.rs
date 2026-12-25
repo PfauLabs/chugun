@@ -38,20 +38,6 @@ pub struct FileInfo {
     pub changed: i64,
 }
 
-/// A structure that the system fills in. Each one below holds integers only, so all zeros is a
-/// valid value.
-trait Plain: Sized {}
-impl Plain for BY_HANDLE_FILE_INFORMATION {}
-impl Plain for FILE_BASIC_INFO {}
-impl Plain for FILE_ID_INFO {}
-impl Plain for FILE_STANDARD_INFO {}
-impl Plain for MEMORYSTATUSEX {}
-
-fn zeroed<T: Plain>() -> T {
-    // SAFETY: `Plain` is private and only for structures of integers.
-    unsafe { mem::zeroed() }
-}
-
 fn size_of<T>() -> u32 {
     u32::try_from(mem::size_of::<T>()).unwrap_or(0)
 }
@@ -63,9 +49,11 @@ fn done(answer: i32) -> io::Result<()> {
     Ok(())
 }
 
-fn ask<T: Plain>(file: &File, class: i32) -> io::Result<T> {
-    let mut answer = zeroed::<T>();
-    // SAFETY: the handle is open, and the system writes at most the size of the local above.
+/// `T` is the structure of `class`: `FILE_BASIC_INFO`, `FILE_STANDARD_INFO` or `FILE_ID_INFO`.
+fn ask<T: Copy + Default>(file: &File, class: i32) -> io::Result<T> {
+    let mut answer = T::default();
+    // SAFETY: the handle is open, and the system writes the structure of `class` to the local above,
+    // at most its size. Each bit pattern is a value of it, because it holds integers only.
     done(unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
@@ -101,7 +89,7 @@ pub fn file_info(file: &File) -> io::Result<FileInfo> {
 }
 
 fn older_id(file: &File) -> io::Result<(u64, u128)> {
-    let mut found = zeroed::<BY_HANDLE_FILE_INFORMATION>();
+    let mut found = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is open, and the system fills the local above.
     done(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut found) })?;
     let id = u128::from(found.nFileIndexHigh) << 32 | u128::from(found.nFileIndexLow);
@@ -185,10 +173,7 @@ pub fn free_bytes(dir: &Path) -> io::Result<u64> {
 /// [`SystemTime::now`].
 #[must_use]
 pub fn file_clock() -> SystemTime {
-    let mut now = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
+    let mut now = FILETIME::default();
     // SAFETY: the system fills the local above.
     unsafe { GetSystemTimeAsFileTime(&raw mut now) };
     let ticks = u64::from(now.dwHighDateTime) << 32 | u64::from(now.dwLowDateTime);
@@ -199,8 +184,10 @@ pub fn file_clock() -> SystemTime {
 /// The memory that the system can hand out without paging.
 #[must_use]
 pub fn available_memory() -> Option<u64> {
-    let mut status = zeroed::<MEMORYSTATUSEX>();
-    status.dwLength = size_of::<MEMORYSTATUSEX>();
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>(),
+        ..Default::default()
+    };
     // SAFETY: the system fills the local above, whose first field gives its size.
     done(unsafe { GlobalMemoryStatusEx(&raw mut status) }).ok()?;
     Some(status.ullAvailPhys)

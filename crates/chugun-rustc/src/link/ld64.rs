@@ -10,6 +10,7 @@ use crate::policy::RustcPolicy;
 use crate::toolchain::Toolchain;
 use chugun_action::digest::KeyHasher;
 use chugun_action::roots::absolute;
+use chugun_store::os;
 
 /// Adds the linker, the SDK and the libraries that the arguments name to the key.
 pub(super) fn identify(
@@ -91,9 +92,7 @@ fn sdk_root() -> Result<PathBuf, RustcPolicy> {
 }
 
 fn sdk_identity(h: &mut KeyHasher, sdk: &Path, find: &Finder<'_>) -> Result<(), RustcPolicy> {
-    let real = sdk
-        .canonicalize()
-        .map_err(|_| unbounded("the SDK path cannot be resolved"))?;
+    let real = os::canonical(sdk).map_err(|_| unbounded("the SDK path cannot be resolved"))?;
     h.os("sdk", real.as_os_str());
     for file in ["SDKSettings.json", "usr/lib/libSystem.tbd"] {
         find.digest(h, file, &sdk.join(file))?;

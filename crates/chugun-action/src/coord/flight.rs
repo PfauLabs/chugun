@@ -15,12 +15,6 @@ pub struct Flight {
     live: PathBuf,
 }
 
-/// The exclusive flight lock, before the look for an orphan.
-struct Claimed {
-    lock: File,
-    live: PathBuf,
-}
-
 const ORPHAN_LOOK: Duration = Duration::from_millis(20);
 
 /// Proof of the exclusive flight lock. The lock ends on drop or on process death.
@@ -42,30 +36,6 @@ impl Owner {
     /// Returns an error when the descriptor cannot be duplicated.
     pub fn child_stdin(&self) -> Result<Stdio> {
         self.live.try_clone().map(Stdio::from).context("live lock")
-    }
-}
-
-impl Claimed {
-    /// Waits for the rustc of an owner that died. Only a call that holds the flight lock gets
-    /// here, so nobody else takes the live lock between two looks.
-    fn await_orphans(self, stats: &Stats) -> Result<Owner> {
-        let start = Instant::now();
-        let mut waited = false;
-        let live = loop {
-            if let Some(live) = exclusive(&self.live).context("live lock")? {
-                break live;
-            }
-            waited = true;
-            thread::sleep(ORPHAN_LOOK);
-        };
-        if waited {
-            stats.add(Stat::OrphanWait(start.elapsed()));
-        }
-        trace::event(format_args!("live"));
-        Ok(Owner {
-            _file: self.lock,
-            live,
-        })
     }
 }
 
@@ -100,7 +70,7 @@ impl Flight {
     ///
     /// # Errors
     /// Returns an error when the lock call fails.
-    fn claim(self, stats: &Stats) -> Result<Claimed> {
+    fn claim(&self, stats: &Stats) -> Result<()> {
         match self.lock.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
@@ -111,9 +81,28 @@ impl Flight {
             Err(std::fs::TryLockError::Error(e)) => return Err(e).context("flight lock"),
         }
         trace::event(format_args!("claim won"));
-        Ok(Claimed {
-            lock: self.lock,
-            live: self.live,
+        Ok(())
+    }
+
+    /// Waits for the rustc of an owner that died. Only a call that holds the flight lock gets
+    /// here, so nobody else takes the live lock between two looks.
+    fn await_orphans(self, stats: &Stats) -> Result<Owner> {
+        let start = Instant::now();
+        let mut waited = false;
+        let live = loop {
+            if let Some(live) = exclusive(&self.live).context("live lock")? {
+                break live;
+            }
+            waited = true;
+            thread::sleep(ORPHAN_LOOK);
+        };
+        if waited {
+            stats.add(Stat::OrphanWait(start.elapsed()));
+        }
+        trace::event(format_args!("live"));
+        Ok(Owner {
+            _file: self.lock,
+            live,
         })
     }
 }
@@ -131,13 +120,13 @@ pub fn resolve(
     if traced(lookup, "lookup")? {
         return Ok(Resolved::Hit);
     }
-    let claimed = flight.claim(stats)?;
+    flight.claim(stats)?;
     if traced(lookup, "recheck")? {
-        drop(claimed);
+        drop(flight);
         trace::event(format_args!("release"));
         return Ok(Resolved::Hit);
     }
-    claimed.await_orphans(stats).map(Resolved::Compile)
+    flight.await_orphans(stats).map(Resolved::Compile)
 }
 
 fn traced(lookup: &mut dyn FnMut() -> Result<bool>, step: &str) -> Result<bool> {

@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use chugun_store::os;
 use tempfile::TempDir;
 
 fn write(root: &Path, rel: &str, text: &str) {
@@ -94,7 +95,7 @@ fn diagnostics(run: &Run, root: &Path) -> (Option<i32>, String, String) {
 
 fn fixture() -> (TempDir, PathBuf, PathBuf) {
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let store = base.join("store");
     (dir, base, store)
 }

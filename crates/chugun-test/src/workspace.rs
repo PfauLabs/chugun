@@ -1,9 +1,9 @@
 use std::ffi::OsString;
-use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use chugun_action::digest::hash_file;
+use chugun_store::os;
 use serde::Deserialize;
 
 use crate::cache::Cache;
@@ -104,7 +104,7 @@ fn answered(cfg: &Config, args: &[OsString]) -> Option<Vec<String>> {
     let env: Vec<_> = std::env::vars_os().collect();
     let lookups = chugun_fence::ancestry::ancestor_scripts().ok()?;
     let answers = |id: &String, suite: &Suite| -> bool {
-        let Some(binary) = fs::canonicalize(&suite.binary_path).ok() else {
+        let Some(binary) = os::canonical(&suite.binary_path).ok() else {
             return false;
         };
         let Some(digest) = hash_file(&binary).ok() else {

@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chugun_store::os;
 use tempfile::TempDir;
 
 pub const STABLE: &str = "stable";
@@ -51,11 +52,11 @@ impl Lab {
     }
 
     pub fn work(&self) -> PathBuf {
-        self.dir.path().join("work").canonicalize().unwrap()
+        os::canonical(self.dir.path().join("work")).unwrap()
     }
 
     pub fn home(&self) -> PathBuf {
-        self.dir.path().canonicalize().unwrap()
+        os::canonical(self.dir.path()).unwrap()
     }
 
     pub fn registry_package(&self, name: &str, version: &str) -> PathBuf {

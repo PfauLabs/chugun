@@ -1,33 +1,70 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use chugun_action::coord::Coord;
 use chugun_action::coord::stats::Stats;
+use chugun_store::os;
 use tempfile::TempDir;
 
-const SHIM: &str = r#"#!/bin/bash
-case " $* " in *" --crate-name "*) ;; *) exec "$SHIM_REAL" "$@";; esac
-echo $$ >> "$SHIM_DIR/started"
-mkdir "$SHIM_DIR/running.$$"
-ls "$SHIM_DIR" | grep -c '^running\.' >> "$SHIM_DIR/concurrency"
-echo "start $$" >> "$SHIM_DIR/events"
-sleep "${SHIM_SLEEP:-0.3}" <&-
-if [ -n "$SHIM_FAIL_ONCE" ] && mkdir "$SHIM_DIR/failed" 2>/dev/null; then
-  rmdir "$SHIM_DIR/running.$$"
-  echo "error: injected failure" >&2
-  exit 1
-fi
-"$SHIM_REAL" "$@"
-code=$?
-echo "end $$" >> "$SHIM_DIR/events"
-rmdir "$SHIM_DIR/running.$$"
-exit $code
+/// A program in the place of rustc. It notes when it starts and ends, and it keeps its standard
+/// input, as a slow rustc does.
+const SHIM: &str = r#"
+use std::{env, fs, io::Write, process, thread, time::Duration};
+fn main() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let var = |name: &str| env::var(name).unwrap_or_default();
+    let real = || process::Command::new(var("SHIM_REAL")).args(&args).status().unwrap();
+    if !args.iter().any(|arg| arg == "--crate-name") {
+        process::exit(real().code().unwrap_or(1));
+    }
+    let dir = std::path::PathBuf::from(var("SHIM_DIR"));
+    let id = process::id();
+    let note = |file: &str, line: String| {
+        let mut to = fs::OpenOptions::new().append(true).create(true).open(dir.join(file)).unwrap();
+        to.write_all(format!("{line}\n").as_bytes()).unwrap();
+    };
+    let running = dir.join(format!("running.{id}"));
+    note("started", id.to_string());
+    fs::create_dir(&running).unwrap();
+    let names = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name());
+    let count = names.filter(|name| name.to_string_lossy().starts_with("running.")).count();
+    note("concurrency", count.to_string());
+    note("events", format!("start {id}"));
+    thread::sleep(Duration::from_secs_f64(var("SHIM_SLEEP").parse().unwrap_or(0.3)));
+    if !var("SHIM_FAIL_ONCE").is_empty() && fs::create_dir(dir.join("failed")).is_ok() {
+        fs::remove_dir(&running).unwrap();
+        eprintln!("error: injected failure");
+        process::exit(1);
+    }
+    let code = real().code().unwrap_or(1);
+    note("events", format!("end {id}"));
+    fs::remove_dir(&running).unwrap();
+    process::exit(code);
+}
 "#;
+
+/// The compiled shim, which each test copies.
+fn shim(rustc: &Path) -> &'static [u8] {
+    static SHIM_PROGRAM: OnceLock<Vec<u8>> = OnceLock::new();
+    SHIM_PROGRAM.get_or_init(|| {
+        let dir = TempDir::new().unwrap();
+        let (source, program) = (dir.path().join("shim.rs"), dir.path().join("shim"));
+        fs::write(&source, SHIM).unwrap();
+        let mut command = Command::new(rustc);
+        command
+            .args(["--edition=2024", "-o"])
+            .args([&program, &source]);
+        assert!(command.status().unwrap().success());
+        fs::read(program).unwrap()
+    })
+}
+
+const RUSTC: &str = if cfg!(windows) { "rustc.exe" } else { "rustc" };
 
 struct Env {
     dir: TempDir,
@@ -58,9 +95,9 @@ impl Env {
         for sub in ["work", "shim", "state"] {
             fs::create_dir(dir.path().join(sub)).unwrap();
         }
-        let shim = dir.path().join("shim/rustc");
-        fs::write(&shim, SHIM).unwrap();
-        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+        let program = dir.path().join("shim").join(RUSTC);
+        fs::write(&program, shim(&real)).unwrap();
+        os::allow_execute(&program).unwrap();
         Self {
             trace: trace_log().unwrap_or_else(|| dir.path().join("trace.log")),
             dir,
@@ -70,7 +107,7 @@ impl Env {
     }
 
     fn path(&self, rel: &str) -> PathBuf {
-        self.dir.path().canonicalize().unwrap().join(rel)
+        os::canonical(self.dir.path()).unwrap().join(rel)
     }
 
     fn store(&self) -> PathBuf {
@@ -121,10 +158,13 @@ impl Env {
             .join(format!("{crate_name}-{}", self.next_out()));
         fs::create_dir_all(&out).unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_chugun"));
-        cmd.arg(self.path("shim/rustc"))
+        cmd.arg(self.path("shim").join(RUSTC))
             .current_dir(self.path("work"))
             .env_clear()
+            // Without it, a program of Windows cannot use some libraries of the system.
+            .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
             .env("HOME", self.path("work"))
+            .env("USERPROFILE", self.path("work"))
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("CHUGUN_STORE", self.store())
             .env("CHUGUN_STRICT", "1")
@@ -164,7 +204,12 @@ fn exit_code(mut child: Child) -> Option<i32> {
 }
 
 fn kill_pid(pid: &str) {
-    Command::new("kill").args(["-9", pid]).status().unwrap();
+    let (program, args) = if cfg!(windows) {
+        ("taskkill", ["/F", "/PID"].as_slice())
+    } else {
+        ("kill", ["-9"].as_slice())
+    };
+    Command::new(program).args(args).arg(pid).status().unwrap();
 }
 
 fn totals(store: &Path) -> chugun_action::coord::stats::Totals {

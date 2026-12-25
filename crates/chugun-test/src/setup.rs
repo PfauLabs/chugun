@@ -5,6 +5,7 @@ use std::process::Command;
 
 use chugun_action::digest::Digest;
 use chugun_action::files::read_if_present;
+use chugun_store::os;
 
 use crate::env::Env;
 
@@ -27,7 +28,7 @@ fn var(env: &Env, name: &str) -> Option<OsString> {
 }
 
 fn canonical_dir(path: &OsString) -> Option<PathBuf> {
-    let p = fs::canonicalize(path).ok()?;
+    let p = os::canonical(path).ok()?;
     p.is_dir().then_some(p)
 }
 
@@ -77,7 +78,7 @@ fn dep_info_files(binary: &Path, manifest: &Path) -> Option<Vec<PathBuf>> {
                 manifest
                     .ancestors()
                     .map(|a| a.join(&p))
-                    .find_map(|c| fs::canonicalize(c).ok())
+                    .find_map(|c| os::canonical(c).ok())
             })
             .filter(|p| p.starts_with(manifest))
             .collect(),
@@ -96,7 +97,7 @@ fn extra_roots(manifest: &Path) -> Option<Vec<PathBuf>> {
     let quoted = list.split('"').skip(1).step_by(2);
     Some(
         quoted
-            .filter_map(|rel| fs::canonicalize(manifest.join(rel)).ok())
+            .filter_map(|rel| os::canonical(manifest.join(rel)).ok())
             .collect(),
     )
 }
@@ -114,7 +115,7 @@ fn images(binary: &Path) -> Option<Vec<PathBuf>> {
         let path = line.split_once("=> ").map_or(line, |(_, rest)| rest);
         let path = path.split(" (").next()?.trim();
         if path.starts_with('/') {
-            found.push(fs::canonicalize(path).ok()?);
+            found.push(os::canonical(path).ok()?);
         } else if line.contains("=>") {
             return None;
         }
@@ -146,7 +147,7 @@ fn images(binary: &Path) -> Option<Vec<PathBuf>> {
         if !path.starts_with('/') {
             return None;
         }
-        found.push(fs::canonicalize(path).ok()?);
+        found.push(os::canonical(path).ok()?);
     }
     Some(found)
 }
@@ -158,8 +159,7 @@ impl Setup {
             .map(|v| v.to_string_lossy().into_owned())
             .or_else(|| binary.file_stem().map(|s| s.to_string_lossy().into_owned()))?;
         let sysroot =
-            fs::canonicalize(tool(env, "rustc", &["--print", "sysroot"], &manifest)?.trim())
-                .ok()?;
+            os::canonical(tool(env, "rustc", &["--print", "sysroot"], &manifest)?.trim()).ok()?;
         let version = tool(env, "rustc", &["-vV"], &manifest)?;
         let toolchain =
             *Digest::of(format!("{version}\0{}", sysroot.display()).as_bytes()).as_bytes();
@@ -172,7 +172,7 @@ impl Setup {
             .ancestors()
             .skip(1)
             .find(|a| a.file_name().is_some_and(|n| n == "target"))
-            .and_then(|a| fs::canonicalize(a).ok())
+            .and_then(|a| os::canonical(a).ok())
             .filter(|t| t.starts_with(&manifest))
         {
             denied_trees.push(target);

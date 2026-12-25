@@ -219,7 +219,7 @@ Recheck3a(p) ==
   /\ UNCHANGED <<want, lease, interest, flight, flightSh, liveOwn, slot, rustc, blobs, rec,
                  failRec, runs, excuse, faults>>
 
-\* Owner::await_orphans: an orphan rustc of an earlier owner holds the live lock.
+\* Flight::await_orphans: an orphan rustc of an earlier owner holds the live lock.
 TakeLive(p) ==
   /\ pc[p] = "live" /\ Ready(p)
   /\ AwaitOrphans => ~LiveBusy(p)

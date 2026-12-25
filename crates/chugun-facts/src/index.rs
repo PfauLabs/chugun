@@ -14,6 +14,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::codec::{Codec, DecodeError, Reader, TooLong, count32};
 use crate::model::{DefKind, Facts, FileRow, NONE, UseKind, Vis};
 use crate::source::Source;
+use chugun_store::os;
 
 const MAGIC: [u8; 4] = *b"CRXI";
 pub const VERSION: u32 = 1;
@@ -122,7 +123,8 @@ pub struct MacroEntry {
 #[must_use]
 pub fn canonical(cwd: &Path, path: &Path) -> PathBuf {
     let joined = cwd.join(path);
-    std::fs::canonicalize(&joined).unwrap_or_else(|_| lexical(&joined))
+    // A file that is gone has only its lexical path.
+    os::canonical(&joined).unwrap_or_else(|_| lexical(&joined))
 }
 
 fn lexical(path: &Path) -> PathBuf {

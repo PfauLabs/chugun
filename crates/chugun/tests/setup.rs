@@ -1,5 +1,9 @@
+use chugun_store::os;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_file as symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -21,7 +25,7 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().canonicalize().unwrap().join(name)
+        os::canonical(self.dir.path()).unwrap().join(name)
     }
 
     fn config(&self) -> PathBuf {
@@ -62,13 +66,12 @@ fn said(out: &Output) -> String {
 fn init_adds_one_line_and_remove_takes_it_out() {
     let text = "# mine\n[build]\njobs = 4 # four\n\n[net]\noffline = true\n";
     let f = Fixture::new(Some(text));
-    fs::set_permissions(f.config(), fs::Permissions::from_mode(0o600)).unwrap();
+    let before = os::mode_bits(&fs::metadata(f.config()).unwrap());
     assert!(f.run(&["init"]).status.success());
     let line = f.line();
     let expected = text.replace("# four\n", &format!("# four\n{line}\n"));
     assert_eq!(f.text(), expected);
-    let mode = fs::metadata(f.config()).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(os::mode_bits(&fs::metadata(f.config()).unwrap()), before);
     assert!(said(&f.run(&["init"])).contains("already uses"));
     assert_eq!(f.text(), expected);
     assert!(f.run(&["init", "--remove"]).status.success());

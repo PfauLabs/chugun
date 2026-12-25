@@ -1,9 +1,12 @@
+#![cfg(unix)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use chugun_store::os;
 use tempfile::TempDir;
 
 struct Fx {
@@ -28,7 +31,7 @@ fn copy_tree(from: &Path, to: &Path) {
 
 fn fixture() -> Fx {
     let dir = TempDir::new().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let ws = base.join("ws");
     copy_tree(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ws"),

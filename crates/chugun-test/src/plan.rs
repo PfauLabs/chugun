@@ -167,10 +167,9 @@ pub fn build(i: &Inputs<'_>) -> Option<Plan> {
         literals: &literals,
         host: &host,
     };
-    let agent = env_value(i.env, ENV_DIGEST).map_or_else(
-        || agent_env_digest(i.env).into_bytes(),
-        |v| v.as_bytes().to_vec(),
-    );
+    let agent = env_value(i.env, ENV_DIGEST)
+        .unwrap_or_else(|| agent_env_digest(i.env))
+        .into_bytes();
     let binary_key = key(&TestKey {
         test: b"",
         argv: &[],

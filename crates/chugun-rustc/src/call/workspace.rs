@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chugun_store::os;
 use serde::Deserialize;
 
 use chugun_action::digest::{Digest, KeyHasher};
@@ -103,13 +104,13 @@ pub fn find(script: &Path, cwd: &Path, cache: &DigestCache) -> Result<Found> {
     };
     let script = cwd.join(script);
     // A script that does not exist matches no declaration.
-    let Some(wanted) = present(fs::canonicalize(&script)).context(script.display())? else {
+    let Some(wanted) = present(os::canonical(&script)).context(script.display())? else {
         return Ok(Found::Undeclared);
     };
     let entry = project
         .entries
         .iter()
-        .find(|e| fs::canonicalize(resolve(&project.base, &e.script)).is_ok_and(|p| p == wanted));
+        .find(|e| os::canonical(resolve(&project.base, &e.script)).is_ok_and(|p| p == wanted));
     match entry {
         Some(entry) => declare(entry, &project.base, &wanted, cache),
         None => Ok(Found::Undeclared),
@@ -127,7 +128,7 @@ pub fn chugun_runs(cwd: &Path) -> Result<Option<PathBuf>> {
     let Some(project) = load(cwd)? else {
         return Ok(None);
     };
-    let same = |a: &Path, b: &Path| match (fs::canonicalize(a), fs::canonicalize(b)) {
+    let same = |a: &Path, b: &Path| match (os::canonical(a), os::canonical(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     };
@@ -154,7 +155,7 @@ fn declare(entry: &Entry, base: &Path, script: &Path, cache: &DigestCache) -> Re
             ));
         }
     };
-    let resolved = present(fs::canonicalize(&binary)).context(binary.display())?;
+    let resolved = present(os::canonical(&binary)).context(binary.display())?;
     let Some(binary) = resolved else {
         return Ok(Found::BinaryMissing(binary));
     };

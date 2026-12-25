@@ -1,10 +1,10 @@
 mod lab;
 
+use chugun_store::os::{self, Stat};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env::consts::DLL_EXTENSION;
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -538,13 +538,13 @@ fn files_below(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
     let trees = Trees::with_donor();
-    let facts = |tree: &str| -> BTreeMap<PathBuf, (u64, i64, i64, Vec<u8>)> {
+    let facts = |tree: &str| -> BTreeMap<PathBuf, (Stat, Vec<u8>)> {
         files_below(&trees.state(tree))
             .into_iter()
             .map(|f| {
-                let m = fs::metadata(&f).unwrap();
+                let stat = Stat::of(&f).unwrap();
                 let bytes = fs::read(&f).unwrap();
-                (f, (m.ino(), m.mtime(), m.mtime_nsec(), bytes))
+                (f, (stat, bytes))
             })
             .collect()
     };
@@ -555,15 +555,19 @@ fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
     assert_eq!(trees.event("two"), "miss-unpublished");
     assert_eq!(trees.seeded(), 1);
     assert_eq!(facts("one"), donor, "the donor stays as it was");
-    let inodes: BTreeSet<u64> = donor.values().map(|(ino, ..)| *ino).collect();
-    assert!(facts("two").values().all(|(ino, ..)| !inodes.contains(ino)));
+    let inodes: BTreeSet<_> = donor.values().map(|(stat, _)| stat.inode()).collect();
+    assert!(
+        facts("two")
+            .values()
+            .all(|(stat, _)| !inodes.contains(&stat.inode()))
+    );
 
     // rustc links an object that it reuses, so the object keeps the time from before the compile.
     let mut objects = facts("two");
     objects.retain(|f, _| f.extension().is_some_and(|e| e == "o"));
     let started = trees.seeded_at();
     let is_reused =
-        |(_, s, ns, _): &&(u64, i64, i64, Vec<u8>)| s * 1000 + ns / 1_000_000 <= started;
+        |(stat, _): &&(Stat, Vec<u8>)| stat.modified_ns / 1_000_000 <= i128::from(started);
     let reused = objects.values().filter(is_reused).count();
     assert_eq!(reused, objects.len() - 1, "one module changed");
 
@@ -727,6 +731,7 @@ fn a_borrowed_state_that_breaks_a_later_compile_goes_and_does_not_come_back() {
     assert_eq!(trees.seeded(), 1, "a unit takes one state");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_donor_that_cannot_be_read_does_not_hide_another_one() {
     let trees = Trees::with_donor();
@@ -743,7 +748,7 @@ fn a_donor_that_cannot_be_read_does_not_hide_another_one() {
     fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
     trees.edit("two", 3, "two");
     let event = trees.event("two");
-    fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    os::allow_execute(&closed).unwrap();
     assert_eq!(event, "miss-unpublished");
     let log = fs::read_to_string(trees.0.log_path()).unwrap();
     assert!(
@@ -785,7 +790,7 @@ fn a_toolchain_that_cannot_share_state_is_not_seeded() {
 #[test]
 fn a_target_directory_outside_the_worktree_shares_the_records() {
     let trees = Trees::new();
-    let outside = trees.0.home().canonicalize().unwrap().join("elsewhere");
+    let outside = os::canonical(trees.0.home()).unwrap().join("elsewhere");
     let build = |tree: &str, target: &Path, store: &Path| {
         fs::create_dir_all(target).unwrap();
         fs::write(target.join("CACHEDIR.TAG"), "").unwrap();
@@ -1313,7 +1318,10 @@ fn a_directory_below_the_manifest_directory_is_listed_in_each_worktree() {
             lab.write(&format!("{tree}/migrations/V2__b.sql"), "create b;");
         }
         let link = lab.work().join("linked/migrations");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(lab.work().join("one/migrations"), link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(lab.work().join("one/migrations"), link).unwrap();
 
         let (event, first) = build("one");
         assert_eq!(event, "miss-published");
@@ -1764,7 +1772,7 @@ fn shim(lab: &Lab) -> std::path::PathBuf {
          case \"$*\" in *--crate-name*) eval \"$CHUGUN_TEST_AFTER\";; esac\nexit $rc\n",
     )
     .unwrap();
-    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    os::allow_execute(&path).unwrap();
     path
 }
 
@@ -1806,7 +1814,7 @@ fn another_compiler_behind_the_same_proxy_misses() {
     let chosen = lab.home().join("chosen");
     let text = format!("#!/bin/sh\nexec \"$(cat '{}')\" \"$@\"\n", chosen.display());
     fs::write(&proxy, text).unwrap();
-    fs::set_permissions(&proxy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    os::allow_execute(&proxy).unwrap();
     let build = |compiler: &Path| {
         fs::write(&chosen, compiler.to_str().unwrap()).unwrap();
         let ran = lab.unit("w").rustc(&proxy).run();
@@ -1881,7 +1889,7 @@ fn unreadable_input_after_the_run_is_refused_not_absent() {
     let shim = shim(&lab);
     let source = lab.work().join("w/src/lib.rs");
     let ran = after_run(&lab, &shim, &format!("chmod 000 {}", source.display())).run();
-    fs::set_permissions(&source, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    os::make_writable(&source).unwrap();
     assert!(ran.ok, "{}", ran.stderr);
     assert_eq!(ran.event, "miss-unpublished");
     assert!(
@@ -1892,6 +1900,7 @@ fn unreadable_input_after_the_run_is_refused_not_absent() {
     assert!(!lab.store().join("actions").exists() || walk(&lab.store().join("actions")).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn unreadable_path_in_a_record_is_a_miss_at_lookup() {
     let lab = stable_lab();

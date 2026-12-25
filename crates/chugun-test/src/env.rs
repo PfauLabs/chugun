@@ -2,6 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use chugun_action::bytes::replace_all;
+use chugun_store::os;
 
 use crate::key::{Class, classify};
 
@@ -66,8 +67,7 @@ pub fn fenced(process: &Env, temp: &Path, images: &[PathBuf]) -> Env {
         temp,
     );
     let holds_one = |dir: &PathBuf| {
-        dir.canonicalize()
-            .is_ok_and(|dir| images.iter().any(|i| i.parent() == Some(&dir)))
+        os::canonical(dir).is_ok_and(|dir| images.iter().any(|i| i.parent() == Some(&dir)))
     };
     env.retain_mut(|(name, value)| {
         if name != LOADER_PATH {

@@ -1,7 +1,7 @@
 //! What differs between Unix and Windows. Each other module of chugun is the same on both, or names
 //! the feature that a system lacks.
 
-use std::fs::{self, Metadata};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ use windows as system;
 
 pub use system::{
     allow_execute, bytes_to_os, create_private, create_sealed, detach, end_group, end_process,
-    exchange, free_bytes, hand_down, is_executable, lease_file, lock_lease, lower_priority,
+    exchange, flush, free_bytes, hand_down, is_executable, lease_file, lock_lease, lower_priority,
     make_writable, mode_bits, protect, read_exact_at, replace_process, set_modified, sync_dir,
     sync_file, take_over, touch, try_exclusive,
 };
@@ -46,14 +46,6 @@ impl Stat {
         Self::with(path, &fs::metadata(path)?)
     }
 
-    /// The same for a file whose metadata is at hand.
-    ///
-    /// # Errors
-    /// Returns an error when the file cannot be examined. On Unix, `meta` has each answer already.
-    pub fn with(path: &Path, meta: &Metadata) -> io::Result<Self> {
-        meta.examine(path)
-    }
-
     /// The file itself, whatever names it has.
     #[must_use]
     pub fn inode(&self) -> (u64, u64) {
@@ -61,16 +53,11 @@ impl Stat {
     }
 }
 
-/// On Unix the metadata has each answer. Windows has to open the file for some of them.
-trait Examine {
-    fn examine(&self, path: &Path) -> io::Result<Stat>;
-}
-
 /// The path without links, in the form that Cargo and rustc print.
 ///
 /// # Errors
 /// Returns an error when the path does not exist.
-pub fn canonical(path: &Path) -> io::Result<PathBuf> {
+pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     fs::canonicalize(path).map(system::plain_form)
 }
 

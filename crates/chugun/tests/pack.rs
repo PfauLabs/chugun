@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use chugun_store::has_clones;
+use chugun_store::os;
 use tempfile::TempDir;
 
 struct Fixture {
@@ -17,7 +18,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = os::canonical(dir.path()).unwrap();
         for tree in ["one", "two"] {
             app::write(&base.join(tree));
         }

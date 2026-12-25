@@ -587,7 +587,7 @@ fn clippy_identity(
         return Err(RustcPolicy::ClippyEmptyConfDir.into());
     }
     if let Some(sysroot) = std::env::var_os("SYSROOT")
-        && std::fs::canonicalize(&sysroot).ok() != std::fs::canonicalize(&toolchain.sysroot).ok()
+        && os::canonical(&sysroot).ok() != os::canonical(&toolchain.sysroot).ok()
     {
         return Err(RustcPolicy::ClippySysrootOverride.into());
     }
@@ -722,7 +722,7 @@ fn cargo_home() -> Option<PathBuf> {
 
 fn pwd_alias(cwd: &Path) -> Option<PathBuf> {
     let pwd = PathBuf::from(std::env::var_os("PWD")?);
-    (pwd != cwd && pwd.canonicalize().ok().as_deref() == Some(cwd)).then_some(pwd)
+    (pwd != cwd && os::canonical(&pwd).ok().as_deref() == Some(cwd)).then_some(pwd)
 }
 
 fn stdin_of(p: &Prepared<'_>) -> Result<Stdio> {

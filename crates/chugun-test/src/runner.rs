@@ -32,7 +32,7 @@ impl Config {
     #[must_use]
     pub fn from_env() -> Option<Self> {
         let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
-        let store = fs::canonicalize(chugun_action::services::store_root().ok()?).ok()?;
+        let store = os::canonical(chugun_action::services::store_root().ok()?).ok()?;
         Some(Self {
             store,
             publish: on("CHUGUN_TEST_PUBLISH"),
@@ -93,7 +93,7 @@ impl Temp {
             TEMP.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&dir).ok()?;
-        Some(Self(fs::canonicalize(dir).ok()?))
+        Some(Self(os::canonical(dir).ok()?))
     }
 }
 
@@ -179,7 +179,7 @@ struct Context<'a> {
 
 fn cached(cfg: &Config, inv: &Invocation) -> Option<i32> {
     let cwd = std::env::current_dir().ok()?;
-    let binary = fs::canonicalize(&inv.binary).ok()?;
+    let binary = os::canonical(&inv.binary).ok()?;
     let inv = Invocation {
         binary,
         args: inv.args.clone(),

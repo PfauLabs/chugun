@@ -98,7 +98,7 @@ fn squeeze(plain: &Path, pressed: &Path) -> io::Result<()> {
     }
     // An extent has its place on the disk only after the data is there.
     for file in started {
-        rustix::fs::fsync(&file)?;
+        file.sync_all()?;
     }
     fs::rename(plain, pressed)
 }

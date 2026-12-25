@@ -11,6 +11,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chugun_store::os;
 use tempfile::TempDir;
 
 const KILLED: i32 = 137;
@@ -24,8 +25,8 @@ struct Fence {
 impl Fence {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
-        let root = dir.path().canonicalize().unwrap().join("root");
-        let scratch = dir.path().canonicalize().unwrap().join("scratch");
+        let root = os::canonical(dir.path()).unwrap().join("root");
+        let scratch = os::canonical(dir.path()).unwrap().join("scratch");
         fs::create_dir_all(&root).unwrap();
         fs::create_dir_all(&scratch).unwrap();
         Self {

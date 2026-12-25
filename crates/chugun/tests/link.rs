@@ -1,9 +1,12 @@
+#![cfg(unix)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chugun_store::os;
 use tempfile::TempDir;
 
 const NIGHTLY: &str = "nightly-2026-09-02";
@@ -186,7 +189,7 @@ fn plain_with_chugun_flags(base: &Path, root: &Path, store: &Path) {
         ),
     )
     .unwrap();
-    fs::set_permissions(&shim, PermissionsExt::from_mode(0o755)).unwrap();
+    os::allow_execute(&shim).unwrap();
     let plain = Cargo {
         wrapper: &shim,
         store,
@@ -199,7 +202,7 @@ fn plain_with_chugun_flags(base: &Path, root: &Path, store: &Path) {
 #[test]
 fn executables_hit_in_another_worktree_and_equal_a_plain_build() {
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let store = base.join("store");
     let one = base.join("one/ws");
     let two = base.join("a-longer-directory-name/ws");
@@ -250,7 +253,7 @@ fn executables_hit_in_another_worktree_and_equal_a_plain_build() {
 #[test]
 fn a_hit_leaves_an_equal_executable_in_place() {
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let root = base.join("ws");
     let store = base.join("store");
     workspace(&root, 1);
@@ -293,7 +296,7 @@ fn executable_path(root: &Path, prefix: &str) -> PathBuf {
 #[test]
 fn a_changed_link_argument_or_dependency_misses() {
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let root = base.join("ws");
     let store = base.join("store");
     workspace(&root, 1);
@@ -349,7 +352,7 @@ fn a_nightly_record_reads_every_rlib_that_the_link_loaded() {
         return;
     }
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let one = base.join("one/ws");
     let two = base.join("a-longer-directory-name/ws");
     let store = base.join("store");
@@ -410,12 +413,12 @@ const FRAMEWORK_TBD: &str = "System/Library/Frameworks/CoreFoundation.framework/
 #[test]
 fn a_changed_framework_file_of_the_sdk_misses() {
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let root = base.join("ws");
     let store = base.join("store");
     let sdk = base.join("sdk");
     // One clone of the directory: a clone of each of its 50000 files takes half a minute.
-    chugun_store::clone_file(&sdk_path().canonicalize().unwrap(), &sdk).unwrap();
+    chugun_store::clone_file(&os::canonical(sdk_path()).unwrap(), &sdk).unwrap();
     workspace(&root, 1);
     let cargo = Cargo {
         wrapper: chugun(),
@@ -460,7 +463,7 @@ fn a_changed_framework_file_of_the_sdk_misses() {
 #[test]
 fn another_file_for_a_system_library_misses() {
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let root = base.join("ws");
     let store = base.join("store");
     let library = |place: &str, kind: &str, value: u32| {

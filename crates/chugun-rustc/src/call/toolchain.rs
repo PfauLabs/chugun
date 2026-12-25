@@ -7,6 +7,7 @@ use std::process::Command;
 use chugun_action::digest::{Digest, KeyHasher};
 use chugun_action::error::{Context, Error, Result};
 use chugun_action::snapshot::{DigestCache, Fingerprint, Nanos};
+use chugun_store::os;
 
 #[derive(Clone, Debug)]
 pub struct Toolchain {
@@ -215,7 +216,7 @@ fn cache_entry(rustc: &OsStr, cache_dir: &Path) -> Option<PathBuf> {
 /// while its own file stays the same, so its answer is good for one call only. A file in the store of
 /// Nix never changes, and what it starts is in the store too.
 fn is_the_compiler(rustc: &OsStr, sysroot: &Path) -> bool {
-    let (Ok(rustc), Ok(sysroot)) = (fs::canonicalize(rustc), fs::canonicalize(sysroot)) else {
+    let (Ok(rustc), Ok(sysroot)) = (os::canonical(rustc), os::canonical(sysroot)) else {
         return false;
     };
     rustc.parent() == Some(&sysroot.join("bin")) || rustc.starts_with("/nix/store")

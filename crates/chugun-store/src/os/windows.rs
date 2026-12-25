@@ -12,7 +12,7 @@ use chugun_seccomp::windows;
 
 pub use chugun_seccomp::windows::{free_bytes, hand_down, lower_priority};
 
-use super::{Examine, Stat};
+use super::Stat;
 
 const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -27,9 +27,13 @@ const ERROR_SHARING_VIOLATION: i32 = 32;
 /// From 1601 to 1970, in the unit of the system.
 const EPOCH: i128 = 116_444_736_000_000_000;
 
-impl Examine for Metadata {
-    fn examine(&self, path: &Path) -> io::Result<Stat> {
-        let link = if self.is_symlink() {
+impl Stat {
+    /// The same for a file whose metadata is at hand, which has only some of the answers.
+    ///
+    /// # Errors
+    /// Returns an error when the file cannot be opened.
+    pub fn with(path: &Path, meta: &Metadata) -> io::Result<Self> {
+        let link = if meta.is_symlink() {
             FILE_FLAG_OPEN_REPARSE_POINT
         } else {
             0
@@ -42,7 +46,7 @@ impl Examine for Metadata {
         let found = windows::file_info(&file)?;
         let ns = |time: i64| (i128::from(time) - EPOCH) * 100;
         let [low, high] = [found.id, found.id >> 64].map(|half| half & u128::from(u64::MAX));
-        Ok(Stat {
+        Ok(Self {
             dev: found.volume,
             ino: u64::try_from(low ^ high.rotate_left(32) & u128::from(u64::MAX)).unwrap_or(0),
             links: u64::from(found.links),
@@ -166,7 +170,15 @@ pub fn set_modified(path: &Path, time: SystemTime) -> io::Result<()> {
 /// Returns an error when the data cannot be written out.
 pub fn sync_file(path: &Path) -> io::Result<()> {
     // The system refuses a handle that cannot write.
-    OpenOptions::new().write(true).open(path)?.sync_data()
+    OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
+/// The same as [`sync_file`], which covers the cache of the drive already.
+///
+/// # Errors
+/// Returns an error when the data cannot be written out.
+pub fn flush(path: &Path) -> io::Result<()> {
+    sync_file(path)
 }
 
 /// Windows has no call for this. The journal of the file system keeps the names.

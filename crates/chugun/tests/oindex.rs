@@ -11,6 +11,7 @@ use std::process::Command;
 use chugun_facts::index::IndexView;
 use chugun_facts::query::{Context, Query, Status};
 use chugun_facts::session::{self, Workspace};
+use chugun_store::os;
 use tempfile::TempDir;
 
 fn driver() -> PathBuf {
@@ -236,7 +237,7 @@ fn fixture_root() -> PathBuf {
 
 fn copy_fixture() -> (TempDir, PathBuf) {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap().join("rx-mini");
+    let root = os::canonical(dir.path()).unwrap().join("rx-mini");
     copy_tree(&fixture_root(), &root, &["target"]);
     pin_toolchain(&root);
     (dir, root)
@@ -260,7 +261,7 @@ fn answers_equal_rustc_facts_on_the_tgrs_sample() {
 fn answers_equal_rustc_facts_on_chugun() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap().join("chugun");
+    let root = os::canonical(dir.path()).unwrap().join("chugun");
     fs::create_dir_all(&root).unwrap();
     copy_tree(
         &repo.join("crates"),

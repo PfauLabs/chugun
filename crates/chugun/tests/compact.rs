@@ -4,13 +4,15 @@
 mod app;
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, Permissions};
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::fs::{self, File};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
 use chugun_store::Footprint;
+use chugun_store::os::{self, Stat};
 
 const WORTH: u64 = 16 << 10;
 
@@ -45,7 +47,7 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().canonicalize().unwrap().join(name)
+        os::canonical(self.dir.path()).unwrap().join(name)
     }
 
     fn command(&self, program: &str) -> Command {
@@ -84,8 +86,8 @@ impl Fixture {
 
     fn seen(&self, dir: &str) -> BTreeMap<PathBuf, Seen> {
         let files = files(&self.path(dir));
-        let inode = |path: &PathBuf| fs::metadata(path).unwrap().ino();
-        let mut names: BTreeMap<u64, Vec<PathBuf>> = BTreeMap::new();
+        let inode = |path: &PathBuf| Stat::of(path).unwrap().inode();
+        let mut names: BTreeMap<(u64, u64), Vec<PathBuf>> = BTreeMap::new();
         for path in &files {
             names.entry(inode(path)).or_default().push(path.clone());
         }
@@ -95,9 +97,9 @@ impl Fixture {
                 let meta = fs::metadata(&path).unwrap();
                 let seen = Seen {
                     bytes: fs::read(&path).unwrap(),
-                    mode: meta.mode(),
+                    mode: os::mode_bits(&meta),
                     modified: meta.modified().unwrap(),
-                    names: names[&meta.ino()].clone(),
+                    names: names[&inode(&path)].clone(),
                 };
                 (path, seen)
             })
@@ -305,6 +307,7 @@ fn an_out_dir_stays_as_it_is_and_cargo_builds_nothing_again() {
     assert!(!log.contains("Dirty") && log.contains("Fresh app"), "{log}");
 }
 
+#[cfg(unix)]
 #[test]
 fn what_cannot_be_read_or_replaced_stops_no_other_file() {
     let Some(f) = Fixture::new() else { return };
@@ -315,7 +318,7 @@ fn what_cannot_be_read_or_replaced_stops_no_other_file() {
     for path in [&closed, &locked] {
         fs::write(path, vec![1u8; 1 << 20]).unwrap();
     }
-    fs::set_permissions(&closed, Permissions::from_mode(0o200)).unwrap();
+    fs::set_permissions(&closed, PermissionsExt::from_mode(0o200)).unwrap();
     // Only root can lock a file on Linux.
     let can_lock = cfg!(target_os = "macos");
     let chflags = |flag: &str| {
@@ -370,6 +373,7 @@ fn a_target_directory_that_the_user_deletes_does_not_come_back() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_file_waits_for_the_object_that_it_shares_its_space_with() {
     let Some(f) = Fixture::new() else { return };
@@ -381,7 +385,7 @@ fn a_file_waits_for_the_object_that_it_shares_its_space_with() {
     assert_ne!(shared, Vec::<PathBuf>::new());
     let set_mode = |mode: u32| {
         for object in &objects {
-            fs::set_permissions(object, Permissions::from_mode(mode)).unwrap();
+            fs::set_permissions(object, PermissionsExt::from_mode(mode)).unwrap();
         }
     };
     set_mode(0o000);

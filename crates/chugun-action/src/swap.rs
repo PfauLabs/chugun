@@ -1,8 +1,8 @@
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
 
-use chugun_store::{ContentKey, Store};
+use chugun_store::{ContentKey, Store, os};
 
 use crate::error::{Context, Error, Result};
 use crate::files::present;
@@ -34,11 +34,11 @@ pub fn adopt(store: &Store, key: &ContentKey, dest: &Path) -> Result<()> {
     if !store.share(key, &tmp)? {
         return Ok(());
     }
-    // An open for writing would unpack a compressed clone.
-    let done = File::open(&tmp)
-        .and_then(|f| f.set_modified(meta.modified()?))
+    let done = meta
+        .modified()
+        .and_then(|time| os::set_modified(&tmp, time))
         .and_then(|()| fs::set_permissions(&tmp, meta.permissions()))
-        .and_then(|()| fs::rename(&tmp, dest))
+        .and_then(|()| os::replace(&tmp, dest))
         .context(dest.display());
     if done.is_err() {
         // Best effort: the error of the swap goes to the caller, and a leftover temp file is

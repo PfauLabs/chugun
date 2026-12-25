@@ -4,10 +4,10 @@
 //! of `members`: a path dependency inside the workspace directory is a member too, unless
 //! `exclude` names it. Only Cargo resolves this, so chugun asks `cargo metadata --no-deps`.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chugun_store::os;
 use serde::Deserialize;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,13 +64,13 @@ pub fn of(manifest_dir: &Path, cwd: &Path, cargo_home: Option<&Path>) -> Members
     let Ok(metadata) = serde_json::from_slice::<Metadata>(&output.stdout) else {
         return Membership::Unknown;
     };
-    let Ok(wanted) = fs::canonicalize(manifest_dir.join("Cargo.toml")) else {
+    let Ok(wanted) = os::canonical(manifest_dir.join("Cargo.toml")) else {
         return Membership::Unknown;
     };
     let member = metadata
         .packages
         .iter()
-        .any(|p| fs::canonicalize(&p.manifest_path).is_ok_and(|m| m == wanted));
+        .any(|p| os::canonical(&p.manifest_path).is_ok_and(|m| m == wanted));
     if member {
         Membership::Member
     } else {

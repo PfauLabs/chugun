@@ -1,6 +1,6 @@
 //! Puts a compressed copy in the place of a file.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -42,10 +42,8 @@ impl<'a> Ready<'a> {
 
     fn compare(file: &'a Loose, copy: PathBuf, before: Fingerprint) -> io::Result<Option<Self>> {
         let meta = fs::metadata(&file.path)?;
-        // An open for writing would unpack the copy, so both calls take the path or a
-        // read-only descriptor.
         fs::set_permissions(&copy, meta.permissions())?;
-        File::open(&copy)?.set_modified(meta.modified()?)?;
+        os::set_modified(&copy, meta.modified()?)?;
         let same = disk::same_bytes(&file.path, &copy)? && Fingerprint::of(&file.path)? == before;
         Ok(same.then_some(Self { file, copy, before }))
     }
@@ -64,7 +62,8 @@ impl<'a> Ready<'a> {
         Ok((space(&self.file.path)?, space(&self.copy)?))
     }
 
-    /// Replaces the file under each of its names. The caller makes sure that no build runs.
+    /// Replaces the file under each of its names. A plain rename would bring back a file that `rm` or
+    /// `cargo clean` deleted a moment ago, so each step is an exchange. The caller makes sure that no build runs.
     /// Returns false when the file changed since the check.
     ///
     /// # Errors
@@ -77,16 +76,11 @@ impl<'a> Ready<'a> {
         for (i, name) in self.file.other_names.iter().enumerate() {
             let link = self.copy.with_extension(format!("link{i}"));
             fs::hard_link(&self.copy, &link)?;
-            exchange(&link, name)?;
+            os::exchange(&link, name)?;
         }
-        exchange(&self.copy, &self.file.path)?;
+        os::exchange(&self.copy, &self.file.path)?;
         Ok(true)
     }
-}
-
-/// A plain rename would bring back a file that `rm` or `cargo clean` deleted a moment ago.
-fn exchange(copy: &Path, name: &Path) -> io::Result<()> {
-    os::exchange(copy, name)
 }
 
 /// Brings the copies to the disk, so that a power loss after the rename leaves no empty file.
@@ -94,14 +88,11 @@ fn exchange(copy: &Path, name: &Path) -> io::Result<()> {
 /// # Errors
 /// Returns an error when a copy cannot be written out.
 pub fn settle(ready: &[Ready<'_>]) -> io::Result<()> {
-    let mut last = None;
     for copy in ready {
-        let file = File::open(&copy.copy)?;
         os::sync_file(&copy.copy)?;
-        last = Some(file);
     }
     // One full flush covers the cache of the drive for all of them.
-    last.map_or(Ok(()), |file| file.sync_all())
+    ready.last().map_or(Ok(()), |last| os::flush(&last.copy))
 }
 
 #[cfg(test)]
@@ -182,7 +173,7 @@ mod tests {
         let ready = Ready::check(&case.file, case.copy("bytes"), before).unwrap();
         assert!(ready.is_none(), "a write since the first look");
         fs::remove_file(&case.file.path).unwrap();
-        let gone = exchange(&case.copy("bytes"), &case.file.path).unwrap_err();
+        let gone = os::exchange(&case.copy("bytes"), &case.file.path).unwrap_err();
         assert_eq!(gone.kind(), io::ErrorKind::NotFound);
         assert!(!case.file.path.exists());
         assert!(

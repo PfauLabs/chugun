@@ -1,9 +1,9 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 
+use chugun_store::os;
 use chugun_store::{ContentKey, ParseKeyError, Store, StoreError, Verify};
 use tempfile::TempDir;
 
@@ -46,10 +46,9 @@ fn publish_names_blob_by_sha256_and_makes_it_read_only() {
         "objects/sha256/2c/f24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
     ));
     assert_eq!(fs::read(&obj).unwrap(), b"hello");
-    assert_eq!(
-        fs::metadata(&obj).unwrap().permissions().mode() & 0o777,
-        0o444
-    );
+    // On Windows, a file with this attribute cannot be replaced.
+    let sealed = fs::metadata(&obj).unwrap().permissions().readonly();
+    assert_eq!(sealed, cfg!(unix));
     assert!(
         fs::read_dir(dir.path().join("store/staging"))
             .unwrap()
@@ -106,14 +105,13 @@ fn concurrent_publishers_of_same_bytes_leave_one_object() {
     assert_eq!(objects(&dir.path().join("store")).len(), 1);
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn rewriting_a_delivered_file_in_place_leaves_the_store_object_unchanged() {
     let (dir, store) = fixture(Verify::Full);
     let key = store.publish(&write(&dir, "in", b"original")).unwrap();
     let out = dir.path().join("out.o");
     store.materialize(&key, &out).unwrap();
-    assert_ne!(fs::metadata(&out).unwrap().permissions().mode() & 0o200, 0);
+    assert!(!fs::metadata(&out).unwrap().permissions().readonly());
 
     fs::OpenOptions::new().write(true).open(&out).unwrap();
     fs::write(&out, b"rewritten by rustc").unwrap();
@@ -124,13 +122,12 @@ fn rewriting_a_delivered_file_in_place_leaves_the_store_object_unchanged() {
     assert_eq!(fs::read(&again).unwrap(), b"original");
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn verify_on_read_detects_corruption_and_off_skips_it() {
     let (dir, store) = fixture(Verify::Full);
     let key = store.publish(&write(&dir, "in", b"good bytes")).unwrap();
     let obj = store.object_path(&key);
-    fs::set_permissions(&obj, fs::Permissions::from_mode(0o644)).unwrap();
+    os::make_writable(&obj).unwrap();
     fs::write(&obj, b"evil bytes").unwrap();
 
     let out = dir.path().join("out");
@@ -144,7 +141,6 @@ fn verify_on_read_detects_corruption_and_off_skips_it() {
     lax.materialize(&key, &out).unwrap();
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn materialize_of_missing_object_is_not_found() {
     let (dir, store) = fixture(Verify::Full);
@@ -217,10 +213,7 @@ fn a_packed_object_gives_the_same_bytes_as_a_plain_one() {
         let out = dir.path().join("out");
         store.materialize(&key, &out).unwrap();
         assert_eq!(fs::read(&out).unwrap(), bytes);
-        assert_eq!(
-            fs::metadata(&out).unwrap().permissions().mode() & 0o777,
-            0o644
-        );
+        assert!(!fs::metadata(&out).unwrap().permissions().readonly());
         assert!(store.clone_into(&key, &out).is_err(), "nothing is replaced");
         assert_eq!(fs::read(&out).unwrap(), bytes);
 
@@ -251,7 +244,7 @@ fn a_damaged_object_is_not_packed_and_a_damaged_pack_gives_no_file() {
     let bytes = vec![5u8; 40_000];
     let key = store.publish(&write(&dir, "in", &bytes)).unwrap();
     let plain = store.object_path(&key);
-    fs::set_permissions(&plain, fs::Permissions::from_mode(0o644)).unwrap();
+    os::make_writable(&plain).unwrap();
     fs::write(&plain, b"damaged").unwrap();
     assert!(matches!(store.pack(&key), Err(StoreError::Corrupt { .. })));
     assert_eq!(fs::read(&plain).unwrap(), b"damaged");
@@ -262,7 +255,7 @@ fn a_damaged_object_is_not_packed_and_a_damaged_pack_gives_no_file() {
     let below = plain.strip_prefix(objects).unwrap();
     let packed = dir.path().join("store/packed").join(below);
     let good = fs::read(&packed).unwrap();
-    fs::set_permissions(&packed, fs::Permissions::from_mode(0o644)).unwrap();
+    os::make_writable(&packed).unwrap();
     let out = dir.path().join("out");
     for cut in 0..good.len() {
         fs::write(&packed, &good[..cut]).unwrap();

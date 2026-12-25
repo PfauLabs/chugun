@@ -91,7 +91,6 @@ dependencies = [
  "chugun-seccomp",
  "chugun-store",
  "chugun-sweep",
- "rustix",
  "tempfile",
 ]
 

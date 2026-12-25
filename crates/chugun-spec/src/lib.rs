@@ -46,7 +46,7 @@ pub fn launch(command: &str, user: &[OsString]) {
 pub fn cancel_here() {
     let here = store_root()
         .ok()
-        .zip(std::env::current_dir().and_then(|c| c.canonicalize()).ok());
+        .zip(std::env::current_dir().and_then(os::canonical).ok());
     if let Some((store, cwd)) = here
         && let Ok(dir) = state::Dir::open(&store, &cwd)
     {
@@ -87,7 +87,7 @@ fn cancel_command(args: &[String]) -> ExitCode {
     };
     let all = args.iter().any(|a| a == "--all");
     let here = std::env::current_dir()
-        .and_then(|c| c.canonicalize())
+        .and_then(os::canonical)
         .ok()
         .and_then(|cwd| state::Dir::open(&store, &cwd).ok());
     let only = if all { None } else { here.as_ref() };

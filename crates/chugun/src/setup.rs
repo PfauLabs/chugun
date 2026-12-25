@@ -7,6 +7,7 @@ use std::process::{Command, ExitCode};
 use chugun_action::error::{Context, Error, Result};
 use chugun_action::files::read_if_present;
 use chugun_action::services::store_root;
+use chugun_store::os;
 use chugun_store::os::Stat;
 
 use crate::cargo_config;
@@ -172,7 +173,7 @@ impl Drop for Scratch {
 fn probe(chugun: &Path) -> Result<String> {
     let dir = std::env::temp_dir().join(format!("chugun-doctor-{}", std::process::id()));
     fs::create_dir(&dir).context(dir.display())?;
-    let scratch = Scratch(fs::canonicalize(&dir).context(dir.display())?);
+    let scratch = Scratch(os::canonical(&dir).context(dir.display())?);
     let store = scratch.0.join("store");
     let log = store.join("chugun.log");
     let mut seen = String::new();

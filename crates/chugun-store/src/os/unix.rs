@@ -11,18 +11,22 @@ use std::time::SystemTime;
 use rustix::fs::{CWD, RenameFlags, Timespec, Timestamps, UTIME_NOW, futimens, renameat_with};
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
-use super::{Examine, Stat};
+use super::Stat;
 
-impl Examine for Metadata {
-    fn examine(&self, _path: &Path) -> io::Result<Stat> {
+impl Stat {
+    /// The same for a file whose metadata is at hand, which has each answer.
+    ///
+    /// # Errors
+    /// Returns no error on Unix.
+    pub fn with(_path: &Path, meta: &Metadata) -> io::Result<Self> {
         let ns = |seconds, rest| i128::from(seconds) * 1_000_000_000 + i128::from(rest);
-        Ok(Stat {
-            dev: self.dev(),
-            ino: self.ino(),
-            links: self.nlink(),
-            size: self.size(),
-            modified_ns: ns(self.mtime(), self.mtime_nsec()),
-            changed_ns: ns(self.ctime(), self.ctime_nsec()),
+        Ok(Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            links: meta.nlink(),
+            size: meta.size(),
+            modified_ns: ns(meta.mtime(), meta.mtime_nsec()),
+            changed_ns: ns(meta.ctime(), meta.ctime_nsec()),
         })
     }
 }
@@ -86,10 +90,10 @@ pub fn allow_execute(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, Permissions::from_mode(0o755))
 }
 
-/// True when each user can run the file.
+/// True when somebody can run the file.
 #[must_use]
 pub fn is_executable(_path: &Path, meta: &Metadata) -> bool {
-    meta.permissions().mode() & 0o111 == 0o111
+    meta.permissions().mode() & 0o111 != 0
 }
 
 /// The permissions of the file, as a number that is equal only for equal permissions.
@@ -130,6 +134,14 @@ pub fn set_modified(path: &Path, time: SystemTime) -> io::Result<()> {
 /// Returns an error when the data cannot be written out.
 pub fn sync_file(path: &Path) -> io::Result<()> {
     Ok(rustix::fs::fsync(File::open(path)?)?)
+}
+
+/// Writes out the file, and on macOS also the cache of the drive.
+///
+/// # Errors
+/// Returns an error when the data cannot be written out.
+pub fn flush(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
 }
 
 /// Writes out the names in the directory.

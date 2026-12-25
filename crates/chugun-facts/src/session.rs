@@ -13,6 +13,7 @@ use chugun_action::record::{BlobKey, Exposure, FORMAT_VERSION, Form, Output, Rea
 use chugun_action::roots::{RootName, Roots};
 use chugun_action::services::Services;
 use chugun_action::snapshot::Answer;
+use chugun_store::os;
 use serde::{Deserialize, Serialize};
 
 use crate::codec::decode;
@@ -93,7 +94,8 @@ impl Workspace {
 
     #[must_use]
     pub fn at(root: PathBuf, services: &Services) -> Self {
-        let root = fs::canonicalize(&root).unwrap_or(root);
+        // A directory that is gone keeps its name, and the first read reports it.
+        let root = os::canonical(&root).unwrap_or(root);
         let key = Digest::of(root.as_os_str().as_encoded_bytes()).short::<8>();
         let state = services.root.join("rx").join(&key);
         Self { root, state, key }

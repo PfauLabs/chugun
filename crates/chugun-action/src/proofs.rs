@@ -64,7 +64,10 @@ mod frame {
 #[cfg(test)]
 mod reads {
     use std::fs;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
     use std::path::{Path, PathBuf};
 
     use proptest::collection::vec;
@@ -100,6 +103,8 @@ mod reads {
             match self {
                 Self::File(c) | Self::LinkToFile(c) => Expected::Have(Digest::of(c)),
                 Self::Absent | Self::ParentMissing => Expected::Absent,
+                // Windows gives the same answer for both.
+                Self::ParentIsFile if cfg!(windows) => Expected::Absent,
                 Self::Directory | Self::DanglingLink | Self::ParentIsFile | Self::Unreadable(_) => {
                     Expected::Refused
                 }
@@ -128,11 +133,24 @@ mod reads {
                 Self::DanglingLink => symlink(root.join("nowhere"), &leaf).unwrap(),
                 Self::Unreadable(c) => {
                     fs::write(&leaf, c).unwrap();
-                    fs::set_permissions(&leaf, fs::Permissions::from_mode(0o000)).unwrap();
+                    close(&leaf);
                 }
                 Self::Absent | Self::ParentMissing | Self::ParentIsFile => {}
             }
         }
+    }
+
+    #[cfg(unix)]
+    fn close(file: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+
+    /// The owner of a file can always read it, so a directory stands in.
+    #[cfg(windows)]
+    fn close(file: &Path) {
+        fs::remove_file(file).unwrap();
+        fs::create_dir(file).unwrap();
     }
 
     fn classify(answer: Answer) -> Expected {
@@ -168,7 +186,7 @@ mod reads {
     impl World {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let base = dir.path().canonicalize().unwrap();
+            let base = chugun_store::os::canonical(dir.path()).unwrap();
             let root = base.join("w");
             fs::create_dir(&root).unwrap();
             let roots = Roots::new(&base, vec![(RootName::new("W"), root.clone())]);
@@ -359,10 +377,9 @@ mod k2 {
 #[cfg(test)]
 mod swap {
     use std::fs::{self, File};
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, UNIX_EPOCH};
 
-    use chugun_store::{Store, Verify};
+    use chugun_store::{Store, Verify, os};
     use proptest::prelude::*;
 
     use crate::digest::hash_file;
@@ -377,14 +394,18 @@ mod swap {
             bytes in proptest::collection::vec(any::<u8>(), 1..2048),
             exec in any::<bool>(),
             secs in 1_000_000u64..2_000_000_000,
-            nanos in 0u32..1_000_000_000,
+            ticks in 0u32..10_000_000,
         ) {
+            // The times of NTFS have this step.
+            let nanos = ticks * 100;
             let dir = tempfile::tempdir().unwrap();
             let store = Store::open(dir.path().join("store"), Verify::Full).unwrap();
             let dest = dir.path().join("out");
             fs::write(&dest, &bytes).unwrap();
-            let mode = if exec { 0o755 } else { 0o644 };
-            fs::set_permissions(&dest, fs::Permissions::from_mode(mode)).unwrap();
+            if exec {
+                os::allow_execute(&dest).unwrap();
+            }
+            let mode = os::mode_bits(&fs::metadata(&dest).unwrap());
             let stamp = UNIX_EPOCH + Duration::new(secs, nanos);
             File::options().write(true).open(&dest).unwrap().set_modified(stamp).unwrap();
             let key = store.publish(&dest).unwrap();
@@ -393,7 +414,7 @@ mod swap {
 
             let meta = fs::metadata(&dest).unwrap();
             prop_assert_eq!(fs::read(&dest).unwrap(), bytes);
-            prop_assert_eq!(meta.permissions().mode() & 0o777, mode);
+            prop_assert_eq!(os::mode_bits(&meta), mode);
             prop_assert_eq!(meta.modified().unwrap(), stamp);
             prop_assert_eq!(hash_file(&dest).unwrap().to_hex(), key.to_hex());
             prop_assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);

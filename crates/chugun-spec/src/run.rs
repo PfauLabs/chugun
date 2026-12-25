@@ -35,7 +35,7 @@ pub fn run(kinds: &[Kind], user: &[OsString]) -> ExitCode {
     if !enabled() {
         return skip("off");
     }
-    let Ok(cwd) = std::env::current_dir().and_then(|c| c.canonicalize()) else {
+    let Ok(cwd) = std::env::current_dir().and_then(os::canonical) else {
         return skip("no-cwd");
     };
     let Ok(dir) = Dir::open(&store, &cwd) else {

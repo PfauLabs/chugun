@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+use chugun_store::os;
 use tempfile::TempDir;
 
 const NEEDLESS_RETURN: &str = "pub fn a() -> u32 {\n    return 1;\n}\n";
@@ -15,7 +16,7 @@ struct Ws {
 
 fn workspace(build_script: Option<&str>) -> Ws {
     let dir = TempDir::new().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
     let root = base.join("ws");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

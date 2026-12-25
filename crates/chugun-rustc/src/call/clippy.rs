@@ -2,13 +2,13 @@
 //! configuration files, and the lints that depend on state outside the dep-info.
 
 use std::ffi::OsStr;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use chugun_action::digest::{Digest, KeyHasher};
 use chugun_action::error::{Context, Result};
 use chugun_action::roots::absolute;
 use chugun_action::snapshot::{Answer, DigestCache};
+use chugun_store::os;
 
 use crate::args::Opt;
 use crate::toolchain::Toolchain;
@@ -43,7 +43,7 @@ const CARGO_LINTS: &[&str] = &[
 /// a rustup proxy included, runs without a cache.
 #[must_use]
 pub fn is_sysroot_driver(driver: &Path, toolchain: &Toolchain) -> bool {
-    let canonical = |p: &Path| fs::canonicalize(p).ok();
+    let canonical = |p: &Path| os::canonical(p).ok();
     let expected = canonical(&toolchain.sysroot.join("bin").join("clippy-driver"));
     expected.is_some() && canonical(driver) == expected
 }
@@ -51,7 +51,7 @@ pub fn is_sysroot_driver(driver: &Path, toolchain: &Toolchain) -> bool {
 /// # Errors
 /// Returns an error when the driver cannot be read.
 pub fn identity(driver: &Path, cache: &DigestCache) -> Result<Digest> {
-    let file = fs::canonicalize(driver).context(driver.display())?;
+    let file = os::canonical(driver).context(driver.display())?;
     let mut h = KeyHasher::new("clippy-identity/v1");
     h.digest("driver", &cache.answer(&file).have(&file)?);
     Ok(h.finish())
@@ -143,7 +143,7 @@ pub fn start_dir(cwd: &Path) -> PathBuf {
 pub fn conf_digest(start: &Path, cache: &DigestCache) -> Option<Digest> {
     let mut h = KeyHasher::new(CONF_SPEC);
     let mut walks = vec![("lexical", start.to_path_buf())];
-    if let Ok(resolved) = fs::canonicalize(start)
+    if let Ok(resolved) = os::canonical(start)
         && resolved != start
     {
         walks.push(("resolved", resolved));

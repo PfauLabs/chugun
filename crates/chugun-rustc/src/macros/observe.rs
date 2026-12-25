@@ -156,7 +156,7 @@ pub fn digest_of(spec: &str, roots: &Roots) -> Option<Digest> {
             Err(_) => return None,
         }
     } else if let Some(path) = resolve(REAL) {
-        match fs::canonicalize(path) {
+        match os::canonical(path) {
             Ok(real) => h.str("path", &roots.locate(&real).to_string()),
             Err(e) if absent(&e) => h.str("path", "absent"),
             Err(_) => return None,
