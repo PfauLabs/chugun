@@ -3,8 +3,32 @@
 use std::fs;
 use std::path::Path;
 
-/// Functions that `watch.c` watches. Keep the two lists equal.
-pub(crate) const WATCHED: &[&str] = &[
+use crate::elf::{Elf, word};
+
+/// The functions of a system that tell something about an import of a dylib.
+struct Functions {
+    /// Functions that the library for the system replaces.
+    watched: &'static [&'static str],
+    /// Functions whose answer depends only on their arguments, on memory, on a descriptor that a
+    /// watched call opened, or on the machine. The random functions seed hash maps: each seed
+    /// gives a valid result of the macro.
+    harmless: &'static [&'static str],
+    harmless_prefixes: &'static [&'static str],
+}
+
+const MACOS: Functions = Functions {
+    watched: MACOS_WATCHED,
+    harmless: MACOS_HARMLESS,
+    harmless_prefixes: &["__Unwind_", "_pthread_"],
+};
+const LINUX: Functions = Functions {
+    watched: LINUX_WATCHED,
+    harmless: LINUX_HARMLESS,
+    harmless_prefixes: &["_Unwind_", "pthread_", "_ITM_"],
+};
+
+/// The names in `macos.c`. Keep the two lists equal.
+const MACOS_WATCHED: &[&str] = &[
     "__NSGetEnviron",
     "__dyld_get_image_name",
     "_access",
@@ -31,10 +55,7 @@ pub(crate) const WATCHED: &[&str] = &[
     "_unlink",
 ];
 
-/// Functions whose answer depends only on their arguments, on memory, on a descriptor that a
-/// watched call opened, or on the machine. The random functions seed hash maps: each seed gives
-/// a valid result of the macro.
-const HARMLESS: &[&str] = &[
+const MACOS_HARMLESS: &[&str] = &[
     "_CCRandomGenerateBytes",
     "___error",
     "__dyld_get_image_header",
@@ -89,7 +110,94 @@ const HARMLESS: &[&str] = &[
     "dyld_stub_binder",
 ];
 
-const HARMLESS_PREFIXES: &[&str] = &["__Unwind_", "_pthread_"];
+/// The names in `linux.c`. Keep the two lists equal.
+const LINUX_WATCHED: &[&str] = &[
+    "access",
+    "clock_gettime",
+    "dl_iterate_phdr",
+    "fstatat",
+    "fstatat64",
+    "getcwd",
+    "getenv",
+    "isatty",
+    "lstat",
+    "lstat64",
+    "mkdir",
+    "open",
+    "open64",
+    "openat",
+    "openat64",
+    "opendir",
+    "readlink",
+    "realpath",
+    "rename",
+    "secure_getenv",
+    "stat",
+    "stat64",
+    "statx",
+    "syscall",
+    "unlink",
+];
+
+const LINUX_HARMLESS: &[&str] = &[
+    "__cxa_finalize",
+    "__cxa_thread_atexit_impl",
+    "__errno_location",
+    "__fxstat64",
+    "__gmon_start__",
+    "__stack_chk_fail",
+    "__tls_get_addr",
+    "__xpg_strerror_r",
+    "_exit",
+    "abort",
+    "bcmp",
+    "calloc",
+    "close",
+    "closedir",
+    "dirfd",
+    "exp",
+    "fcntl",
+    "fcntl64",
+    "fmod",
+    "free",
+    "fstat",
+    "fstat64",
+    "getauxval",
+    "getrandom",
+    "gettid",
+    "log",
+    "log10",
+    "log2",
+    "lseek",
+    "lseek64",
+    "malloc",
+    "memchr",
+    "memcmp",
+    "memcpy",
+    "memmove",
+    "memrchr",
+    "memset",
+    "mmap",
+    "mmap64",
+    "mprotect",
+    "munmap",
+    "poll",
+    "posix_memalign",
+    "pow",
+    "pread",
+    "pread64",
+    "read",
+    "readdir",
+    "readdir64",
+    "readdir64_r",
+    "realloc",
+    "sched_yield",
+    "sigaltstack",
+    "strlen",
+    "sysconf",
+    "write",
+    "writev",
+];
 
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const LC_SYMTAB: u32 = 0x2;
@@ -97,7 +205,7 @@ const HEADER: usize = 32;
 const SYMBOL: usize = 16;
 const N_STAB: u8 = 0xe0;
 const N_TYPE: u8 = 0x0e;
-/// `svc #0x80`, the instruction of a direct system call on arm64.
+/// `svc #0x80`, the instruction of a direct system call of macOS on arm64.
 const SYSTEM_CALL: [u8; 4] = 0xd400_1001_u32.to_le_bytes();
 
 /// The first import of `dylib` that is not known, or why the file cannot be judged. `None`
@@ -107,21 +215,60 @@ pub fn unknown_import(dylib: &Path) -> Option<String> {
     let Ok(bytes) = fs::read(dylib) else {
         return Some("the file cannot be read".to_owned());
     };
-    if bytes.as_chunks::<4>().0.contains(&SYSTEM_CALL) {
-        return Some("a direct system call".to_owned());
-    }
-    let Some(symbols) = Symbols::of(&bytes) else {
-        return Some("no symbol table".to_owned());
+    let judged = match Elf::of(&bytes) {
+        Some(elf) => elf_imports(&elf).map(|imports| (LINUX, imports)),
+        None => mach_o_imports(&bytes).map(|imports| (MACOS, imports)),
     };
+    match judged {
+        Ok((functions, imports)) => imports.into_iter().find(|name| !functions.know(name)),
+        Err(why) => Some(why.to_owned()),
+    }
+}
+
+impl Functions {
+    fn know(&self, name: &str) -> bool {
+        self.watched.contains(&name)
+            || self.harmless.contains(&name)
+            || self.harmless_prefixes.iter().any(|p| name.starts_with(p))
+    }
+}
+
+fn elf_imports(elf: &Elf<'_>) -> Result<Vec<String>, &'static str> {
+    if elf.code().any(calls_the_kernel) {
+        return Err("a direct system call");
+    }
+    elf.imports().ok_or("no symbol table")
+}
+
+fn mach_o_imports(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
+    if bytes.as_chunks::<4>().0.contains(&SYSTEM_CALL) {
+        return Err("a direct system call");
+    }
+    let symbols = Symbols::of(bytes).ok_or("no symbol table")?;
     // `strip` can remove the names of imports only together with the local names.
     if !symbols.has_local {
-        return Some("a stripped symbol table".to_owned());
+        return Err("a stripped symbol table");
     }
-    symbols.undefined.into_iter().find(|name| {
-        !WATCHED.contains(&name.as_str())
-            && !HARMLESS.contains(&name.as_str())
-            && !HARMLESS_PREFIXES.iter().any(|p| name.starts_with(p))
-    })
+    Ok(symbols.undefined)
+}
+
+/// True when the instructions make a system call without the C library.
+#[cfg(not(target_arch = "x86_64"))]
+fn calls_the_kernel(code: &[u8]) -> bool {
+    /// `svc #0`.
+    const CALL: [u8; 4] = 0xd400_0001_u32.to_le_bytes();
+    code.as_chunks::<4>().0.contains(&CALL)
+}
+
+/// The two bytes of `syscall` are often a part of another instruction, so this decodes the code.
+/// Bytes that are no instruction count as a call.
+#[cfg(target_arch = "x86_64")]
+fn calls_the_kernel(code: &[u8]) -> bool {
+    use iced_x86::{Code, Decoder, DecoderOptions, Mnemonic};
+    let calls = [Mnemonic::Syscall, Mnemonic::Sysenter, Mnemonic::Int];
+    Decoder::new(64, code, DecoderOptions::NONE)
+        .iter()
+        .any(|i| i.code() == Code::INVALID || calls.contains(&i.mnemonic()))
 }
 
 struct Symbols {
@@ -178,25 +325,21 @@ fn size(bytes: &[u8], at: usize) -> Option<usize> {
     usize::try_from(word(bytes, at)?).ok()
 }
 
-/// The little-endian word at a byte offset of a Mach-O file.
-#[must_use]
-pub fn word(bytes: &[u8], at: usize) -> Option<u32> {
-    let slice = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes(slice.try_into().ok()?))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
 
-    use super::{WATCHED, unknown_import};
+    use super::{LINUX, MACOS, unknown_import};
+
+    fn listed(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
 
     /// A function on the list that the C file does not replace would leave no line.
     #[test]
-    fn the_library_replaces_each_watched_function() {
-        let source = include_str!("watch.c");
-        let replaced: BTreeSet<String> = source
+    fn the_library_of_macos_replaces_each_watched_function() {
+        let replaced: BTreeSet<String> = include_str!("macos.c")
             .lines()
             .filter_map(|l| l.strip_prefix("INTERPOSE(my_"))
             .filter_map(|l| l.split_once(", ")?.1.strip_suffix(");"))
@@ -205,13 +348,43 @@ mod tests {
                 name => format!("_{name}"),
             })
             .collect();
-        let listed: BTreeSet<String> = WATCHED.iter().map(|n| (*n).to_owned()).collect();
-        assert_eq!(replaced, listed);
+        assert_eq!(replaced, listed(MACOS.watched));
+    }
+
+    #[test]
+    fn the_library_of_linux_replaces_each_watched_function() {
+        let source = include_str!("linux.c");
+        // A function that the library exports starts its line and passes the call on.
+        let replaced: BTreeSet<String> = source
+            .lines()
+            .filter(|l| !l.starts_with(['#', ' ', '/', '_']) && !l.starts_with("static"))
+            .filter_map(|l| l.split_once('(')?.0.rsplit([' ', '*']).next())
+            .map(|name| match name {
+                "extended" => "statx",
+                "numbered" => "syscall",
+                name => name,
+            })
+            .map(str::to_owned)
+            .collect();
+        for name in &replaced {
+            assert!(source.contains(&format!("return NEXT({name})(")), "{name}");
+        }
+        assert_eq!(replaced, listed(LINUX.watched));
     }
 
     #[test]
     fn a_file_that_is_no_dylib_is_not_judged() {
         assert!(unknown_import(Path::new("/nonexistent")).is_some());
         assert!(unknown_import(Path::new(file!())).is_some());
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn only_a_whole_instruction_is_a_system_call() {
+        use super::calls_the_kernel;
+        assert!(calls_the_kernel(&[0x90, 0x0f, 0x05, 0xc3]));
+        // mov eax, 0x050f
+        assert!(!calls_the_kernel(&[0xb8, 0x0f, 0x05, 0, 0, 0xc3]));
+        assert!(calls_the_kernel(&[0x06]), "no instruction of 64-bit code");
     }
 }

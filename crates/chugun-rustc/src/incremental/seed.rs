@@ -9,7 +9,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use chugun_action::files::present;
-use chugun_store::clone_extents;
+use chugun_store::clone_file;
 
 /// rustc writes these files before it gives a session its final name.
 const NEEDED: [&str; 3] = ["dep-graph.bin", "query-cache.bin", "work-products.bin"];
@@ -51,7 +51,7 @@ pub fn finished(state: &Path) -> io::Result<Vec<Finished>> {
     Ok(found)
 }
 
-/// Clones the newest session of each crate id from `donors` into `state`, which has none. Returns
+/// Copies the newest session of each crate id from `donors` into `state`, which has none. Returns
 /// the donor of the newest one. A donor that is gone, busy or incomplete is left out, and so is
 /// one with an error, which `report` gets. `state` has whole sessions only.
 pub fn seed(state: &Path, donors: &[PathBuf], report: &dyn Fn(io::Error)) -> Option<PathBuf> {
@@ -119,7 +119,7 @@ fn adopt(session: &Finished, state: &Path) -> io::Result<bool> {
     }
     fs::create_dir_all(&staging)?;
     for name in &names {
-        match clone_extents(&session.path.join(name), &staging.join(name)) {
+        match clone_file(&session.path.join(name), &staging.join(name)) {
             Ok(()) => {}
             Err(e) if cannot_serve(e.kind()) => return Ok(false),
             Err(e) => return Err(e),
@@ -135,7 +135,7 @@ fn adopt(session: &Finished, state: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The file went away, or a clone from there to here is not possible.
+/// The file went away, or a copy from there to here is not possible.
 fn cannot_serve(kind: ErrorKind) -> bool {
     matches!(
         kind,

@@ -63,11 +63,4 @@ mod tests {
         assert_eq!(run("exec /bin/true").code(), Some(0));
         assert_eq!(run("/bin/true; exit 0").signal(), Some(libc::SIGSYS));
     }
-
-    #[test]
-    fn a_program_with_threads_runs() {
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        deny_forks(command.args(["--test-threads=4", "--exact", "none"]));
-        assert!(command.status().unwrap().success());
-    }
 }

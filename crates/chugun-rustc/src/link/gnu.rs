@@ -65,9 +65,9 @@ pub(super) fn identify(
         }
     }
     let driver = find.driver(h, unit)?;
-    let version = driver.text(&["--version"]).unwrap_or_default();
     // clang names the configuration files that it read.
-    for file in version
+    for file in driver
+        .version
         .lines()
         .filter_map(|l| l.strip_prefix("Configuration file: "))
     {
@@ -99,8 +99,9 @@ pub(super) fn identify(
     for dir in &dirs {
         h.os("search-directory", dir.as_os_str());
     }
-    let given = std::env::var_os("LIBRARY_PATH").unwrap_or_default();
-    dirs.extend(std::env::split_paths(&given));
+    if let Some(given) = std::env::var_os("LIBRARY_PATH") {
+        dirs.extend(std::env::split_paths(&given));
+    }
     dirs.extend(
         unit.link_dirs
             .iter()
@@ -268,25 +269,17 @@ pub fn probes(inputs: &BTreeSet<PathBuf>, search: &[PathBuf]) -> BTreeSet<PathBu
             None => probed.insert(dir.clone()),
         };
     }
-    let mut names = BTreeSet::new();
+    let (mut names, mut known) = (BTreeSet::new(), BTreeSet::new());
     for input in inputs {
-        let Some(name) = input.file_name() else {
+        let (Some(name), Some(dir)) = (input.file_name(), input.parent().and_then(real)) else {
             continue;
         };
-        if !input
-            .parent()
-            .and_then(real)
-            .is_some_and(|dir| dirs.contains(&dir))
-        {
-            continue;
+        if dirs.contains(&dir) {
+            names.insert(name.to_owned());
+            names.extend(other_kind(name));
+            known.insert(dir.join(name));
         }
-        names.insert(name.to_owned());
-        names.extend(other_kind(name));
     }
-    let known: BTreeSet<PathBuf> = inputs
-        .iter()
-        .filter_map(|p| Some(real(p.parent()?)?.join(p.file_name()?)))
-        .collect();
     probed.extend(
         dirs.iter()
             .flat_map(|dir| names.iter().map(|name| dir.join(name)))
@@ -298,8 +291,10 @@ pub fn probes(inputs: &BTreeSet<PathBuf>, search: &[PathBuf]) -> BTreeSet<PathBu
 /// `libm.so` for `libm.a`, and the reverse.
 fn other_kind(name: &OsStr) -> Option<OsString> {
     let name = name.to_str()?;
-    let stem = name.strip_prefix("lib").map(|_| name)?;
-    let other = match stem.rsplit_once('.')? {
+    if !name.starts_with("lib") {
+        return None;
+    }
+    let other = match name.rsplit_once('.')? {
         (stem, "so") => format!("{stem}.a"),
         (stem, "a") => format!("{stem}.so"),
         _ => return None,

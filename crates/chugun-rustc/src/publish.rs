@@ -55,7 +55,7 @@ pub struct Miss<'a> {
     pub dylibs: &'a BTreeSet<PathBuf>,
     /// The calls of the macros. `None` when rustc ran without a watch.
     pub watched: Option<Vec<Event>>,
-    /// The file that `ld -dependency_info` wrote. Set for executables.
+    /// The report of the linker and the input of the link. Set for a linked unit.
     pub link: Option<(&'a Path, &'a LinkInput)>,
     /// The answer of the clippy configuration lookup before the run. Set for clippy calls.
     pub clippy_conf: Option<Digest>,
@@ -558,9 +558,9 @@ fn record_lineage(
 
 /// Every file that the linker opened is a `file` read, and every path that it probed without
 /// finding a file is an `absent` read. A path that the dep-info already lists stays one read.
-/// The object files in the output directory are the objects of this run, and rustc keeps more
-/// files of the link in a `rustc*` directory there. They derive from the sources, the libraries
-/// and the flags, which the key and the other reads hold.
+/// The object files in the output directory are the objects of this run. They and the files that
+/// rustc made for the link derive from the sources, the libraries and the flags, which the key and
+/// the other reads hold.
 fn link_reads(s: &Session<'_>, m: &Miss<'_>, reads: &mut Vec<Read>) -> Gate<()> {
     let Some((file, link)) = m.link else {
         return Ok(());
@@ -577,12 +577,8 @@ fn link_reads(s: &Session<'_>, m: &Miss<'_>, reads: &mut Vec<Read>) -> Gate<()> 
         })
         .collect();
     let part_of_this_run = |p: &Path| {
-        let Ok(below) = p.strip_prefix(&s.out_dir) else {
-            return false;
-        };
-        let first = below.iter().next().unwrap_or_default();
-        p.extension().is_some_and(|e| e == "o")
-            || (Path::new(first) != below && first.as_encoded_bytes().starts_with(b"rustc"))
+        let is_object = p.extension().is_some_and(|e| e == "o") && p.starts_with(&s.out_dir);
+        is_object || p.ancestors().skip(1).any(was_scratch)
     };
     let mut inputs: BTreeSet<PathBuf> = report
         .inputs
@@ -630,6 +626,14 @@ fn link_reads(s: &Session<'_>, m: &Miss<'_>, reads: &mut Vec<Read>) -> Gate<()> 
         }
     }
     Ok(())
+}
+
+/// True for a directory that rustc made for one link. It has the name `rustc` with some random
+/// characters, and rustc deletes it at the end. Older versions put it into the directory for
+/// temporary files, and later ones into the output directory.
+fn was_scratch(dir: &Path) -> bool {
+    let name = dir.file_name().unwrap_or_default().as_encoded_bytes();
+    name.len() > 5 && name.starts_with(b"rustc") && !dir.exists()
 }
 
 /// True when a watch sees each read of the macro.

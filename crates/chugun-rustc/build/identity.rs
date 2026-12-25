@@ -38,7 +38,9 @@ pub const SOURCES: &[&str] = &[
     "chugun-watch/src/elf.rs",
     "chugun-watch/src/imports.rs",
     "chugun-watch/src/lib.rs",
-    "chugun-watch/src/watch.c",
+    "chugun-watch/src/line.h",
+    "chugun-watch/src/linux.c",
+    "chugun-watch/src/macos.c",
 ];
 
 fn hash_file(hasher: &mut Sha256, name: &str, path: &Path) -> io::Result<()> {

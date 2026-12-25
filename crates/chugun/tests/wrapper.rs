@@ -512,6 +512,16 @@ impl Trees {
         assert!(!log.contains(" degraded "), "{log}");
         log.matches(" seeded label=p from ").count()
     }
+
+    /// When the first of these compiles started, in milliseconds.
+    fn seeded_at(&self) -> i64 {
+        let log = fs::read_to_string(self.0.log_path()).unwrap();
+        let line = log
+            .lines()
+            .find(|l| l.contains(" seeded label=p "))
+            .unwrap();
+        line.split(' ').next().unwrap().parse().unwrap()
+    }
 }
 
 fn files_below(dir: &Path) -> Vec<PathBuf> {
@@ -526,10 +536,6 @@ fn files_below(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
-)]
 fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
     let trees = Trees::with_donor();
     let facts = |tree: &str| -> BTreeMap<PathBuf, (u64, i64, i64, Vec<u8>)> {
@@ -542,13 +548,6 @@ fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
             })
             .collect()
     };
-    let objects = |tree: &str| -> BTreeMap<OsString, (i64, i64)> {
-        facts(tree)
-            .into_iter()
-            .filter(|(f, _)| f.extension().is_some_and(|e| e == "o"))
-            .map(|(f, (_, s, ns, _))| (f.file_name().unwrap().to_owned(), (s, ns)))
-            .collect()
-    };
     let donor = facts("one");
     let stored = trees.records();
 
@@ -559,10 +558,14 @@ fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
     let inodes: BTreeSet<u64> = donor.values().map(|(ino, ..)| *ino).collect();
     assert!(facts("two").values().all(|(ino, ..)| !inodes.contains(ino)));
 
-    // rustc links an object that it reuses, so the object keeps the time of the donor.
-    let (before, after) = (objects("one"), objects("two"));
-    let reused = after.iter().filter(|(n, t)| before.get(*n) == Some(t));
-    assert_eq!(reused.count(), after.len() - 1, "one module changed");
+    // rustc links an object that it reuses, so the object keeps the time from before the compile.
+    let mut objects = facts("two");
+    objects.retain(|f, _| f.extension().is_some_and(|e| e == "o"));
+    let started = trees.seeded_at();
+    let is_reused =
+        |(_, s, ns, _): &&(u64, i64, i64, Vec<u8>)| s * 1000 + ns / 1_000_000 <= started;
+    let reused = objects.values().filter(is_reused).count();
+    assert_eq!(reused, objects.len() - 1, "one module changed");
 
     let edited = trees.result("two");
     assert_eq!(edited, trees.clean_result("two"));
@@ -577,10 +580,6 @@ fn an_edit_in_a_new_worktree_starts_from_the_state_of_another_one() {
 /// Both worktrees have the same source, which gives another value in each one. The state of the
 /// donor holds the values of the donor.
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
-)]
 fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
     let trees = Trees::with_donor();
     let dir = |tree: &str| trees.dir(tree).to_str().unwrap().to_owned();
@@ -608,10 +607,6 @@ fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
-)]
 fn a_donor_that_cannot_serve_gives_a_full_compile() {
     type Damage<'a> = &'a (dyn Fn(&Path) + Sync);
     let truncate = |session: &Path| {
@@ -687,10 +682,6 @@ fn a_donor_that_rustc_deletes_now_is_left_alone() {
 
 /// rustc has no checksum for its state, so it reads a graph that is damaged in the middle.
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
-)]
 fn a_donor_that_breaks_rustc_gives_a_full_compile() {
     let trees = Trees::with_donor();
     trees.break_graph("one");
@@ -706,10 +697,6 @@ fn a_donor_that_breaks_rustc_gives_a_full_compile() {
 /// The user can have a type error in the first compile with a state. The state can break rustc
 /// only in a later one.
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
-)]
 fn a_borrowed_state_that_breaks_a_later_compile_goes_and_does_not_come_back() {
     let trees = Trees::with_donor();
     let unfinished = trees.state("two").join("seeding");
@@ -741,10 +728,6 @@ fn a_borrowed_state_that_breaks_a_later_compile_goes_and_does_not_come_back() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
-)]
 fn a_donor_that_cannot_be_read_does_not_hide_another_one() {
     let trees = Trees::with_donor();
     trees.add("three");
@@ -770,10 +753,6 @@ fn a_donor_that_cannot_be_read_does_not_hide_another_one() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the state of another worktree is borrowed only with clones, which ext4 does not have"
-)]
 fn rustc_drops_the_state_of_a_unit_with_other_options() {
     let trees = Trees::with_donor();
     trees.add("three");
@@ -1046,9 +1025,6 @@ fn reading_macro(body: &str) -> String {
 }
 
 fn watched_labs() -> Vec<Lab> {
-    if !cfg!(target_os = "macos") {
-        return Vec::new();
-    }
     let nightly = rustc(NIGHTLY).map(Lab::new);
     [Some(stable_lab()), nightly]
         .into_iter()
@@ -1105,6 +1081,43 @@ fn what_a_macro_reads_is_a_read_of_the_record() {
             }
             assert_eq!(run_reader(&lab, &[]), moved, "{what} changed");
         }
+    }
+}
+
+/// The proxy of rustup and a wrapper script start rustc in their place.
+#[test]
+fn a_macro_is_watched_when_another_program_starts_rustc() {
+    for lab in watched_labs() {
+        let real = lab.unit("proxy").command(false).get_program().to_owned();
+        let proxy = lab.work().join("bin/rustc");
+        lab.write(
+            "bin/proxy.rs",
+            &format!(
+                "use std::os::unix::process::CommandExt;\nfn main() {{\n\
+                 let e = std::process::Command::new({real:?}).args(std::env::args_os().skip(1)).exec();\n\
+                 panic!(\"{{e}}\");\n}}\n"
+            ),
+        );
+        let built = Command::new(&real)
+            .arg(lab.work().join("bin/proxy.rs"))
+            .arg("-o")
+            .arg(&proxy)
+            .status()
+            .unwrap();
+        assert!(built.success());
+        lab.write(
+            "pm/src/lib.rs",
+            &reading_macro("std::env::var(\"ANSWER\").map_or(0, |v| v.len())"),
+        );
+        lab.write("app/src/lib.rs", "pub fn f() -> usize { pm::read!() }\n");
+        lab.unit("pm").proc_macro().run();
+        let app = |answer: &str| {
+            let unit = lab.unit("app").externs("pm", "pm", DLL_EXTENSION);
+            unit.rustc(&proxy).env("ANSWER", answer).run().event
+        };
+        assert_eq!(app("a"), "miss-published");
+        assert_eq!(app("a"), "hit");
+        assert_eq!(app("bb"), "miss-published");
     }
 }
 

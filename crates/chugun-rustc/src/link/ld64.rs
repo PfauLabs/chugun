@@ -4,9 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{Finder, library_name, run_text, static_library, unbounded};
+use super::{Finder, library_name, run_text, static_library, strip_identity, unbounded};
 use crate::args::{LinkDir, Opt, Unit};
 use crate::policy::RustcPolicy;
+use crate::toolchain::Toolchain;
 use chugun_action::digest::KeyHasher;
 use chugun_action::roots::absolute;
 
@@ -14,8 +15,8 @@ use chugun_action::roots::absolute;
 pub(super) fn identify(
     h: &mut KeyHasher,
     unit: &Unit,
+    toolchain: &Toolchain,
     find: &Finder<'_>,
-    strip: &dyn Fn(&mut KeyHasher) -> Result<(), RustcPolicy>,
 ) -> Result<(), RustcPolicy> {
     unit.opts.iter().try_for_each(check_option)?;
     let driver = find.driver(h, unit)?;
@@ -34,7 +35,7 @@ pub(super) fn identify(
     {
         find.digest(h, "clang", &clang)?;
     }
-    strip(h)?;
+    strip_identity(h, unit, toolchain, find)?;
     let sdk = sdk_root()?;
     sdk_identity(h, &sdk, find)?;
     named_libraries(h, unit, &sdk, find)

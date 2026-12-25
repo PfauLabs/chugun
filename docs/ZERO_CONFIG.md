@@ -6,9 +6,9 @@ This note states, for each class of call that chugun does not cache without conf
 
 A record is sound when its key covers every input that can change the outputs. A proc macro and a workspace wrapper are code that runs inside the compile. chugun caches such code only when chugun can bound what it reads. The bound comes from a review (the global list), a declaration (`chugun.toml`), or a check that chugun runs itself.
 
-## Proc macro on macOS
+## Proc macro
 
-Answer: yes, with no list and no source check. chugun watches the calls of the macro while rustc runs, and each read becomes a read of the record. See `docs/WRAPPER.md`, "Watch". The next section applies where no watch runs, which is on Linux.
+Answer: yes, with no list and no source check. chugun watches the calls of the macro while rustc runs, and each read becomes a read of the record. See `docs/WRAPPER.md`, "Watch". The next section applies where no watch runs, such as on Linux without glibc.
 
 ## Workspace proc macro and registry macro that the list does not name
 

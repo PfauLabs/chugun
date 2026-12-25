@@ -10,9 +10,13 @@ All notable changes to `chugun` are documented here. The format follows
 
 - On Linux, chugun caches executables, tests, build scripts and proc macros. It works with ld, gold, lld and mold.
 - On Linux, `cargo clippy` uses the cache.
+- On Linux with glibc, chugun watches what a proc macro reads, as on macOS. A macro needs no list entry any more.
+- On Linux, an edited crate in a new worktree starts from the incremental state of another worktree, also on a file system without clones.
 
 ### Fixed
 
+- A macro that reads a variable or a file got an old result when `RUSTC` named the proxy of rustup. The watch stayed in the proxy and did not see the macro.
+- Executables are cached with older toolchains, such as 1.90. rustc keeps the temporary files of a link in another directory there.
 - `chugun doctor` on Linux accepts a working setup. It always reported an error.
 - On Linux, a crate whose macro loads a library from `LD_LIBRARY_PATH` is not shared with a build that has another path.
 

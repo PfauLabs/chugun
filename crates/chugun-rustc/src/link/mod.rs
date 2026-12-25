@@ -74,15 +74,14 @@ pub fn identify(
     let mut h = KeyHasher::new("link-identity/v1");
     library_path(&mut h)?;
     let find = Finder { cwd, cache };
-    let strip = |h: &mut KeyHasher| strip_identity(h, unit, toolchain, &find);
     let search = match linkers {
         Linkers::Ld64 => {
-            ld64::identify(&mut h, unit, &find, &strip)?;
+            ld64::identify(&mut h, unit, toolchain, &find)?;
             Vec::new()
         }
         Linkers::Gnu => {
             h.str("linkers", "gnu/v1");
-            strip(&mut h)?;
+            strip_identity(&mut h, unit, toolchain, &find)?;
             gnu::identify(&mut h, unit, toolchain, &find)?
         }
     };
@@ -195,11 +194,15 @@ struct Finder<'a> {
 }
 
 /// The program that rustc starts to link, such as `cc`.
-struct Driver(PathBuf);
+struct Driver {
+    program: PathBuf,
+    /// The answer to `--version`.
+    version: String,
+}
 
 impl Driver {
     fn text(&self, args: &[&str]) -> Option<String> {
-        run_text(&self.0, args).map(|text| text.trim_end().to_owned())
+        run_text(&self.program, args).map(|text| text.trim_end().to_owned())
     }
 }
 
@@ -217,14 +220,14 @@ impl Finder<'_> {
             value.strip_prefix("linker=").map(OsString::from)
         };
         let name = unit.opts.iter().rev().find_map(named);
-        let linker = self
+        let program = self
             .program(name.as_deref().unwrap_or(OsStr::new("cc")))
             .ok_or_else(|| unbounded("the linker is not found"))?;
-        self.digest(h, "linker", &linker)?;
-        let version = run_text(&linker, &["--version"])
+        self.digest(h, "linker", &program)?;
+        let version = run_text(&program, &["--version"])
             .ok_or_else(|| unbounded("the linker does not print its version"))?;
         h.str("linker-version", &version);
-        Ok(Driver(linker))
+        Ok(Driver { program, version })
     }
 
     fn program(&self, name: &OsStr) -> Option<PathBuf> {

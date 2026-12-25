@@ -1,6 +1,6 @@
 //! Observes what the proc macros inside a rustc process read. A small library goes into the
-//! process with `DYLD_INSERT_LIBRARIES`. It writes one line for each call of a macro to a system
-//! function that reads or changes the world (`watch.c`).
+//! process with `DYLD_INSERT_LIBRARIES` or `LD_PRELOAD`. It writes one line for each call of a
+//! macro to a system function that reads or changes the world (`macos.c`, `linux.c`).
 //!
 //! A macro reaches the world only through functions that its dylib imports. So the lines are
 //! complete for a dylib whose imports are all known: each one is watched or harmless.
@@ -8,6 +8,7 @@
 pub mod elf;
 mod imports;
 
+use std::env::consts::DLL_SUFFIX;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
@@ -19,9 +20,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chugun_action::digest::Digest;
 use chugun_action::hit::replace_file;
 
-pub use imports::{unknown_import, word};
+pub use elf::word;
+pub use imports::unknown_import;
 
-const LIBRARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/watch.dylib"));
+const LIBRARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/watch"));
+/// The variable that names a library for the loader to put into a process.
+pub const INSERT: &str = if cfg!(target_os = "macos") {
+    "DYLD_INSERT_LIBRARIES"
+} else {
+    "LD_PRELOAD"
+};
+/// The part of the host after the architecture.
+const SYSTEM: &str = if cfg!(target_os = "macos") {
+    "apple-darwin"
+} else {
+    "unknown-linux-gnu"
+};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// One call of a macro.
@@ -60,11 +74,21 @@ impl Watch {
     /// Returns an error when the library or the log cannot be written.
     pub fn prepare(store: &Path, sysroot: &Path, host: &str) -> io::Result<Option<Self>> {
         let arch = std::env::consts::ARCH;
-        if LIBRARY.is_empty() || host != format!("{arch}-apple-darwin") {
+        if LIBRARY.is_empty() || host != format!("{arch}-{SYSTEM}") {
             return Ok(None);
         }
         let dir = store.join("watch");
-        let library = dir.join(format!("{}.dylib", Digest::of(LIBRARY).to_hex()));
+        let name = Digest::of(LIBRARY).to_hex();
+        let library = dir.join(format!("{name}{DLL_SUFFIX}"));
+        // The loader of Linux splits the variable at these characters.
+        if library
+            .as_os_str()
+            .as_bytes()
+            .iter()
+            .any(|b| b" :".contains(b))
+        {
+            return Ok(None);
+        }
         if !library.is_file() {
             fs::create_dir_all(&dir)?;
             replace_file(&library, LIBRARY).map_err(io::Error::other)?;
@@ -88,7 +112,7 @@ impl Watch {
     #[must_use]
     pub fn env(&self) -> Vec<(OsString, OsString)> {
         vec![
-            ("DYLD_INSERT_LIBRARIES".into(), self.library.clone().into()),
+            (INSERT.into(), self.library.clone().into()),
             ("CHUGUN_WATCH_LOG".into(), self.log.clone().into()),
             ("CHUGUN_WATCH_SYSROOT".into(), self.sysroot.clone().into()),
         ]

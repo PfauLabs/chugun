@@ -6,8 +6,11 @@ use std::path::Path;
 const MAGIC: &[u8] = b"\x7fELF\x02\x01";
 const SECTION: usize = 64;
 const SHT_DYNAMIC: u32 = 6;
+const SHT_DYNSYM: u32 = 11;
+const SHF_EXECINSTR: u64 = 4;
 const DT_NEEDED: u64 = 1;
 const DYNAMIC_ENTRY: usize = 16;
+const SYMBOL: usize = 24;
 
 /// Libraries of the C library and of the compiler. Each process of rustc has them already, so
 /// the loader searches no directory for them.
@@ -41,13 +44,14 @@ pub fn needed(file: &Path) -> Option<Vec<String>> {
         .collect()
 }
 
-struct Elf<'a> {
+pub(crate) struct Elf<'a> {
     bytes: &'a [u8],
     sections: Vec<Section>,
 }
 
 struct Section {
     kind: u32,
+    flags: u64,
     offset: usize,
     size: usize,
     /// The index of the section that holds the names.
@@ -55,7 +59,7 @@ struct Section {
 }
 
 impl<'a> Elf<'a> {
-    fn of(bytes: &'a [u8]) -> Option<Self> {
+    pub(crate) fn of(bytes: &'a [u8]) -> Option<Self> {
         if !bytes.starts_with(MAGIC) {
             return None;
         }
@@ -68,6 +72,25 @@ impl<'a> Elf<'a> {
             .map(|i| Section::of(bytes.get(table.checked_add(i * SECTION)?..)?))
             .collect::<Option<Vec<_>>>()?;
         Some(Self { bytes, sections })
+    }
+
+    /// The names that the file takes from other files. `None` without a table of them.
+    pub(crate) fn imports(&self) -> Option<Vec<String>> {
+        let table = self.section(SHT_DYNSYM)?;
+        let entries = self.data(table)?.as_chunks::<SYMBOL>().0;
+        entries
+            .iter()
+            .filter(|entry| short(*entry, 6) == Some(0) && word(*entry, 0) != Some(0))
+            .map(|entry| self.name(table, u64::from(word(entry, 0)?)))
+            .collect()
+    }
+
+    /// The bytes of each section with instructions.
+    pub(crate) fn code(&self) -> impl Iterator<Item = &'a [u8]> {
+        self.sections
+            .iter()
+            .filter(|s| s.flags & SHF_EXECINSTR != 0)
+            .filter_map(|s| self.data(s))
     }
 
     fn section(&self, kind: u32) -> Option<&Section> {
@@ -90,6 +113,7 @@ impl Section {
     fn of(header: &[u8]) -> Option<Self> {
         Some(Self {
             kind: word(header, 4)?,
+            flags: long(header, 8)?,
             offset: size(long(header, 24)?)?,
             size: size(long(header, 32)?)?,
             link: usize::try_from(word(header, 40)?).ok()?,
@@ -112,8 +136,10 @@ fn short(bytes: &[u8], at: usize) -> Option<u16> {
 }
 
 /// The little-endian word at a byte offset.
-fn word(bytes: &[u8], at: usize) -> Option<u32> {
-    crate::word(bytes, at)
+#[must_use]
+pub fn word(bytes: &[u8], at: usize) -> Option<u32> {
+    let slice = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes(slice.try_into().ok()?))
 }
 
 #[cfg(test)]

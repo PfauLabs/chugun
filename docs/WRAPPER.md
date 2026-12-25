@@ -189,11 +189,11 @@ The first edit of a delivered unit then does these steps before rustc starts. Be
 
 1. chugun looks for the state directory of the unit in each other target directory of `<store>/targets/`. A directory counts only when its last compile named no path of its worktree in an option. The file `portable` in the directory states this.
 2. It takes the newest session that rustc finished, for each crate id. It takes the shared lock of the session, as rustc does to read one, so no rustc removes the session.
-3. It clones each file into `seeding/`, and reads the list of files again. A changed list means that another process deletes the session, and chugun leaves it out.
+3. It copies each file into `seeding/`, and reads the list of files again. A changed list means that another process deletes the session, and chugun leaves it out.
 4. It writes the lock file of the session and renames `seeding/` to the name of the session. rustc reads no other name, so a crash leaves nothing that rustc can read.
 
-- A clone has its own inode. rustc makes hard links between its sessions and its outputs, and none of them reaches the donor.
-- chugun never copies bytes for this. On a file system without clones, or on another volume, the unit compiles without state.
+- A copy has its own inode. rustc makes hard links between its sessions and its outputs, and none of them reaches the donor.
+- On macOS the copy is a clone. On another volume, the unit there compiles without state. On Linux, many file systems have no clones, so chugun then copies the bytes. Only a unit that the user edits gets a state, so the copies stay few.
 - rustc decides whether the state fits. It compares its version and the hash of its options, and then each input. The result is the one that an edit in the other worktree gives.
 - The result is never published, because the unit came from the store in this target directory.
 - Two projects can have a package with the same name and version. The newest state wins, also when it is of the other project. rustc then compiles all of the crate again.
@@ -286,11 +286,11 @@ The wrapper starts rustc with the environment that Cargo gave. It does not clear
 
 ## Proc macros
 
-A proc-macro dynamic library can reach a unit by `--extern` or by a `-L` directory. chugun has two ways to bound what such a macro reads. On macOS it watches the macro. Elsewhere it judges the code of the macro.
+A proc-macro dynamic library can reach a unit by `--extern` or by a `-L` directory. chugun has two ways to bound what such a macro reads. It watches the macro. Where no watch runs, such as on Linux without glibc, it judges the code of the macro.
 
 ### Watch
 
-On a miss, chugun puts a small library into the rustc process with `DYLD_INSERT_LIBRARIES` (`crates/chugun-watch/src/watch.c`). The library replaces the system functions that read or change the world. When the return address of a call lies in a proc-macro dylib, the library writes one line to a private log. A call of rustc itself gives no line. After the run, the lines become reads of the record.
+On a miss, chugun puts a small library into the rustc process: with `DYLD_INSERT_LIBRARIES` on macOS (`crates/chugun-watch/src/macos.c`), and with `LD_PRELOAD` on Linux with glibc (`linux.c`). The library replaces the system functions that read or change the world. When the return address of a call lies in a proc-macro dylib, the library writes one line to a private log. A call of rustc itself gives no line. After the run, the lines become reads of the record.
 
 | Call of the macro | Read of the record |
 |---|---|
@@ -303,9 +303,10 @@ On a miss, chugun puts a small library into the rustc process with `DYLD_INSERT_
 | asks for the working directory in a `remapped` unit, writes, starts a process, reads the clock, lists all variables | none. The unit is not published, with the reason `the macro ... calls ...` |
 
 - A unit that loads a macro and never calls its reading part has no such read. It is cached, whatever the code of the macro could do.
-- The lines are complete, because a dylib reaches the world only through functions that it imports. chugun reads the symbol table of each loaded macro. Each import must be watched or be on the list of harmless functions (`crates/chugun-watch/src/imports.rs`). For another import, a stripped table or a direct system call, the macro must pass the allowlist.
-- The library removes its own variables at the start, so the linker does not load it. When the loader refuses the library, rustc runs again without it.
-- The fence of a clippy call starts the driver through `sandbox-exec` and `/bin/sh`. macOS removes the `DYLD_` variables from the environment of such programs, so the script of the fence sets them again before it starts the driver. The fence itself never gets `DYLD_INSERT_LIBRARIES`: with System Integrity Protection off, as on the runners of GitHub, macOS keeps the variable, and `sandbox-exec` stops because it cannot load the library.
+- The lines are complete, because a dylib reaches the world only through functions that it imports. chugun reads the symbol table of each loaded macro. Each import must be watched or be on the list of harmless functions (`crates/chugun-watch/src/imports.rs`). For another import, a stripped table or a direct system call, the macro must pass the allowlist. On Linux the table is the one of the loader, which `strip` cannot remove. On `x86_64` the two bytes of a system call are often a part of another instruction, so chugun decodes the code of the macro.
+- The library watches only in a process that has loaded `librustc_driver`. A proxy, such as the one of rustup, or a script loads the library too, and passes the variables on to the rustc that it starts.
+- In rustc, the library removes its own variables at the start, so the linker does not load it. When the loader refuses the library, rustc runs again without it.
+- On macOS, the fence of a clippy call starts the driver through `sandbox-exec` and `/bin/sh`. macOS removes the `DYLD_` variables from the environment of such programs, so the script of the fence sets them again before it starts the driver. The fence itself never gets `DYLD_INSERT_LIBRARIES`: with System Integrity Protection off, as on the runners of GitHub, macOS keeps the variable, and `sandbox-exec` stops because it cannot load the library.
 - `CHUGUN_WATCH=off` turns the watch off.
 - A watch adds about 10 ms to a rustc run on a miss. A hit needs no watch.
 

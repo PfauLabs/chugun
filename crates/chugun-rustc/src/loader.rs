@@ -33,10 +33,10 @@ pub const SEARCH_PATH: &str = if cfg!(target_os = "macos") {
 /// can reach the search path.
 #[must_use]
 pub fn reaches_search_path(dylib: &Path) -> bool {
-    if let Some(needed) = elf::needed(dylib) {
-        return !needed.iter().all(|name| elf::is_base_library(name));
+    if let Some((count, bytes)) = commands(dylib) {
+        return reaches(count, &bytes);
     }
-    commands(dylib).is_none_or(|(count, bytes)| reaches(count, &bytes))
+    elf::needed(dylib).is_none_or(|needed| !needed.iter().all(|name| elf::is_base_library(name)))
 }
 
 fn commands(dylib: &Path) -> Option<(u32, Vec<u8>)> {

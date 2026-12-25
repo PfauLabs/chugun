@@ -2,8 +2,7 @@
 // proc-macro dylib makes to a function that reads or changes the world. rustc and the system
 // libraries make the same calls, and the return address tells them apart.
 //
-// A line is `<kind> TAB <image> TAB <argument> LF`. chugun-watch/src/lib.rs reads the lines and
-// lists the functions that a macro may import without a line here.
+// chugun-watch/src/imports.rs lists the functions that a macro may import without a line here.
 
 #include <dirent.h>
 #include <dlfcn.h>
@@ -26,6 +25,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "line.h"
+
 extern char ***_NSGetEnviron(void);
 
 #define INTERPOSE(replacement, original)                                                \
@@ -40,7 +41,6 @@ struct image {
 };
 static struct image *images;
 static atomic_int image_count;
-static int log_fd = -1;
 static char sysroot[PATH_MAX];
 
 static const struct image *caller_of(const void *address) {
@@ -49,31 +49,6 @@ static const struct image *caller_of(const void *address) {
   for (int i = 0; i < count; i++)
     if (at >= images[i].start && at < images[i].end) return &images[i];
   return NULL;
-}
-
-static void line(char kind, const char *image, const char *argument) {
-  if (log_fd < 0) return;
-  int saved = errno;
-  char text[2 * PATH_MAX + 16];
-  // A line break or a cut would hide the argument, so such a call counts as an effect.
-  if (!argument || strpbrk(argument, "\n\t") || strlen(argument) >= PATH_MAX) {
-    kind = 'W';
-    argument = "unprintable";
-  }
-  size_t n = 0;
-  text[n++] = kind;
-  text[n++] = '\t';
-  size_t image_length = strlen(image);
-  memcpy(text + n, image, image_length);
-  n += image_length;
-  text[n++] = '\t';
-  size_t length = strlen(argument);
-  memcpy(text + n, argument, length);
-  n += length;
-  text[n++] = '\n';
-  // Without the line the log would claim less than the macro did.
-  if (write(log_fd, text, n) != (ssize_t)n) abort();
-  errno = saved;
 }
 
 static void report(char kind, const void *address, const char *argument) {
@@ -113,7 +88,18 @@ static void added(const struct mach_header *header, intptr_t slide) {
   atomic_store_explicit(&image_count, count + 1, memory_order_release);
 }
 
+// A proxy such as the one of rustup, or a script, starts rustc in its place or as a child. Only the
+// process that holds the compiler loads macros, so any other one leaves the variables alone.
+static int holds_the_compiler(void) {
+  for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+    const char *name = _dyld_get_image_name(i);
+    if (name && strstr(name, "/librustc_driver")) return 1;
+  }
+  return 0;
+}
+
 __attribute__((constructor)) static void begin(void) {
+  if (!holds_the_compiler()) return;
   const char *file = getenv("CHUGUN_WATCH_LOG");
   const char *root = getenv("CHUGUN_WATCH_SYSROOT");
   if (!file || !root || !realpath(root, sysroot)) return;
@@ -136,18 +122,11 @@ __attribute__((constructor)) static void begin(void) {
   line('S', own, "1");
 }
 
-#define CALLER __builtin_return_address(0)
-#define EFFECT(name) report('W', CALLER, name)
-
 static char *my_getenv(const char *name) {
   report('E', CALLER, name);
   return getenv(name);
 }
 INTERPOSE(my_getenv, getenv);
-
-static int writes(int flags) {
-  return (flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC));
-}
 
 static int my_open(const char *path, int flags, ...) {
   mode_t mode = 0;

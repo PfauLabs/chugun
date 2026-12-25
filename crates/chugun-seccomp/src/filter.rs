@@ -4,7 +4,7 @@
 use std::io;
 use std::os::fd::RawFd;
 
-use libc::{BPF_ABS, BPF_JEQ, BPF_JMP, BPF_JSET, BPF_K, BPF_LD, BPF_RET, BPF_W};
+use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_JSET, BPF_K, BPF_LD, BPF_RET, BPF_W};
 
 /// The architecture that the kernel names for a native call.
 #[cfg(target_arch = "x86_64")]
@@ -12,6 +12,9 @@ const NATIVE: u32 = 0xc000_003e;
 #[cfg(target_arch = "aarch64")]
 const NATIVE: u32 = 0xc000_00b7;
 
+/// A call of the x32 ABI has the architecture of x86-64 and this bit in its number. No other number
+/// has the bit.
+const X32: u32 = 0x4000_0000;
 const CLONE_THREAD: u32 = 0x0001_0000;
 
 /// Offsets in `struct seccomp_data`.
@@ -50,22 +53,14 @@ fn nr(n: i64) -> u32 {
 
 /// Kills a call of another architecture. The next instructions see the number of the call.
 pub(crate) fn start() -> Program {
-    let mut p = vec![
+    vec![
         stmt(BPF_LD | BPF_W | BPF_ABS, ARCH),
         jump(BPF_JMP | BPF_JEQ | BPF_K, NATIVE, 1, 0),
         stmt(BPF_RET | BPF_K, KILL),
         stmt(BPF_LD | BPF_W | BPF_ABS, NR),
-    ];
-    #[cfg(target_arch = "x86_64")]
-    {
-        /// A call of the x32 ABI has the native architecture and this bit in its number.
-        const X32: u32 = 0x4000_0000;
-        p.push(jump(BPF_JMP | libc::BPF_JGE | BPF_K, X32, 0, 1));
-        p.push(stmt(BPF_RET | BPF_K, KILL));
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    p.shrink_to_fit();
-    p
+        jump(BPF_JMP | BPF_JGE | BPF_K, X32, 0, 1),
+        stmt(BPF_RET | BPF_K, KILL),
+    ]
 }
 
 /// Gives `action` for the system call `n`.
