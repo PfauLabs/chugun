@@ -1117,10 +1117,10 @@ fn host_dir_read(s: &Session<'_>, info: &DepInfo, observed: &[Read]) -> Option<R
     let lists_libraries = s.toolchain.channel != Channel::Stable;
     let is_literal = |file: &&PathBuf| {
         let path = absolute(s.cwd, file);
-        let is_named = s
-            .roots
-            .contains_root_text(path.as_os_str().as_encoded_bytes(), &names);
-        is_named && !(lists_libraries && path.starts_with(root) && libraries.holds(file))
+        let text = path.as_os_str().as_encoded_bytes();
+        let is_below = path.starts_with(root);
+        let is_library = lists_libraries && is_below && libraries.holds(file);
+        !is_library && (is_below || s.roots.contains_root_text(text, &names))
     };
     let token = format!("${}", session::HOST_TARGET);
     let by_macro = observed.iter().any(|read| match read {

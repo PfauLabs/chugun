@@ -2349,7 +2349,13 @@ fn an_output_with_the_directory_of_the_host_units_hits_only_there() {
     lab.write("w/src/lib.rs", &source("plain"));
     assert_eq!(run_for_host(&lab, "tree-a"), "miss-published");
     assert_eq!(run_for_host(&lab, "tree-b"), "hit");
-    let path = lab.work().join("tree-a/debug/x").display().to_string();
+    let path = lab
+        .work()
+        .join("tree-a")
+        .join("debug")
+        .join("x")
+        .display()
+        .to_string();
     lab.write("w/src/lib.rs", &source(&path));
     assert_eq!(run_for_host(&lab, "tree-a"), "miss-published");
     assert_eq!(run_for_host(&lab, "tree-a"), "hit");
@@ -2366,6 +2372,8 @@ fn a_literal_path_in_the_directory_of_the_host_units_stays_the_same_file() {
         lab.write(&input("tree-a"), "one");
         lab.write(&input("tree-b"), "one");
         let literal = lab.work().join("tree-a").join(file);
+        // On Windows, a source can name the file with either separator.
+        let literal = literal.to_str().unwrap().replace('\\', "/");
         let source = format!("pub const T: &str = include_str!({literal:?});\n");
         lab.write("w/src/lib.rs", &source);
         assert_eq!(run_for_host(&lab, "tree-a"), "miss-published");
@@ -2373,7 +2381,7 @@ fn a_literal_path_in_the_directory_of_the_host_units_stays_the_same_file() {
         assert_eq!(run_for_host(&lab, "tree-b"), "miss-published");
         let dep_info = host_out_dir(&lab, "tree-b").join("w-w.d");
         let dep_info = fs::read_to_string(dep_info).unwrap();
-        assert!(dep_info.contains(&*literal.to_string_lossy()), "{dep_info}");
+        assert!(dep_info.replace('\\', "/").contains(&literal), "{dep_info}");
         lab.write(&input("tree-a"), "two");
         assert_eq!(run_for_host(&lab, "tree-b"), "miss-published");
     }
