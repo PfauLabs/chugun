@@ -32,6 +32,11 @@ fn objects(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Windows has no modes.
+fn has_mode(file: &Path, mode: u32) -> bool {
+    cfg!(windows) || os::mode_bits(&fs::metadata(file).unwrap()) & 0o777 == mode
+}
+
 #[test]
 fn publish_names_blob_by_sha256_and_makes_it_read_only() {
     let (dir, store) = fixture(Verify::Full);
@@ -49,6 +54,7 @@ fn publish_names_blob_by_sha256_and_makes_it_read_only() {
     // On Windows, a file with this attribute cannot be replaced.
     let sealed = fs::metadata(&obj).unwrap().permissions().readonly();
     assert_eq!(sealed, cfg!(unix));
+    assert!(has_mode(&obj, 0o444));
     assert!(
         fs::read_dir(dir.path().join("store/staging"))
             .unwrap()
@@ -214,6 +220,7 @@ fn a_packed_object_gives_the_same_bytes_as_a_plain_one() {
         store.materialize(&key, &out).unwrap();
         assert_eq!(fs::read(&out).unwrap(), bytes);
         assert!(!fs::metadata(&out).unwrap().permissions().readonly());
+        assert!(has_mode(&out, 0o644));
         assert!(store.clone_into(&key, &out).is_err(), "nothing is replaced");
         assert_eq!(fs::read(&out).unwrap(), bytes);
 

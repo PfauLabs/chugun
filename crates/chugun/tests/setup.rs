@@ -66,6 +66,12 @@ fn said(out: &Output) -> String {
 fn init_adds_one_line_and_remove_takes_it_out() {
     let text = "# mine\n[build]\njobs = 4 # four\n\n[net]\noffline = true\n";
     let f = Fixture::new(Some(text));
+    #[cfg(unix)]
+    fs::set_permissions(
+        f.config(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
     let before = os::mode_bits(&fs::metadata(f.config()).unwrap());
     assert!(f.run(&["init"]).status.success());
     let line = f.line();
