@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::Read as _;
 use std::os::unix::process::CommandExt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -767,7 +769,7 @@ fn run_and_publish(
         let (stdin, slot) = (stdin_of(p)?, p.slot.handover()?);
         run::tee(program, &run_args, env, stdin, slot, &before_line).context("start rustc")
     };
-    let watch = watch(s)?;
+    let watch = watch(s, program)?;
     let is_first = s.incremental.as_ref().is_none_or(State::is_first);
     let run = run_with_state(s, p.audited.is_none(), &mut |env| {
         let Some(driver) = fenced else {
@@ -861,13 +863,24 @@ fn run_watched(
 }
 
 /// Watches the macros of a unit that can load one.
-fn watch(s: &Session<'_>) -> Result<Option<Watch>> {
-    let off = std::env::var_os("CHUGUN_WATCH").is_some_and(|v| v == "off");
+///
+/// With System Integrity Protection off, macOS passes the library on to the system tools that a
+/// script starts, and each one stops, because the library is not built for `arm64e`. With the
+/// protection on, the library gets lost in a script. So a script gets no library.
+fn watch(s: &Session<'_>, program: &OsString) -> Result<Option<Watch>> {
+    let off = std::env::var_os("CHUGUN_WATCH").is_some_and(|v| v == "off")
+        || (cfg!(target_os = "macos") && is_script(Path::new(program)));
     if off || s.unit.externs.iter().all(|e| e.path.is_none()) {
         return Ok(None);
     }
     let root = &s.services.root;
     Watch::prepare(root, &s.toolchain.sysroot, &s.toolchain.host).context("watch the macros")
+}
+
+fn is_script(program: &Path) -> bool {
+    let mut head = [0u8; 2];
+    let read = File::open(program).and_then(|mut file| file.read_exact(&mut head));
+    read.is_ok() && head == *b"#!"
 }
 
 fn is_metadata_notice(line: &[u8]) -> bool {
