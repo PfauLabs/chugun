@@ -32,7 +32,7 @@ jobs:
             os: ubuntu-24.04-arm
     env:
       CARGO_TERM_COLOR: never
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ inputs.version || '0.0.0' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -45,11 +45,10 @@ jobs:
           "$HOME/.cargo/bin/rustup" default "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
 
       - name: Set the version
-        if: inputs.version != ''
         run: .github/scripts/set-version.sh "$VERSION"
 
       - name: Build and test the archive
-        run: .github/scripts/build-archive.sh "${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}"
+        run: .github/scripts/build-archive.sh "$VERSION"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -63,7 +62,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
       RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ inputs.version || '0.0.0' }}
     defaults:
       run:
         shell: bash
@@ -77,11 +76,10 @@ jobs:
           rustup default "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
 
       - name: Set the version
-        if: inputs.version != ''
         run: .github/scripts/set-version.sh "$VERSION"
 
       - name: Build and test the archive
-        run: .github/scripts/build-archive.sh "${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}"
+        run: .github/scripts/build-archive.sh "$VERSION"
 
       - uses: actions/upload-artifact@v7
         with:
