@@ -1,14 +1,6 @@
 use std::io;
 use std::path::Path;
 
-/// Clones a file, and never copies its bytes. `dst` must not exist.
-///
-/// # Errors
-/// Returns `Unsupported` when the file system has no clones, and each other error of the clone.
-pub fn clone_extents(src: &Path, dst: &Path) -> io::Result<()> {
-    reflink_copy::reflink(src, dst)
-}
-
 /// Makes `dst` a copy of `src`. Many Linux file systems, such as ext4, have no clone, so a copy
 /// of the bytes stands in for it there. `dst` must not exist.
 ///
@@ -18,6 +10,6 @@ pub fn clone_file(src: &Path, dst: &Path) -> io::Result<()> {
     if cfg!(target_os = "linux") {
         reflink_copy::reflink_or_copy(src, dst).map(|_| ())
     } else {
-        clone_extents(src, dst)
+        reflink_copy::reflink(src, dst)
     }
 }

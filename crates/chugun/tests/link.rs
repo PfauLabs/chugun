@@ -415,7 +415,7 @@ fn a_changed_framework_file_of_the_sdk_misses() {
     let store = base.join("store");
     let sdk = base.join("sdk");
     // One clone of the directory: a clone of each of its 50000 files takes half a minute.
-    chugun_store::clone_extents(&sdk_path().canonicalize().unwrap(), &sdk).unwrap();
+    chugun_store::clone_file(&sdk_path().canonicalize().unwrap(), &sdk).unwrap();
     workspace(&root, 1);
     let cargo = Cargo {
         wrapper: chugun(),
