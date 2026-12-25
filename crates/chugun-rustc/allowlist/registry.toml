@@ -287,6 +287,60 @@ class = "watched"
 with = ["sqlx-macros-core-0.9.1", "sqlx-core-0.9.1", "dotenvy-0.15.7"]
 effects = ["dlsym", "environ", "fork", "getcwd", "posix_spawnp", "waitid", "waitpid"]
 
+# The derive macros of borsh ask `proc-macro-crate` for the name of borsh in the package, and do
+# nothing else with the world. That library starts only `cargo locate-project --workspace`, reads
+# the manifest that Cargo names and the one of the package, and gives back only the name. The
+# versions from 3.3.0 to 3.5.0 have the same code. The times of the manifests decide only whether
+# its cache in memory is fresh.
+[[macro]]
+name = "borsh-derive"
+version = "1.5.7"
+class = "watched"
+effects = ["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]
+finds_workspace = ["proc-macro-crate-3.3.0", "proc-macro-crate-3.4.0", "proc-macro-crate-3.5.0"]
+
+[[macro]]
+name = "borsh-derive"
+version = "1.6.0"
+class = "watched"
+effects = ["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]
+finds_workspace = ["proc-macro-crate-3.3.0", "proc-macro-crate-3.4.0", "proc-macro-crate-3.5.0"]
+
+[[macro]]
+name = "borsh-derive"
+version = "1.6.1"
+class = "watched"
+effects = ["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]
+finds_workspace = ["proc-macro-crate-3.3.0", "proc-macro-crate-3.4.0", "proc-macro-crate-3.5.0"]
+
+[[macro]]
+name = "borsh-derive"
+version = "1.7.0"
+class = "watched"
+effects = ["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]
+finds_workspace = ["proc-macro-crate-3.3.0", "proc-macro-crate-3.4.0", "proc-macro-crate-3.5.0"]
+
+[[macro]]
+name = "borsh-derive"
+version = "1.8.0"
+class = "watched"
+effects = ["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]
+finds_workspace = ["proc-macro-crate-3.3.0", "proc-macro-crate-3.4.0", "proc-macro-crate-3.5.0"]
+
+[[macro]]
+name = "borsh-derive"
+version = "1.8.1"
+class = "watched"
+effects = ["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]
+finds_workspace = ["proc-macro-crate-3.3.0", "proc-macro-crate-3.4.0", "proc-macro-crate-3.5.0"]
+
+[[macro]]
+name = "borsh-derive"
+version = "1.9.0"
+class = "watched"
+effects = ["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]
+finds_workspace = ["proc-macro-crate-3.3.0", "proc-macro-crate-3.4.0", "proc-macro-crate-3.5.0"]
+
 # Base libraries. The source check of a macro skips these reviewed versions. Their only
 # APIs that name a file (`Span::file`, `Span::local_file`, `Span::source_file`) need a call
 # by name, and the check of the caller rejects that name.

@@ -3,6 +3,7 @@ pub mod manifest;
 pub mod observe;
 pub mod reach;
 pub mod scan;
+pub mod workspace;
 
 use std::fmt;
 

@@ -78,6 +78,7 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
             Access::Env(name)
                 if name == "CARGO_MANIFEST_DIR" && (scene.locates_only)(&event.image) => {}
             Access::Env(name) => out.push(env_read(name, scene)),
+            Access::Open(path) if is_input_of_child(&event.image, path, scene) => {}
             Access::Open(path)
             | Access::Stat(path)
             | Access::List(path)
@@ -102,6 +103,11 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
     Ok(out)
 }
 
+/// The standard library opens the null device as the input of a child process.
+pub(super) fn is_input_of_child(image: &Path, path: &Path, scene: &Scene<'_>) -> bool {
+    path == Path::new("/dev/null") && (scene.covers)(image, "").is_some()
+}
+
 /// True when `path` stays in `dir` in each step.
 fn is_inside(path: &Path, dir: &Path) -> bool {
     let full = absolute(dir, path);
@@ -123,9 +129,8 @@ fn is_inside(path: &Path, dir: &Path) -> bool {
 /// another worktree. When there is no such file, the read asks for the same there. Any other path
 /// outside the workspace can come from the place of the worktree, so no read describes it.
 fn above(event: &Event, path: &Path, scene: &Scene<'_>) -> Result<Option<Read>, Fault> {
-    // Each worktree has directories above it, and the review covers what the macro asks of them. A
-    // child process gets the null device as its input.
-    if scene.cwd.starts_with(path) || path == Path::new("/dev/null") {
+    // Each worktree has directories above it, and the review covers what the macro asks of them.
+    if scene.cwd.starts_with(path) {
         return Ok(None);
     }
     let is_above = path.parent().is_some_and(|dir| scene.cwd.starts_with(dir));
@@ -151,7 +156,7 @@ fn env_read(name: &std::ffi::OsStr, scene: &Scene<'_>) -> Read {
 }
 
 /// The content of a file stands also for its existence, its kind and its size.
-fn content(path: &Path, scene: &Scene<'_>) -> Result<Read, Fault> {
+pub(super) fn content(path: &Path, scene: &Scene<'_>) -> Result<Read, Fault> {
     let full = absolute(scene.cwd, path);
     if full.is_dir() {
         return derived_read(KIND, path, scene);
@@ -168,7 +173,7 @@ fn content(path: &Path, scene: &Scene<'_>) -> Result<Read, Fault> {
     }
 }
 
-fn derived_read(kind: &str, path: &Path, scene: &Scene<'_>) -> Result<Read, Fault> {
+pub(super) fn derived_read(kind: &str, path: &Path, scene: &Scene<'_>) -> Result<Read, Fault> {
     let full = absolute(scene.cwd, path);
     if kind != KIND && kind != ABOVE && full.exists() && !(scene.unchanged)(&full) {
         return Err(Fault::Raced(full));

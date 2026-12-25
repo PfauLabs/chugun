@@ -335,6 +335,15 @@ A list entry of class `watched` is for a macro such as the ones of sqlx, which l
 - A unit that asks a database is not published: the watch reports `connect`, and for SQLite the open for writing or the clock.
 - sqlx 0.8 looks for `.env` in each directory above the workspace. When there is none, the record has the read `macro-above/1`: a lookup asks for the same file in each directory above its own workspace. A file that exists there, and any other path outside the workspace, stops the publish.
 
+The derive macros of borsh have this class too. They use the library `proc-macro-crate`, which starts `cargo locate-project --workspace` and looks up the name of borsh in the manifest of the package and in the one that Cargo names. The watch does not see what Cargo reads, so `finds_workspace` in the entry adds reads that decide the answer (`macros/workspace.rs`):
+
+- The answer is the `Cargo.toml` of the working directory. The record holds this manifest, the one of the package, and each `Cargo.toml` between them, also an absent one. Cargo takes the first workspace above the package that has it as a member. The package is a member, because Cargo builds it from this workspace. One exception exists: a package that only `[patch]` names is not a member, and there the macro fails. A worktree with equal manifests in which a path dependency makes the package a member can give that worktree a record, and the crate then compiles with the right name.
+- The macro opened only the manifest of the package, and this manifest has a table `workspace`. No other file counts, because the macro takes the same manifest when Cargo fails.
+- The macro opened only the manifest of the package, which is in the working directory, as for a package of a registry. Then no directory above has a `Cargo.toml`, and the record has the read `macro-above/1`.
+- Any other answer stops the publish. Examples are a package of a git repository with a workspace, an excluded package, and a package with `package.workspace` that is not below the workspace.
+
+`finds_workspace` lists the reviewed versions of the library. The macro must link one of them.
+
 The derive macro of `rust-embed` cannot have this class. With `debug_assertions`, its expansion holds the full path of the folder, and the program reads the files from there when it runs. A shared record would make the program of one worktree serve the files of another one. Without `debug_assertions`, the expansion holds the times of the files.
 
 ### Allowlist

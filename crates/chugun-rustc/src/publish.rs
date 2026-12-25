@@ -16,6 +16,7 @@ use crate::link::{LinkInput, gnu};
 use crate::link_report::LinkReport;
 use crate::macros::observe::{self, Fault};
 use crate::macros::scan;
+use crate::macros::workspace;
 use crate::manifest;
 use crate::path_mode::PathMode;
 use crate::policy::RustcPolicy;
@@ -727,25 +728,42 @@ fn observed_reads(
             Some(is_listed && (effect != "getcwd" || moves_paths(s)))
         },
     };
-    observe::reads(&events, &scene).map_err(|fault| match fault {
-        Fault::Effect { image, what } => Unpublished::MacroEffect { image, what }.into(),
-        Fault::Raced(path) => Unpublished::Raced(path).into(),
-        Fault::Unreadable(path) => Unpublished::FileUnreadable(path).into(),
-    })
+    let mut reads = observe::reads(&events, &scene).map_err(unpublished)?;
+    let asks_cargo = |image: &&Path| {
+        as_macro(s, image, |found| m.allowlist.finds_workspace(found)).unwrap_or(false)
+    };
+    let images: BTreeSet<&Path> = events.iter().map(|e| e.image.as_path()).collect();
+    for image in images.into_iter().filter(asks_cargo) {
+        reads.extend(workspace::reads(image, &events, &scene).map_err(unpublished)?);
+    }
+    Ok(reads)
+}
+
+fn unpublished(fault: Fault) -> Unpublished {
+    match fault {
+        Fault::Effect { image, what } => Unpublished::MacroEffect { image, what },
+        Fault::Raced(path) => Unpublished::Raced(path),
+        Fault::Unreadable(path) => Unpublished::FileUnreadable(path),
+    }
 }
 
 /// True when the macro is reviewed to use `CARGO_MANIFEST_DIR` only for paths of files that it
 /// reads and names to rustc.
 fn locates(s: &Session<'_>, m: &Miss<'_>, image: &Path) -> bool {
+    as_macro(s, image, |found| m.allowlist.locates(found)).unwrap_or(false)
+}
+
+/// What `ask` says about the dylib at `image`. `None` when the dylib cannot be read.
+fn as_macro<T>(s: &Session<'_>, image: &Path, ask: impl FnOnce(&Macro<'_>) -> T) -> Option<T> {
     let Answer::Have(digest) = s.services.digests.answer(image) else {
-        return false;
+        return None;
     };
-    m.allowlist.locates(&Macro {
+    Some(ask(&Macro {
         dylib: image,
         digest,
         cwd: s.cwd,
         lineage: &Lineage::new(s.services),
-    })
+    }))
 }
 
 /// True when the record names an absolute path below the working directory by its place there. If
@@ -760,15 +778,7 @@ pub(crate) fn covered_effects<'a>(
     allowlist: &'a Allowlist,
     image: &Path,
 ) -> Option<&'a [String]> {
-    let Answer::Have(digest) = s.services.digests.answer(image) else {
-        return None;
-    };
-    allowlist.covered_effects(&Macro {
-        dylib: image,
-        digest,
-        cwd: s.cwd,
-        lineage: &Lineage::new(s.services),
-    })
+    as_macro(s, image, |found| allowlist.covered_effects(found)).flatten()
 }
 
 /// True when each absolute path below the working directory comes from `CARGO_MANIFEST_DIR`, or

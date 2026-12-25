@@ -1705,6 +1705,150 @@ fn a_reviewed_client_of_a_database_is_cached_while_it_reads_files() {
     }
 }
 
+/// `proc-macro-crate`, which the macros of borsh use, works like this macro: it asks Cargo for the
+/// manifest of the workspace, and reads this manifest and the one of the package.
+const ASKS_CARGO: &str = r#"
+extern crate proc_macro;
+use proc_macro::TokenStream;
+use std::path::{Path, PathBuf};
+#[proc_macro]
+pub fn size(_: TokenStream) -> TokenStream {
+    let own = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("Cargo.toml");
+    let answer = std::process::Command::new(std::env::var("CARGO").unwrap())
+        .args(["locate-project", "--workspace", "--message-format=plain"])
+        .arg(format!("--manifest-path={}", own.display()))
+        .output()
+        .unwrap();
+    let root = String::from_utf8(answer.stdout).unwrap();
+    let root = if root.is_empty() { own.clone() } else { PathBuf::from(root.trim()) };
+    let size = |path: &Path| std::fs::read(path).unwrap().len();
+    (size(&own) * 1000 + size(&root)).to_string().parse().unwrap()
+}
+"#;
+
+/// Compiles the macro above and gives the list with its review.
+fn asks_cargo(lab: &Lab) -> PathBuf {
+    let pm = lab.registry_package("pm", "1.0.0");
+    fs::create_dir_all(pm.join("src")).unwrap();
+    fs::write(pm.join("src/lib.rs"), ASKS_CARGO).unwrap();
+    let macros = lab.unit("pm").proc_macro();
+    macros.source(&pm.join("src/lib.rs")).run();
+    let list = lab.home().join("allow.toml");
+    let entry = "[[macro]]\nname = \"pm\"\nversion = \"1.0.0\"\nclass = \"watched\"\n\
+         finds_workspace = [\"other-1.0.0\", \"pm-1.0.0\"]\neffects = \
+         [\"dlsym\", \"environ\", \"fork\", \"posix_spawnp\", \"waitid\", \"waitpid\"]\n";
+    fs::write(&list, entry).unwrap();
+    list
+}
+
+#[test]
+fn the_workspace_that_cargo_finds_for_a_macro_is_a_read_of_the_record() {
+    const ROOT: &str = "[workspace]\nmembers = [\"crates/app\"]\n";
+    const PACKAGE: &str = "[package]\nname = \"app\"\n";
+    for lab in watched_labs() {
+        let list = asks_cargo(&lab);
+        let build = |tree: &str| {
+            let root = lab.work().join(tree);
+            let ran = lab
+                .unit("app")
+                .externs("pm", "pm", DLL_EXTENSION)
+                .source(Path::new("crates/app/src/lib.rs"))
+                .cwd(&root)
+                .out(&root.join("target/debug/deps"))
+                .env("CARGO", env!("CARGO"))
+                .env(
+                    "CARGO_MANIFEST_DIR",
+                    root.join("crates/app").to_str().unwrap(),
+                )
+                .env("CHUGUN_ALLOWLIST", list.to_str().unwrap())
+                .run();
+            assert!(ran.ok, "{}", ran.stderr);
+            ran.event
+        };
+        for tree in ["a/one", "b/two"] {
+            lab.write(&format!("{tree}/Cargo.toml"), ROOT);
+            lab.write(&format!("{tree}/crates/app/Cargo.toml"), PACKAGE);
+            lab.write(
+                &format!("{tree}/crates/app/src/lib.rs"),
+                "pub fn f() -> usize { pm::size!() }\n",
+            );
+        }
+        assert_eq!(build("a/one"), "miss-published");
+        assert_eq!(build("b/two"), "hit", "equal manifests");
+
+        lab.write("b/two/Cargo.toml", &format!("{ROOT}# other\n"));
+        assert_eq!(build("b/two"), "miss-published", "another workspace");
+        lab.write("b/two/Cargo.toml", ROOT);
+        assert_eq!(build("b/two"), "hit");
+
+        lab.write(
+            "b/two/crates/Cargo.toml",
+            "[workspace]\nmembers = [\"app\"]\n",
+        );
+        assert_eq!(build("b/two"), "miss-unpublished", "a nearer workspace");
+        lab.write(
+            "b/two/crates/Cargo.toml",
+            "[package]\nname = \"between\"\n[lib]\npath = \"app/src/lib.rs\"\n",
+        );
+        assert_eq!(build("b/two"), "miss-published", "a manifest in between");
+        assert_eq!(build("b/two"), "hit");
+        assert_eq!(build("a/one"), "hit", "the first record still holds");
+
+        let unlinked = fs::read_to_string(&list)
+            .unwrap()
+            .replace("pm-1.0.0", "no-1.0.0");
+        fs::write(&list, unlinked).unwrap();
+        assert_ne!(build("a/one"), "hit", "a library without a review");
+    }
+}
+
+#[test]
+fn a_package_of_the_registry_is_cached_while_no_manifest_is_above_it() {
+    for lab in watched_labs() {
+        let list = asks_cargo(&lab);
+        let package = lab.registry_package("dep", "1.0.0");
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(
+            package.join("src/lib.rs"),
+            "pub fn f() -> usize { pm::size!() }\n",
+        )
+        .unwrap();
+        let manifest = |more: &str| {
+            let text = format!("[package]\nname = \"dep\"\nversion = \"1.0.0\"\n{more}");
+            fs::write(package.join("Cargo.toml"), text).unwrap();
+        };
+        let build = |out: &str| {
+            let ran = lab
+                .unit("dep")
+                .externs("pm", "pm", DLL_EXTENSION)
+                .source(Path::new("src/lib.rs"))
+                .cwd(&package)
+                .out(&lab.work().join(out))
+                .env("CARGO", env!("CARGO"))
+                .env("CARGO_MANIFEST_DIR", package.to_str().unwrap())
+                .env("CHUGUN_ALLOWLIST", list.to_str().unwrap())
+                .run();
+            assert!(ran.ok, "{}", ran.stderr);
+            ran.event
+        };
+        manifest("");
+        assert_eq!(build("tree-a/out"), "miss-published");
+        assert_eq!(build("tree-b/out"), "hit");
+
+        let above = package.parent().unwrap().join("Cargo.toml");
+        fs::write(&above, "[workspace]\nmembers = [\"dep-1.0.0\"]\n").unwrap();
+        assert_eq!(build("tree-b/out"), "miss-unpublished", "a workspace above");
+        manifest("[workspace]\n");
+        assert_eq!(build("tree-b/out"), "miss-published", "its own workspace");
+        assert_eq!(build("tree-a/out"), "hit");
+        fs::remove_file(&above).unwrap();
+        manifest("");
+        assert_eq!(build("tree-a/out"), "hit", "as at the start");
+        manifest("workspace = \"../other\"\n");
+        assert_eq!(build("tree-a/out"), "miss-unpublished", "a named workspace");
+    }
+}
+
 /// The derive macros of bevy work like this macro: they look up a name in the manifest. The path
 /// of the manifest does not reach the output, so two worktrees share the unit.
 #[test]

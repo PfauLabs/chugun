@@ -46,6 +46,10 @@ struct Entry {
     /// place of a file.
     #[serde(default)]
     effects: Vec<String>,
+    /// For the class `watched`: the packages, as `name-version`, that ask Cargo for the manifest
+    /// of the workspace. The macro links one of them. The versions differ in no code that counts.
+    #[serde(default)]
+    finds_workspace: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +203,13 @@ impl Allowlist {
         Some(&entry.effects)
     }
 
+    /// True when the review of a macro says that it asks Cargo for the manifest of the workspace.
+    #[must_use]
+    pub fn finds_workspace(&self, m: &Macro<'_>) -> bool {
+        self.reviewed(m, &[Class::Watched])
+            .is_some_and(|entry| !entry.finds_workspace.is_empty())
+    }
+
     fn reviewed(&self, m: &Macro<'_>, classes: &[Class]) -> Option<&Entry> {
         let stem = unit_stem(m.dylib)?;
         let (name, _hash) = stem.rsplit_once('-')?;
@@ -212,6 +223,8 @@ impl Allowlist {
         entries.find(|e| {
             linked.contains(&format!("{}-{}", e.name, e.version))
                 && e.with.iter().all(|package| linked.contains(package))
+                && (e.finds_workspace.is_empty()
+                    || e.finds_workspace.iter().any(|p| linked.contains(p)))
         })
     }
 
