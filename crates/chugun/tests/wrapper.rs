@@ -2320,6 +2320,34 @@ fn generated_source_under_the_target_directory_leaves_no_target_path_in_the_rlib
 }
 
 #[test]
+fn an_output_with_the_directory_of_the_host_units_hits_only_there() {
+    let lab = stable_lab();
+    let version = Command::new(rustc(STABLE).unwrap()).arg("-vV").output();
+    let version = String::from_utf8(version.unwrap().stdout).unwrap();
+    let triple = version.lines().find_map(|l| l.strip_prefix("host: "));
+    let triple = triple.unwrap().to_owned();
+    let host_dir = |tree: &str| lab.work().join(tree).join("debug");
+    let source = |text: &str| format!("pub const P: &str = {text:?};\n");
+    let run = |tree: &str| {
+        let out = lab.work().join(tree).join(&triple).join("debug/deps");
+        fs::create_dir_all(&out).unwrap();
+        let search = format!("dependency={}", host_dir(tree).join("deps").display());
+        let flags = ["--target", &triple, "-L", &search];
+        let ran = lab.unit("w").out(&out).args(&flags).run();
+        assert!(ran.ok, "{}", ran.stderr);
+        ran.event
+    };
+    lab.write("w/src/lib.rs", &source("plain"));
+    assert_eq!(run("tree-a"), "miss-published");
+    assert_eq!(run("tree-b"), "hit");
+    let path = host_dir("tree-a").join("x").display().to_string();
+    lab.write("w/src/lib.rs", &source(&path));
+    assert_eq!(run("tree-a"), "miss-published");
+    assert_eq!(run("tree-a"), "hit");
+    assert_eq!(run("tree-b"), "miss-published");
+}
+
+#[test]
 fn proc_macro_dylib_is_the_same_in_two_target_directories() {
     if !cfg!(target_os = "macos") {
         return;

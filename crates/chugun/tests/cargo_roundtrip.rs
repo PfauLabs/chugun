@@ -316,3 +316,41 @@ fn read_gap_edit_through_types_never_hits_and_returning_hits() {
         ["hit base", "hit mid", "hit top"]
     );
 }
+
+/// Cargo passes the directory of the host units too, and the macro comes from there.
+#[test]
+fn a_build_for_a_target_shares_across_worktrees() {
+    let dir = TempDir::new().unwrap();
+    let store = dir.path().join("store");
+    let version = Command::new("rustc").arg("-vV").output().unwrap();
+    let version = String::from_utf8(version.stdout).unwrap();
+    let host = version.lines().find_map(|l| l.strip_prefix("host: "));
+    let args = ["check", "--target", host.unwrap()];
+    for tree in ["one", "two"] {
+        let root = dir.path().join(tree);
+        let package = |name: &str, rest: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{rest}")
+        };
+        let members = "[workspace]\nmembers = [\"m\", \"a\", \"b\"]\nresolver = \"3\"\n";
+        write(&root, "Cargo.toml", members);
+        write(
+            &root,
+            "m/Cargo.toml",
+            &package("m", "[lib]\nproc-macro = true\n"),
+        );
+        let one = "#[proc_macro]\npub fn one(_: proc_macro::TokenStream) -> proc_macro::TokenStream {\n    \
+                   \"1\".parse().unwrap()\n}\n";
+        write(&root, "m/src/lib.rs", one);
+        let on_macro = "[dependencies]\nm = { path = \"../m\" }\n";
+        write(&root, "a/Cargo.toml", &package("a", on_macro));
+        write(&root, "a/src/lib.rs", "pub fn a() -> u32 { m::one!() }\n");
+        let on_a = "[dependencies]\na = { path = \"../a\" }\n";
+        write(&root, "b/Cargo.toml", &package("b", on_a));
+        write(&root, "b/src/lib.rs", "pub fn b() -> u32 { a::a() }\n");
+        cargo(&root, &store, &args);
+    }
+    let expected = ["hit a", "hit b", "miss-published a", "miss-published b"];
+    let events = sorted_events(&store, 0);
+    let of_target: Vec<_> = events.iter().filter(|e| !e.ends_with(" m")).collect();
+    assert_eq!(of_target, expected);
+}

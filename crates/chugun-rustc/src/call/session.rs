@@ -12,6 +12,8 @@ use chugun_action::services::Services;
 pub const CWD: &str = "CWD";
 pub const CARGO_HOME: &str = "CARGO_HOME";
 pub const TARGET: &str = "TARGET";
+/// The profile directory of the host units, when Cargo compiles for a `--target`.
+pub const HOST_TARGET: &str = "HOST_TARGET";
 pub const OUT: &str = "OUT";
 /// The directory that `CARGO_TARGET_TMPDIR` names for an integration test.
 pub const TEST_TMP: &str = "TEST_TMP";

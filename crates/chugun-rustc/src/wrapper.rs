@@ -194,7 +194,7 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     let driver_binary = setup.declared.as_ref().map(|d| d.binary.as_path());
     let roots = build_roots(
         &cwd,
-        &out_dir,
+        (&out_dir, unit.target.as_deref()),
         &toolchain.sysroot,
         path_mode,
         (cargo_home.as_deref(), driver_binary),
@@ -670,7 +670,7 @@ fn audit_enabled() -> bool {
 
 fn build_roots(
     cwd: &Path,
-    out_dir: &Path,
+    (out_dir, triple): (&Path, Option<&str>),
     sysroot: &Path,
     path_mode: PathMode,
     (cargo_home, driver_binary): (Option<&Path>, Option<&Path>),
@@ -681,6 +681,8 @@ fn build_roots(
         entries.push((name(session::CWD), alias));
     }
     if let Some(target) = target_root(out_dir) {
+        let host = triple.and_then(|triple| host_target_root(&target, triple));
+        entries.extend(host.map(|h| (name(session::HOST_TARGET), h)));
         entries.push((name(session::TARGET), target));
     }
     entries.push((name(session::OUT), out_dir.to_path_buf()));
@@ -706,6 +708,21 @@ fn target_root(out_dir: &Path) -> Option<PathBuf> {
         .find(|a| a.file_name().is_some_and(|n| n == "build" || n == "deps"))
         .and_then(Path::parent)
         .map(Path::to_path_buf)
+}
+
+/// With `--target`, Cargo puts the units of the target below `<triple>/<profile>`, and proc macros
+/// and build scripts below `<profile>` next to it. It passes directories of both to rustc.
+fn host_target_root(target: &Path, triple: &str) -> Option<PathBuf> {
+    let triple_dir = target.parent()?;
+    let triple = Path::new(triple);
+    let is_file = triple.extension().is_some_and(|e| e == "json");
+    let name = if is_file {
+        triple.file_stem()
+    } else {
+        triple.file_name()
+    };
+    let host = triple_dir.parent()?.join(target.file_name()?);
+    (triple_dir.file_name() == name).then_some(host)
 }
 
 fn cargo_home() -> Option<PathBuf> {

@@ -10,6 +10,10 @@ All notable changes to `chugun` are documented here. The format follows
 
 - chugun caches crates that use the derive macros of borsh (1.5.7 to 1.9.0) on macOS and Linux. Most crates of a Solana project depend on them.
 
+### Fixed
+
+- A crate that Cargo compiles for a `--target`, such as `wasm32-unknown-unknown`, was compiled again in each worktree.
+
 ## [0.4.2] - 2026-12-25
 
 ### Fixed

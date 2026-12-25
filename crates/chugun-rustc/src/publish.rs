@@ -1109,14 +1109,16 @@ fn rlib_exposure(s: &Session<'_>) -> Exposure {
 /// only a debugger reads it, so a path there pins nothing.
 fn leak_fact(s: &Session<'_>, paths: &[PathBuf], texts: &[&[u8]]) -> Gate<Option<Read>> {
     let floating = [RootName::new(session::TARGET), RootName::new(session::OUT)];
+    let host = [RootName::new(session::HOST_TARGET)];
     let test_tmp = [RootName::new(session::TEST_TMP)];
     let cwd = [RootName::new(session::CWD)];
     let remapped = s.path_mode == PathMode::Remapped;
     let mut pinned = Vec::new();
-    let (mut in_target, mut in_test_tmp, mut in_cwd) = (false, false, false);
+    let (mut in_target, mut in_host, mut in_test_tmp, mut in_cwd) = (false, false, false, false);
     for path in paths {
         let bytes = fs::read(path).context(path.display())?;
         in_target |= s.roots.contains_root_text(&bytes, &floating);
+        in_host |= s.roots.contains_root_text(&bytes, &host);
         in_test_tmp |= s.roots.contains_root_text(&bytes, &test_tmp);
         in_cwd |= remapped && s.roots.contains_root_text(&bytes, &cwd);
     }
@@ -1130,6 +1132,9 @@ fn leak_fact(s: &Session<'_>, paths: &[PathBuf], texts: &[&[u8]]) -> Gate<Option
             return Err(Unpublished::BuildDirLeak.into());
         }
         pinned.push(target);
+    }
+    if in_host {
+        pinned.extend(host);
     }
     if in_test_tmp {
         pinned.extend(test_tmp);
