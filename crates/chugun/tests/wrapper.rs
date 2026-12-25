@@ -2319,32 +2319,63 @@ fn generated_source_under_the_target_directory_leaves_no_target_path_in_the_rlib
     assert!(dep_info.contains(&generated.display().to_string()));
 }
 
-#[test]
-fn an_output_with_the_directory_of_the_host_units_hits_only_there() {
-    let lab = stable_lab();
+fn host_triple() -> String {
     let version = Command::new(rustc(STABLE).unwrap()).arg("-vV").output();
     let version = String::from_utf8(version.unwrap().stdout).unwrap();
     let triple = version.lines().find_map(|l| l.strip_prefix("host: "));
-    let triple = triple.unwrap().to_owned();
-    let host_dir = |tree: &str| lab.work().join(tree).join("debug");
+    triple.unwrap().to_owned()
+}
+
+fn host_out_dir(lab: &Lab, tree: &str) -> PathBuf {
+    lab.work().join(tree).join(host_triple()).join("debug/deps")
+}
+
+/// Compiles `w` as Cargo does with `--target`, and returns the event.
+fn run_for_host(lab: &Lab, tree: &str) -> String {
+    let out = host_out_dir(lab, tree);
+    fs::create_dir_all(&out).unwrap();
+    let host_deps = lab.work().join(tree).join("debug/deps");
+    let search = format!("dependency={}", host_deps.display());
+    let flags = ["--target", &host_triple(), "-L", &search];
+    let ran = lab.unit("w").out(&out).args(&flags).run();
+    assert!(ran.ok, "{}", ran.stderr);
+    ran.event
+}
+
+#[test]
+fn an_output_with_the_directory_of_the_host_units_hits_only_there() {
+    let lab = stable_lab();
     let source = |text: &str| format!("pub const P: &str = {text:?};\n");
-    let run = |tree: &str| {
-        let out = lab.work().join(tree).join(&triple).join("debug/deps");
-        fs::create_dir_all(&out).unwrap();
-        let search = format!("dependency={}", host_dir(tree).join("deps").display());
-        let flags = ["--target", &triple, "-L", &search];
-        let ran = lab.unit("w").out(&out).args(&flags).run();
-        assert!(ran.ok, "{}", ran.stderr);
-        ran.event
-    };
     lab.write("w/src/lib.rs", &source("plain"));
-    assert_eq!(run("tree-a"), "miss-published");
-    assert_eq!(run("tree-b"), "hit");
-    let path = host_dir("tree-a").join("x").display().to_string();
+    assert_eq!(run_for_host(&lab, "tree-a"), "miss-published");
+    assert_eq!(run_for_host(&lab, "tree-b"), "hit");
+    let path = lab.work().join("tree-a/debug/x").display().to_string();
     lab.write("w/src/lib.rs", &source(&path));
-    assert_eq!(run("tree-a"), "miss-published");
-    assert_eq!(run("tree-a"), "hit");
-    assert_eq!(run("tree-b"), "miss-published");
+    assert_eq!(run_for_host(&lab, "tree-a"), "miss-published");
+    assert_eq!(run_for_host(&lab, "tree-a"), "hit");
+    assert_eq!(run_for_host(&lab, "tree-b"), "miss-published");
+}
+
+#[test]
+fn a_literal_path_in_the_directory_of_the_host_units_stays_the_same_file() {
+    // The second directory only starts with the same text.
+    for dir in ["debug", "debug-other"] {
+        let lab = stable_lab();
+        let input = |tree: &str| format!("{tree}/{dir}/input.txt");
+        lab.write(&input("tree-a"), "one");
+        lab.write(&input("tree-b"), "one");
+        let literal = lab.work().join("tree-a").join(dir).join("input.txt");
+        let source = format!("pub const T: &str = include_str!({literal:?});\n");
+        lab.write("w/src/lib.rs", &source);
+        assert_eq!(run_for_host(&lab, "tree-a"), "miss-published");
+        assert_eq!(run_for_host(&lab, "tree-a"), "hit");
+        assert_eq!(run_for_host(&lab, "tree-b"), "miss-published");
+        let dep_info = host_out_dir(&lab, "tree-b").join("w-w.d");
+        let dep_info = fs::read_to_string(dep_info).unwrap();
+        assert!(dep_info.contains(&*literal.to_string_lossy()), "{dep_info}");
+        lab.write(&input("tree-a"), "two");
+        assert_eq!(run_for_host(&lab, "tree-b"), "miss-published");
+    }
 }
 
 #[test]

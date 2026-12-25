@@ -248,7 +248,7 @@ The wrapper publishes a result only when all of these hold.
 
 A record names every path by token: `$CWD`, `$CARGO_HOME`, `$TARGET`, `$HOST_TARGET`, `$OUT`, `$SYSROOT`. A hit resolves tokens against the roots of the new call. `$OUT` is `--out-dir`. `$TARGET` is the parent of the `build` or `deps` directory above `--out-dir`. With `--target`, Cargo puts proc macros and build scripts in a second profile directory, and passes both directories to rustc. `$HOST_TARGET` is that directory: `<dir>/debug` for the `$TARGET` `<dir>/<triple>/debug`. Captured stderr, stdout and dep-info are stored with tokens and expanded on a hit. The new `--out-dir` therefore appears in replayed artifact messages.
 
-If an output holds the text of `$TARGET` or `$HOST_TARGET`, the record gets a `roots` read. A consumer then needs the same target directory.
+If an output holds the text of `$TARGET` or `$HOST_TARGET`, the record gets a `roots` read. A consumer then needs the same target directory. The same holds when the unit reads a file in `$HOST_TARGET` that is not a library that Cargo passed: such a path comes from a literal, and it names the same file for each worktree.
 
 ### Path modes
 

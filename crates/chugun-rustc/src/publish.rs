@@ -268,7 +268,9 @@ fn build_record(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Gate<Record> {
     link_reads(s, m, &mut reads)?;
     let mut readers = macro_readers(s, m, dep_info, &read_digests)?;
     let manifests = manifest_macros(s, m);
-    reads.extend(observed_reads(s, m, &manifests)?);
+    let observed = observed_reads(s, m, &manifests)?;
+    reads.extend(host_dir_read(s, dep_info, &observed));
+    reads.extend(observed);
     readers.extend(manifests.into_values());
     reads.extend(twin_absence(s, dep_info));
     reads.extend(absence_facts(s, dep_info));
@@ -1100,6 +1102,34 @@ fn rlib_exposure(s: &Session<'_>) -> Exposure {
     } else {
         Exposure::Interface
     }
+}
+
+/// A library that Cargo passes from the directory of the host units is another copy in each
+/// worktree. Each other path in that directory comes from a literal and names one file, so the
+/// record keeps the directory. The dep-info template replaces text, so a path that only starts
+/// with the same text counts too.
+fn host_dir_read(s: &Session<'_>, info: &DepInfo, observed: &[Read]) -> Option<Read> {
+    let host = RootName::new(session::HOST_TARGET);
+    let root = s.roots.root(&host)?;
+    let names = [host];
+    let libraries = AddedLibraries::of(s);
+    let is_literal = |file: &&PathBuf| {
+        let path = absolute(s.cwd, file);
+        let is_named = s
+            .roots
+            .contains_root_text(path.as_os_str().as_encoded_bytes(), &names);
+        is_named && !(path.starts_with(root) && libraries.holds(file))
+    };
+    let token = format!("${}", session::HOST_TARGET);
+    let by_macro = observed.iter().any(|read| match read {
+        Read::File { path, .. } | Read::Absent { path } => path.to_string().starts_with(&token),
+        Read::Derived { spec, .. } => spec.0.contains(&token),
+        Read::Env { .. } | Read::Roots { .. } | Read::Unique { .. } => false,
+    });
+    (by_macro || info.files().iter().find(is_literal).is_some()).then(|| Read::Roots {
+        digest: s.roots.digest_of(&names),
+        names: names.to_vec(),
+    })
 }
 
 /// Class 6.4, post-run part: a root that K1 does not pin must not sit in the artifact
