@@ -245,6 +245,7 @@ fn run_text(rustc: &OsStr, args: &[&str]) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::env::consts::DLL_PREFIX;
     use std::fs::{self, File};
 
     use chugun_action::digest::Digest;
