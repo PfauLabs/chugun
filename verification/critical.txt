@@ -11,6 +11,7 @@ crates/chugun-action/src/state/roots.rs crates/chugun-action/src/proofs.rs
 crates/chugun-action/src/state/retention.rs crates/chugun-action/src/proofs.rs
 crates/chugun-action/src/hit.rs crates/chugun-action/src/proofs.rs crates/chugun-store/tests/store.rs verification/structure.sh
 crates/chugun-store/src/store.rs crates/chugun-store/tests/store.rs verification/structure.sh
+crates/chugun-store/src/pack.rs crates/chugun-store/tests/store.rs docs/VERIFICATION.md
 crates/chugun-rustc/src/args.rs crates/chugun-rustc/src/proofs/parsers.rs
 crates/chugun-rustc/src/depinfo.rs crates/chugun-rustc/src/proofs/parsers.rs
 crates/chugun-rustc/src/link_report.rs crates/chugun-rustc/src/proofs/parsers.rs
@@ -51,5 +52,5 @@ crates/chugun-rustc/src/lineage.rs crates/chugun/tests/wrapper.rs docs/VERIFICAT
 crates/chugun-rustc/src/macros/scan.rs crates/chugun-rustc/src/loader.rs crates/chugun/tests/wrapper.rs docs/ZERO_CONFIG.md
 crates/chugun-watch/src/ crates/chugun/tests/wrapper.rs crates/chugun-watch/src/imports.rs
 crates/chugun-rustc/src/macros/observe.rs crates/chugun/tests/wrapper.rs docs/VERIFICATION.md
-crates/chugun-compact/src/ crates/chugun/tests/compact.rs docs/VERIFICATION.md
+crates/chugun-compact/src/ crates/chugun/tests/compact.rs crates/chugun/tests/pack.rs docs/VERIFICATION.md
 crates/chugun-rustc/src/link/ crates/chugun/tests/link.rs docs/VERIFICATION.md

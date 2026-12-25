@@ -193,6 +193,11 @@ fn gc_deletes_only_what_nothing_holds() {
     lease.hold(&leased).unwrap();
     lease.hold_path(&leased_exec.join("test-binary")).unwrap();
 
+    // The collector treats a packed object as a plain one.
+    for key in [&blobs[0], &blobs[1], &orphan, &shared] {
+        f.store.pack(key).unwrap().unwrap();
+    }
+
     let report = f.gc(&["--json"], None);
     assert!(report.contains("\"mode\": \"report\""));
     assert!(f.has_record("old") && f.store.contains(&orphan));

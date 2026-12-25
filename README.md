@@ -120,7 +120,7 @@ compress = true   # false turns compression off
 
 ## Limits
 
-chugun is young and mostly used on macOS. On Linux it compresses nothing, and it needs glibc to watch macros and to cache executables. ext4 has no clones, so copies take real space. Windows isn't supported.
+chugun is young and mostly used on macOS. On Linux it needs glibc to watch macros and to cache executables. It doesn't compress `target/` there, and on ext4, which has no clones, every worktree takes its full space. Only the store gets compressed. Windows isn't supported.
 
 The cache is local. To share builds between machines or with CI, use sccache.
 

@@ -14,7 +14,7 @@ use chugun_action::record::{ActionCache, Record};
 use chugun_action::services::store_root;
 use chugun_action::snapshot::Fingerprint;
 use chugun_action::worktree::{Manifest, Manifests};
-use chugun_store::{ContentKey, Store, Verify, clone_file};
+use chugun_store::{ContentKey, Packed, Store, Verify, clone_file, has_clones};
 use chugun_sweep::{ProfileLock, lock_profile};
 
 use crate::disk;
@@ -33,9 +33,10 @@ const NAMED: usize = 10;
 const HELP: &str = "\
 Usage: chugun compact
 
-Compresses the store and the target directories that chugun knows, with the compression of
-the file system. Each program still reads the plain bytes, and Cargo builds nothing again. chugun
-does this by itself after builds, unless ~/.config/chugun/config.toml has `compress = false`.
+Compresses the store and, on macOS, the target directories that chugun knows. Each program still
+reads the plain bytes, and Cargo builds nothing again. On Linux it compresses the store when the
+file system has no clones, such as ext4. chugun does this by itself after builds, unless
+~/.config/chugun/config.toml has `compress = false`.
 ";
 
 /// Files that got a compressed copy, with the space that each one took and takes alone.
@@ -146,14 +147,15 @@ pub fn run_again(root: &Path, profiles: &BTreeSet<PathBuf>) -> Result<Report> {
 
 fn work(root: &Path, only: Option<&BTreeSet<PathBuf>>) -> Result<Report> {
     let mut report = Report::default();
-    if !cfg!(target_os = "macos") {
-        return Ok(report);
-    }
     let coord = Coord::open(root)?;
     let Some(_only) = coord.compact_lock()? else {
         return Ok(report);
     };
     let store = Store::open(root, Verify::Off)?;
+    if !cfg!(target_os = "macos") {
+        pack_store(&store, &coord, &mut report)?;
+        return Ok(report);
+    }
     press_store(&store, &coord, &mut report)?;
     let actions = ActionCache::new(root.join("actions"));
     let records: BTreeMap<K2, Record> = actions
@@ -202,6 +204,30 @@ fn press_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> 
         let _shared = coord.gc_shared()?;
         let saved = place(ready, report);
         report.store.join(saved);
+    }
+    Ok(())
+}
+
+/// Linux has no compression that each program reads through. Where the file system has no clones, an
+/// object shares its space with no file, so the store keeps it packed. With clones, a packed object
+/// would take space that a plain one does not.
+fn pack_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> {
+    let staging = staging(store);
+    if has_clones(&staging).context(staging.display())? {
+        return Ok(());
+    }
+    for key in store.keys()? {
+        let path = store.object_path(&key);
+        let meta = report.keep(&path, fs::symlink_metadata(&path));
+        if !meta.is_some_and(|meta| disk::is_loose(&meta)) {
+            continue;
+        }
+        // The collector deletes no object while the lock is held.
+        let _shared = coord.gc_shared()?;
+        let packed = store.pack(&key).map_err(io::Error::other);
+        if let Some(Packed { before, after }) = report.keep(&path, packed).flatten() {
+            report.store.add(before, after);
+        }
     }
     Ok(())
 }

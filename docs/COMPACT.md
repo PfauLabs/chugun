@@ -1,6 +1,6 @@
 # Compression
 
-`chugun compact` compresses the store and the target directories that chugun knows, in place, with the compression of APFS. The size of a file, its bytes, its mode and its modification time stay the same. An access control list on a file is lost. A build and each program read the plain bytes. On another system than macOS the command does nothing.
+`chugun compact` compresses the store and the target directories that chugun knows, in place, with the compression of APFS. The size of a file, its bytes, its mode and its modification time stay the same. An access control list on a file is lost. A build and each program read the plain bytes. This document describes macOS, and the section "Linux" describes the difference.
 
 A clone of a compressed file shares its space, so a hit from a compressed object gives a compressed file and takes no space of its own.
 
@@ -40,3 +40,14 @@ A `rm -rf` that lists a directory in the instant of a rename can miss a name and
 An open for writing makes APFS store the plain bytes again. For this reason a hit sets the modification time through a read-only descriptor.
 
 The change time of a replaced file is new, so chugun reads the file once more to get its digest.
+
+## Linux
+
+No common file system of Linux compresses one file on request in a way that chugun can check. So chugun compresses only its store, and the target directories stay as they are.
+
+- `chugun compact` first makes a clone of a small file in the store. Where that works, as on btrfs, an object shares its space with the target directories, and the store stays plain.
+- Elsewhere, as on ext4, each object is a copy of its own. chugun packs each object of at least 16 KiB with LZ4. A hit unpacks it.
+- A packed object is at `<store>/packed/sha256/<2 hex>/<62 hex>`. It holds the length of the plain bytes, an LZ4 frame with a checksum, and a fixed end. So chugun finds a file that is cut or damaged. The compile then runs plain.
+- chugun unpacks the new file and compares the digest with the key before the file gets its name. Only then the plain object goes. A killed run leaves an object with one file or with both, and each reader looks for the plain one first.
+- The work on one object holds the shared store lock, so the collector cannot delete the object in between.
+- An older chugun does not find a packed object. For it, the record is a miss.

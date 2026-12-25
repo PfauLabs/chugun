@@ -63,7 +63,7 @@ Each output has `role` (`rlib`, `rmeta`, `dep-info`, `exe` or `obj`), `exposure`
 
 A hit writes a template by a temporary file and a rename. A killed process leaves a temporary file, never a short output file.
 
-After a publish, the wrapper replaces each `rlib` and `exe` output in the output directory with a clone of its blob. The clone has the bytes, the mode and the modification time of the file that it replaces, so Cargo sees no change. The clone goes to a temporary name beside the output and a rename puts it in place. If any step fails, the original file stays. On a Linux file system without clones, such as ext4, a copy stands in for each clone.
+After a publish, the wrapper replaces each `rlib` and `exe` output in the output directory with a clone of its blob. The clone has the bytes, the mode and the modification time of the file that it replaces, so Cargo sees no change. The clone goes to a temporary name beside the output and a rename puts it in place. If any step fails, the original file stays. On a Linux file system without clones, such as ext4, the original file stays, because a copy saves nothing.
 
 A failed run is never stored, so a record has no exit status.
 
@@ -71,6 +71,7 @@ A failed run is never stored, so a record has no exit status.
 
 ```
 <store>/objects/sha256/<2 hex>/<62 hex>   blobs, mode 0444
+<store>/packed/sha256/<2 hex>/<62 hex>    blobs that `chugun compact` packed on Linux, see `COMPACT.md`
 <store>/actions/...                        records
 <store>/targets/                         target directory manifests, the roots of store collection
 <store>/coord/gc.lock                      store lock

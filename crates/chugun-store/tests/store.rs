@@ -192,3 +192,86 @@ fn clone_into_never_replaces_an_existing_file() {
     store.clone_into(&key, &fresh).unwrap();
     assert_eq!(fs::read(&fresh).unwrap(), b"blob");
 }
+
+#[test]
+fn a_packed_object_gives_the_same_bytes_as_a_plain_one() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("store"), Verify::Full).unwrap();
+    let mut noise = 1u32;
+    let mut random = || {
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        noise.to_le_bytes()[3]
+    };
+    let large: Vec<u8> = (0..9 << 20)
+        .map(|i| if i % 3 == 0 { random() } else { 7 })
+        .collect();
+    for bytes in [&b""[..], b"x", &large] {
+        let input = write(&dir, "in", bytes);
+        let key = store.publish(&input).unwrap();
+        let packed = store.pack(&key).unwrap().unwrap();
+        assert!(bytes.len() < 1 << 20 || packed.after < packed.before);
+        assert!(!store.object_path(&key).exists());
+        assert!(store.contains(&key) && store.metadata(&key).is_some());
+        assert_eq!(store.keys().unwrap(), [key]);
+        assert_eq!(store.read(&key).unwrap(), bytes);
+        let out = dir.path().join("out");
+        store.materialize(&key, &out).unwrap();
+        assert_eq!(fs::read(&out).unwrap(), bytes);
+        assert_eq!(
+            fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        assert!(store.clone_into(&key, &out).is_err(), "nothing is replaced");
+        assert_eq!(fs::read(&out).unwrap(), bytes);
+
+        assert_eq!(store.pack(&key).unwrap(), None);
+        assert_eq!(store.publish(&input).unwrap(), key);
+        assert!(!store.object_path(&key).exists(), "one file is enough");
+        assert!(!store.share(&key, &dir.path().join("clone")).unwrap());
+        store.remove(&key).unwrap();
+        assert!(!store.contains(&key) && store.keys().unwrap().is_empty());
+        assert!(matches!(store.read(&key), Err(StoreError::NotFound(_))));
+        assert!(matches!(
+            store.materialize(&key, &out),
+            Err(StoreError::NotFound(_))
+        ));
+    }
+    assert_eq!(
+        fs::read_dir(dir.path().join("store/staging"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn a_damaged_object_is_not_packed_and_a_damaged_pack_gives_no_file() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("store"), Verify::Off).unwrap();
+    let bytes = vec![5u8; 40_000];
+    let key = store.publish(&write(&dir, "in", &bytes)).unwrap();
+    let plain = store.object_path(&key);
+    fs::set_permissions(&plain, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&plain, b"damaged").unwrap();
+    assert!(matches!(store.pack(&key), Err(StoreError::Corrupt { .. })));
+    assert_eq!(fs::read(&plain).unwrap(), b"damaged");
+
+    fs::write(&plain, &bytes).unwrap();
+    store.pack(&key).unwrap().unwrap();
+    let objects = dir.path().join("store/objects");
+    let below = plain.strip_prefix(objects).unwrap();
+    let packed = dir.path().join("store/packed").join(below);
+    let good = fs::read(&packed).unwrap();
+    fs::set_permissions(&packed, fs::Permissions::from_mode(0o644)).unwrap();
+    let out = dir.path().join("out");
+    for cut in 0..good.len() {
+        fs::write(&packed, &good[..cut]).unwrap();
+        assert!(store.materialize(&key, &out).is_err(), "{cut}");
+        assert!(!out.exists() && store.read(&key).is_err(), "{cut}");
+    }
+    let mut other = good.clone();
+    other[good.len() / 2] ^= 1;
+    fs::write(&packed, other).unwrap();
+    assert!(store.materialize(&key, &out).is_err());
+    assert!(!out.exists());
+}

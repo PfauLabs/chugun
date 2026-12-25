@@ -366,6 +366,7 @@ mod swap {
     use proptest::prelude::*;
 
     use crate::digest::hash_file;
+    use crate::snapshot::Fingerprint;
     use crate::swap::adopt;
 
     proptest! {
@@ -409,6 +410,20 @@ mod swap {
         fs::write(&dest, b"changed after publish").unwrap();
         assert!(adopt(&store, &key, &dest).is_err());
         assert_eq!(fs::read(&dest).unwrap(), b"changed after publish");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn adopt_of_a_packed_object_leaves_the_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store"), Verify::Full).unwrap();
+        let dest = dir.path().join("out");
+        fs::write(&dest, b"bytes").unwrap();
+        let key = store.publish(&dest).unwrap();
+        store.pack(&key).unwrap().unwrap();
+        let before = Fingerprint::of(&dest).unwrap();
+        adopt(&store, &key, &dest).unwrap();
+        assert_eq!(Fingerprint::of(&dest).unwrap(), before);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

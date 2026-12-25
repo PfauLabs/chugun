@@ -117,7 +117,7 @@ fn auto() -> ExitCode {
         log.event(event, label, &detail);
     };
     report(Event::Collected, "gc", collected(&root, &config));
-    if config.compress && cfg!(target_os = "macos") {
+    if config.compress {
         report(Event::Compacted, "compact", compacted(&root));
     }
     done

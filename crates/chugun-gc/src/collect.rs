@@ -178,7 +178,7 @@ impl Run {
             .keys()?
             .into_iter()
             .filter_map(|key| {
-                let meta = fs::symlink_metadata(self.store.object_path(&key)).ok()?;
+                let meta = self.store.metadata(&key)?;
                 Some((key, Size::of(&meta).physical))
             })
             .collect())
@@ -348,9 +348,8 @@ impl Run {
             if referenced.contains(key) {
                 continue;
             }
-            let path = self.store.object_path(key);
             // The blob is already gone.
-            let Ok(meta) = fs::symlink_metadata(&path) else {
+            let Some(meta) = self.store.metadata(key) else {
                 continue;
             };
             if self.report.apply {
