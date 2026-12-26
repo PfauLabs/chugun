@@ -35,7 +35,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chugun-action"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "chugun-store",
  "getrandom",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-facts"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "chugun-action",
  "chugun-store",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-rx"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "chugun-facts",
  "sha2",
@@ -66,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-seccomp"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-store"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "chugun-seccomp",
  "fiemap",

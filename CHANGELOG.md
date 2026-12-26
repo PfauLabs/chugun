@@ -6,6 +6,8 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-26
+
 ### Added
 
 - chugun caches crates that use the derive macros of borsh (1.5.7 to 1.9.0) on macOS and Linux. Most crates of a Solana project depend on them.
@@ -141,7 +143,8 @@ All notable changes to `chugun` are documented here. The format follows
 - A `Cargo.toml` that chugun cannot read stops the publish of a unit that loads a package-class macro through a dependency.
 - `chugun test` reports a contradicted result that it cannot delete.
 
-[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.2...HEAD
+[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/PfauLabs/chugun/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/PfauLabs/chugun/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/PfauLabs/chugun/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/PfauLabs/chugun/compare/v0.3.0...v0.4.0
