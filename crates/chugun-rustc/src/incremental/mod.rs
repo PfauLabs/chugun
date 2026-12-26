@@ -65,6 +65,16 @@ impl State {
         self.history == History::Nothing && !self.has_sessions()
     }
 
+    /// Removes the state, so the compile starts from nothing and chugun can publish its result.
+    ///
+    /// # Errors
+    /// Returns an error when the directory cannot be removed.
+    pub fn forget(&mut self) -> io::Result<()> {
+        present(fs::remove_dir_all(&self.dir))?;
+        self.history = History::Nothing;
+        Ok(())
+    }
+
     /// Goes after the arguments of the caller: rustc takes the last value.
     #[must_use]
     pub fn flag(&self) -> OsString {
