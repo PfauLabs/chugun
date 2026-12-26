@@ -249,7 +249,7 @@ mod tests {
     use std::fs::{self, File};
 
     use chugun_action::digest::Digest;
-    use chugun_action::snapshot::DigestCache;
+    use chugun_action::snapshot::{DigestCache, Fingerprint};
 
     use super::{Channel, Toolchain};
 
@@ -305,13 +305,14 @@ mod tests {
         assert_eq!(toolchain.identity(None, &cache, &memo).unwrap(), wrong);
 
         let mtime = fs::metadata(&std_lib).unwrap().modified().unwrap();
-        fs::write(&std_lib, b"std two").unwrap();
-        File::options()
-            .write(true)
-            .open(&std_lib)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
+        let before = Fingerprint::of(&std_lib).unwrap();
+        // Two writes in one step of the file clock have equal times. chugun writes no memo for
+        // files this new, but this test forged one.
+        while Fingerprint::of(&std_lib).unwrap() == before {
+            fs::write(&std_lib, b"std two").unwrap();
+            let file = File::options().write(true).open(&std_lib).unwrap();
+            file.set_modified(mtime).unwrap();
+        }
         let after = toolchain.identity(None, &cache, &memo).unwrap();
         assert_ne!(after, wrong);
         assert_ne!(after, real);
