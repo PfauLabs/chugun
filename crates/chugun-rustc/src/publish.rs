@@ -10,6 +10,7 @@ use crate::allowlist::{Allowlist, Macro};
 use crate::args::{self, Emit, Opt, UnitKind};
 use crate::clippy;
 use crate::depinfo::{self, ChecksumFault, DepInfo};
+use crate::fixed_paths::{self, AddedLibraries, Reads};
 use crate::key;
 use crate::lineage::{self, Dependency, Lineage, Sources, compiled_with, is_library};
 use crate::link::{LinkInput, gnu};
@@ -269,7 +270,13 @@ fn build_record(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Gate<Record> {
     let mut readers = macro_readers(s, m, dep_info, &read_digests)?;
     let manifests = manifest_macros(s, m);
     let observed = observed_reads(s, m, &manifests)?;
-    reads.extend(host_dir_read(s, dep_info, linked.iter().chain(&observed)));
+    let sources = Reads {
+        dep_info,
+        declared: m.declared,
+        linked: &linked,
+        by_macros: &observed,
+    };
+    reads.extend(fixed_paths::pin(s, &sources));
     reads.extend(linked);
     reads.extend(observed);
     readers.extend(manifests.into_values());
@@ -384,46 +391,6 @@ pub fn show_dep_info(s: &Session<'_>, added: bool) -> Result<Option<Vec<u8>>> {
     }
     hit::replace_file(&path, &shown)?;
     Ok(Some(text))
-}
-
-struct AddedLibraries<'a> {
-    cwd: &'a Path,
-    sysroot: &'a Path,
-    externs: BTreeSet<PathBuf>,
-    dirs: BTreeSet<PathBuf>,
-}
-
-impl<'a> AddedLibraries<'a> {
-    fn of(s: &Session<'a>) -> Self {
-        Self {
-            cwd: s.cwd,
-            sysroot: &s.toolchain.sysroot,
-            externs: s
-                .unit
-                .externs
-                .iter()
-                .filter_map(|e| e.path.as_deref())
-                .map(|e| absolute(s.cwd, e))
-                .collect(),
-            dirs: s
-                .unit
-                .link_dirs
-                .iter()
-                .filter(|d| d.kind.as_deref() == Some("dependency"))
-                .map(|d| absolute(s.cwd, &d.path))
-                .collect(),
-        }
-    }
-
-    fn holds(&self, file: &Path) -> bool {
-        if !is_library(file) {
-            return false;
-        }
-        let path = absolute(self.cwd, file);
-        path.starts_with(self.sysroot)
-            || self.externs.contains(&path)
-            || path.parent().is_some_and(|dir| self.dirs.contains(dir))
-    }
 }
 
 pub fn dep_info_name(s: &Session<'_>) -> String {
@@ -1104,42 +1071,6 @@ fn rlib_exposure(s: &Session<'_>) -> Exposure {
     } else {
         Exposure::Interface
     }
-}
-
-/// A proc macro that Cargo passes from the directory of the host units is another copy in each
-/// worktree. Each other path in that directory comes from a literal or from the environment and
-/// names one file, so the record keeps the directory. The dep-info template replaces text, so a
-/// path that only starts with the same text counts too.
-fn host_dir_read<'a>(
-    s: &Session<'_>,
-    info: &DepInfo,
-    mut others: impl Iterator<Item = &'a Read>,
-) -> Option<Read> {
-    let host = RootName::new(session::HOST_TARGET);
-    let root = s.roots.root(&host)?;
-    let names = [host];
-    let libraries = AddedLibraries::of(s);
-    // On stable, rustc lists no library that it loaded, so each library in dep-info is a literal.
-    let lists_libraries = s.toolchain.channel != Channel::Stable;
-    let is_literal = |file: &&PathBuf| {
-        let path = absolute(s.cwd, file);
-        let text = path.as_os_str().as_encoded_bytes();
-        let is_below = path.starts_with(root);
-        // A unit of the target loads no rlib and no rmeta of the host.
-        let is_macro =
-            lists_libraries && is_below && lineage::is_dylib(file) && libraries.holds(file);
-        !is_macro && (is_below || s.roots.contains_root_text(text, &names))
-    };
-    let token = format!("${}", session::HOST_TARGET);
-    let in_other = others.any(|read| match read {
-        Read::File { path, .. } | Read::Absent { path } => path.to_string().starts_with(&token),
-        Read::Derived { spec, .. } => spec.0.contains(&token),
-        Read::Env { .. } | Read::Roots { .. } | Read::Unique { .. } => false,
-    });
-    (in_other || info.files().iter().find(is_literal).is_some()).then(|| Read::Roots {
-        digest: s.roots.digest_of(&names),
-        names: names.to_vec(),
-    })
 }
 
 /// Class 6.4, post-run part: a root that K1 does not pin must not sit in the artifact
