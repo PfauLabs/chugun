@@ -42,9 +42,11 @@ The checks have two tiers. What changed decides what runs:
 | Change | Before a commit | Before a merge, in CI |
 |---|---|---|
 | Documents and pictures only (`scripts/needs-checks.sh`) | Nothing | Nothing |
-| All else | `just quick`: the rule for critical paths, the structural checks, rustfmt, clippy pedantic, `korsai` with zero findings, the unit tests | The full gate: the lints and structural checks, all tests on Linux, Windows and macOS, Kani, the TLA+ models with the trace checks, `chugun-rx` |
+| All else | `just quick`: the rule for critical paths, the structural checks, rustfmt, clippy pedantic, `korsai` with zero findings, the unit tests | The full gate: the lints and structural checks, all tests on Linux and Windows, Kani, the TLA+ models with the trace checks, `chugun-rx` |
 
 Run `just hooks` once per clone to make git run the first tier. Merge a pull request only when the job `gate` of CI is green.
+
+GitHub often has no free macOS runner, so CI runs the tests on macOS only after a merge, on `main`. Before you merge a change that can behave differently on macOS, run `CARGO_INCREMENTAL=0 cargo nextest run --workspace --locked` on a Mac.
 
 `just check` runs the full gate on your machine. It is optional. Use it when you change a critical component and do not want to wait for CI.
 

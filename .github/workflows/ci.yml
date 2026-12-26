@@ -19,6 +19,7 @@ env:
   NIGHTLY: nightly-2026-09-02
 
 # These jobs are the full gate, the same steps as `just check`. The job `gate` gives one result.
+# The tests on macOS are not a part of it.
 jobs:
   changes:
     name: changed paths
@@ -178,10 +179,11 @@ jobs:
           cargo nextest run --locked --no-fail-fast \
             -p chugun -p chugun-action -p chugun-compact -p chugun-gc -p chugun-store
 
+  # GitHub often has no free macOS runner, so this job runs only on `main` and does not block a merge.
   macos:
     name: tests on macOS
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     env:
       CARGO_TERM_COLOR: never
@@ -318,7 +320,7 @@ jobs:
 
   gate:
     name: gate
-    needs: [changes, lint, linux, old-glibc, windows, macos, korsai, models, kani, rx]
+    needs: [changes, lint, linux, old-glibc, windows, korsai, models, kani, rx]
     if: always()
     runs-on: ubuntu-latest
     steps:
