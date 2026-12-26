@@ -354,3 +354,49 @@ fn a_build_for_a_target_shares_across_worktrees() {
     let of_target: Vec<_> = events.iter().filter(|e| !e.ends_with(" m")).collect();
     assert_eq!(of_target, expected);
 }
+
+/// The outer crate of a chain hits only when chugun knows what each crate below it was made from.
+#[test]
+fn a_check_of_a_dynamic_library_and_its_users_shares_across_worktrees() {
+    let dir = TempDir::new().unwrap();
+    let store = dir.path().join("store");
+    for tree in ["one", "two"] {
+        let root = dir.path().join(tree);
+        let members = "[workspace]\nmembers = [\"low\", \"mid\", \"top\"]\nresolver = \"3\"\n";
+        write(&root, "Cargo.toml", members);
+        for (name, rest, source) in [
+            (
+                "low",
+                "[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n",
+                "pub fn low() {}\n",
+            ),
+            (
+                "mid",
+                "[dependencies]\nlow = { path = \"../low\" }\n",
+                "pub fn mid() {\n    low::low()\n}\n",
+            ),
+            (
+                "top",
+                "[dependencies]\nmid = { path = \"../mid\" }\n",
+                "pub fn top() {\n    mid::mid()\n}\n",
+            ),
+        ] {
+            let package = format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{rest}"
+            );
+            write(&root, &format!("{name}/Cargo.toml"), &package);
+            write(&root, &format!("{name}/src/lib.rs"), source);
+        }
+        let seen = events(&store).len();
+        cargo(&root, &store, &["check"]);
+        let event = if tree == "one" {
+            "miss-published"
+        } else {
+            "hit"
+        };
+        assert_eq!(
+            sorted_events(&store, seen),
+            ["low", "mid", "top"].map(|name| format!("{event} {name}"))
+        );
+    }
+}

@@ -12,6 +12,7 @@ All notable changes to `chugun` are documented here. The format follows
 
 ### Fixed
 
+- `cargo check` and `cargo clippy` compiled a crate with the crate type `cdylib`, `dylib` or `staticlib` again in each worktree, and each crate that depends on it.
 - A crate that Cargo compiles for a `--target`, such as `wasm32-unknown-unknown`, was compiled again in each worktree.
 - A crate that reads a file in the `target` directory of another worktree by its full path, or links a library there through `LIBRARY_PATH`, could get an old result from the cache.
 - The builds that `chugun check` and `chugun clippy` start in advance were of no use with incremental compilation, which is the default of Cargo. The next command compiled the crates of the workspace again.
