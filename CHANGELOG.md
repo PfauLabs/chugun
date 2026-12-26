@@ -21,6 +21,7 @@ All notable changes to `chugun` are documented here. The format follows
 - On Windows, `chugun spec cancel` did not end a process of a pre-run whose parent had already ended. A pre-run is now in a job object, and a cancel ends the job.
 - On Windows, chugun started pre-runs also when all CPUs were busy, because it did not measure the load.
 - On Windows, a link with `-C link-arg=/PDBALTPATH:...` was not cached. This argument reads no file, so chugun now caches such a link.
+- The first build of a project was slow on a hard disk, because chugun flushed two directories to the disk for each file that it stored. It now flushes only the file.
 
 ## [0.4.2] - 2026-12-25
 
