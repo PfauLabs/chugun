@@ -12,6 +12,7 @@ All notable changes to `chugun` are documented here. The format follows
 
 ### Fixed
 
+- `cargo check` and `cargo clippy` compiled a crate with the crate type `cdylib`, `dylib` or `staticlib` again in each worktree, and each crate that depends on it.
 - A crate that Cargo compiles for a `--target`, such as `wasm32-unknown-unknown`, was compiled again in each worktree.
 - On Windows, `chugun mcrs-lint install` wrote an sh script, which Cargo cannot run. It now writes `rustc-wrapper.exe`, which builds and runs the lint driver as the script does.
 - On Windows, a `workspace-wrapper` entry of `chugun.toml` now finds a script that it names without `.exe`, so one file serves Unix and Windows.

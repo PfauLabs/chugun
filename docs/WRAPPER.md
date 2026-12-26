@@ -48,7 +48,7 @@ The wrapper caches a rustc call only when all of these hold.
 - The environment holds no `DYLD_*` variable except `DYLD_FALLBACK_LIBRARY_PATH` on macOS, and no `LD_PRELOAD`.
 - The target is a built-in triple, or a JSON file that chugun can read.
 
-Dynamic libraries, static libraries and all probe calls (`-vV`, `--print`) pass through. Each compile runs without `-Z threads` and `--jobs-frontend`, and the key does not hold them. A front end with more than one thread can give other bytes for the same source. A second run of one key then makes a new blob, and each unit that loads it keys on its digest, so the misses go up the graph. A serial front end gives one blob for one key, also for a compile that passes through, such as a proc-macro dylib. A check of a binary or a test harness (`--emit=dep-info,metadata`) is cached like a library check.
+Builds of dynamic libraries and static libraries, and all probe calls (`-vV`, `--print`), pass through. Each compile runs without `-Z threads` and `--jobs-frontend`, and the key does not hold them. A front end with more than one thread can give other bytes for the same source. A second run of one key then makes a new blob, and each unit that loads it keys on its digest, so the misses go up the graph. A serial front end gives one blob for one key, also for a compile that passes through, such as a proc-macro dylib. A check (`--emit=dep-info,metadata`) of a binary, a test harness, a dynamic library or a static library is cached like a library check.
 
 ## Executables
 

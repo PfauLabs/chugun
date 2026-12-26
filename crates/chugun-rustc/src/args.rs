@@ -323,12 +323,9 @@ pub fn classify(args: &[OsString]) -> Result<Unit, Unsupported> {
     if unit.crate_name.0.is_empty() {
         return Err(Unsupported::NoCrateName);
     }
-    unit.kind = unit_kind(&crate_types, harness)?;
+    unit.kind = unit_kind(&crate_types, harness, is_check_only(&unit.emit))?;
     if !unit.emit.contains(&Emit::DepInfo) {
         return Err(Unsupported::NoDepInfo);
-    }
-    if unit.is_linked() && is_check_only(&unit.emit) {
-        unit.kind = UnitKind::Library;
     }
     if unit.is_linked() && (!unit.emit.contains(&Emit::Link) || unit.emit.contains(&Emit::Metadata))
     {
@@ -338,21 +335,27 @@ pub fn classify(args: &[OsString]) -> Result<Unit, Unsupported> {
     Ok(unit)
 }
 
-/// A check of a binary or a test harness emits metadata and no code, so it has the outputs of a
-/// library check and needs no linker.
+/// A check emits metadata and no code, so each crate type has the outputs of a library check and
+/// needs no linker.
 fn is_check_only(emit: &[Emit]) -> bool {
     emit.contains(&Emit::Metadata) && !emit.contains(&Emit::Link)
 }
 
-fn unit_kind(crate_types: &[String], harness: bool) -> Result<UnitKind, Unsupported> {
+fn unit_kind(
+    crate_types: &[String],
+    harness: bool,
+    check_only: bool,
+) -> Result<UnitKind, Unsupported> {
     let types: Vec<&str> = crate_types.iter().map(String::as_str).collect();
+    let is_library = |t: &str| {
+        matches!(t, "lib" | "rlib") || check_only && matches!(t, "cdylib" | "dylib" | "staticlib")
+    };
     match (harness, types.as_slice()) {
+        (true, []) | (false, ["bin" | "proc-macro"]) if check_only => Ok(UnitKind::Library),
         (true, []) => Ok(UnitKind::Executable { harness: true }),
         (false, ["bin"]) => Ok(UnitKind::Executable { harness: false }),
         (false, ["proc-macro"]) => Ok(UnitKind::ProcMacro),
-        (false, [_, ..]) if types.iter().all(|t| matches!(*t, "lib" | "rlib")) => {
-            Ok(UnitKind::Library)
-        }
+        (false, [_, ..]) if types.iter().all(|t| is_library(t)) => Ok(UnitKind::Library),
         _ => Err(Unsupported::CrateType(crate_types.to_vec())),
     }
 }

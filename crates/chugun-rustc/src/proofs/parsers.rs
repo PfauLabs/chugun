@@ -123,6 +123,26 @@ proptest! {
         }
     }
 
+    /// rustc makes a dynamic or static library only when it emits link output.
+    #[test]
+    fn a_dynamic_or_static_library_is_cached_only_as_a_check(
+        kinds in proptest::sample::subsequence(vec!["lib", "rlib", "cdylib", "dylib", "staticlib"], 1..=5),
+        link in any::<bool>(),
+    ) {
+        let emit = if link { "--emit=dep-info,metadata,link" } else { "--emit=dep-info,metadata" };
+        let mut argv: Vec<OsString> = ["--crate-name=a", "--out-dir=o", emit, "a.rs"]
+            .iter().map(OsString::from).collect();
+        argv.extend(kinds.iter().map(|kind| format!("--crate-type={kind}").into()));
+        let plain = kinds.iter().all(|kind| matches!(*kind, "lib" | "rlib"));
+        match args::classify(&argv) {
+            Ok(unit) => {
+                prop_assert!(plain || !link);
+                prop_assert_eq!(unit.kind, args::UnitKind::Library);
+            }
+            Err(_) => prop_assert!(!plain && link),
+        }
+    }
+
     #[test]
     fn only_the_rendering_options_leave_the_key(
         width in proptest::option::of(1u32..400),
