@@ -2366,8 +2366,14 @@ fn an_output_with_the_directory_of_the_host_units_hits_only_there() {
 fn a_literal_path_in_the_directory_of_the_host_units_stays_the_same_file() {
     let in_host_dir = ["debug/input.txt", "debug/deps/input.rlib"];
     let with_the_same_start = ["debug-other/input.txt"];
-    for file in in_host_dir.into_iter().chain(with_the_same_start) {
-        let lab = stable_lab();
+    let files = in_host_dir.into_iter().chain(with_the_same_start);
+    let toolchains = [rustc(STABLE), rustc(NIGHTLY)];
+    for (toolchain, file) in toolchains
+        .iter()
+        .flatten()
+        .flat_map(|t| files.clone().map(move |f| (t, f)))
+    {
+        let lab = Lab::new(toolchain.clone());
         let input = |tree: &str| format!("{tree}/{file}");
         lab.write(&input("tree-a"), "one");
         lab.write(&input("tree-b"), "one");

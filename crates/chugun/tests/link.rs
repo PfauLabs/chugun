@@ -456,38 +456,41 @@ fn a_changed_framework_file_of_the_sdk_misses() {
 }
 
 #[cfg(target_os = "linux")]
+fn system_library(base: &Path, place: &str, kind: &str, value: u32) {
+    write(
+        base,
+        "ping.c",
+        &format!("int ping(void) {{ return {value}; }}\n"),
+    );
+    fs::create_dir_all(base.join(place)).unwrap();
+    let file = base.join(place).join(format!("libping.{kind}"));
+    let object = base.join("ping.o");
+    let run = |program: &str, args: &[&str], to: &Path, from: &Path| {
+        let mut command = Command::new(program);
+        let done = command.args(args).arg(to).arg(from).status().unwrap();
+        assert!(done.success());
+    };
+    if kind == "so" {
+        run(
+            "cc",
+            &["-shared", "-fPIC", "-o"],
+            &file,
+            &base.join("ping.c"),
+        );
+    } else {
+        run("cc", &["-c", "-o"], &object, &base.join("ping.c"));
+        run("ar", &["rcs"], &file, &object);
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn another_file_for_a_system_library_misses() {
     let dir = TempDir::new().unwrap();
     let base = os::canonical(dir.path()).unwrap();
     let root = base.join("ws");
     let store = base.join("store");
-    let library = |place: &str, kind: &str, value: u32| {
-        write(
-            &base,
-            "ping.c",
-            &format!("int ping(void) {{ return {value}; }}\n"),
-        );
-        fs::create_dir_all(base.join(place)).unwrap();
-        let file = base.join(place).join(format!("libping.{kind}"));
-        let object = base.join("ping.o");
-        let run = |program: &str, args: &[&str], to: &Path, from: &Path| {
-            let mut command = Command::new(program);
-            let done = command.args(args).arg(to).arg(from).status().unwrap();
-            assert!(done.success());
-        };
-        if kind == "so" {
-            run(
-                "cc",
-                &["-shared", "-fPIC", "-o"],
-                &file,
-                &base.join("ping.c"),
-            );
-        } else {
-            run("cc", &["-c", "-o"], &object, &base.join("ping.c"));
-            run("ar", &["rcs"], &file, &object);
-        }
-    };
+    let library = |place: &str, kind: &str, value: u32| system_library(&base, place, kind, value);
     library("second", "so", 1);
     workspace(&root, 1);
     let cargo = Cargo {
@@ -516,4 +519,43 @@ fn another_file_for_a_system_library_misses() {
     library("first", "so", 4);
     built("miss-published", "the search finds another file first");
     built("hit", "nothing changed");
+}
+
+/// `LIBRARY_PATH` names the directory of the host units of the first worktree for both.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_library_in_the_host_directory_of_another_worktree_is_an_input() {
+    let dir = TempDir::new().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
+    let store = base.join("store");
+    let version = Command::new("rustc").arg("-vV").output().unwrap();
+    let version = String::from_utf8(version.stdout).unwrap();
+    let host = version.lines().find_map(|l| l.strip_prefix("host: "));
+    let host = host.unwrap();
+    for tree in ["one", "two"] {
+        workspace(&base.join(tree), 1);
+        system_library(&base, &format!("{tree}/target/debug"), "so", 1);
+    }
+    let cargo = Cargo {
+        wrapper: chugun(),
+        store: &store,
+        toolchain: None,
+    };
+    let place = base.join("one/target/debug");
+    let env = [
+        ("LIBRARY_PATH", place.to_str().unwrap()),
+        ("CHUGUN_TEST_LIBRARY", "dylib=ping"),
+    ];
+    let built = |tree: &str, event: &str, why: &str| {
+        let seen = events(&store, 0).len();
+        let root = base.join(tree);
+        let _ = fs::remove_dir_all(root.join("target").join(host));
+        cargo.run(&root, &["build", "--target", host], &env);
+        let new = events(&store, seen);
+        assert!(has(&new, event, "app"), "{why}: {new:?}");
+    };
+    built("one", "miss-published", "the first build");
+    built("one", "hit", "nothing changed");
+    system_library(&base, "one/target/debug", "so", 2);
+    built("two", "miss-published", "the library changed");
 }
