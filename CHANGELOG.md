@@ -13,6 +13,7 @@ All notable changes to `chugun` are documented here. The format follows
 ### Fixed
 
 - A crate that Cargo compiles for a `--target`, such as `wasm32-unknown-unknown`, was compiled again in each worktree.
+- The builds that `chugun check` and `chugun clippy` start in advance were of no use with incremental compilation, which is the default of Cargo. The next command compiled the crates of the workspace again.
 - On Windows, `chugun mcrs-lint install` wrote an sh script, which Cargo cannot run. It now writes `rustc-wrapper.exe`, which builds and runs the lint driver as the script does.
 - On Windows, a `workspace-wrapper` entry of `chugun.toml` now finds a script that it names without `.exe`, so one file serves Unix and Windows.
 - On Windows, `chugun spec cancel` did not end a process of a pre-run whose parent had already ended. A pre-run is now in a job object, and a cancel ends the job.

@@ -98,7 +98,6 @@ fn run_kind(dir: &Dir, kind: Kind, user: &[OsString], limit: f64) -> io::Result<
     cmd.args(cargo_args(kind, user))
         .env("RUSTC_WRAPPER", chugun)
         .env("CARGO_TARGET_DIR", dir.target(kind.name()))
-        .env("CARGO_INCREMENTAL", "0")
         .env("CHUGUN_SPECULATIVE", "1")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")

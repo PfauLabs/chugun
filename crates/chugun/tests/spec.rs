@@ -12,6 +12,7 @@ struct Ws {
     _dir: TempDir,
     root: PathBuf,
     store: PathBuf,
+    incremental: &'static str,
 }
 
 fn workspace(build_script: Option<&str>) -> Ws {
@@ -37,6 +38,7 @@ fn workspace(build_script: Option<&str>) -> Ws {
     Ws {
         store: base.join("store"),
         root,
+        incremental: "1",
         _dir: dir,
     }
 }
@@ -50,6 +52,7 @@ fn chugun(ws: &Ws, args: &[&str]) -> Command {
         .env("CHUGUN_SLOTS", "4")
         .env("CHUGUN_SPEC_LOAD_LIMIT", "100000")
         .env("CARGO_TERM_COLOR", "never")
+        .env("CARGO_INCREMENTAL", ws.incremental)
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_TARGET_DIR");
     cmd
@@ -144,6 +147,31 @@ fn a_pre_run_builds_in_a_private_directory_and_the_next_call_replays_it() {
     assert!(real.status.success(), "{stderr}");
     assert!(stderr.contains("needless_return"), "{stderr}");
     assert!(count(&ws, "hit a") >= 1, "{:?}", log(&ws));
+}
+
+/// The next call has to hit, with the same settings as the build of the user.
+#[test]
+fn a_pre_run_after_an_edit_serves_the_next_call() {
+    for incremental in ["0", "1"] {
+        let ws = Ws {
+            incremental,
+            ..workspace(None)
+        };
+        for value in 1..=3 {
+            let source = format!("pub fn a() -> u32 {{\n    return {value};\n}}\n");
+            fs::write(ws.root.join("src/lib.rs"), source).unwrap();
+            let run = ["spec", "run", "--kinds", "clippy", "--"];
+            assert!(chugun(&ws, &run).status().unwrap().success());
+            let seen = log(&ws).len();
+            let clippy = chugun(&ws, &["clippy"])
+                .env("CHUGUN_SPECULATE", "off")
+                .status();
+            assert!(clippy.unwrap().success());
+            let new = log(&ws).split_off(seen);
+            let hit = new.iter().any(|line| line.starts_with("hit a"));
+            assert!(hit, "incremental {incremental}, edit {value}: {new:?}");
+        }
+    }
 }
 
 #[test]

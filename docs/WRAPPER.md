@@ -455,6 +455,7 @@ sidecar = "lint.json"
 After a successful `chugun check`, chugun starts a detached `chugun spec run` that runs `cargo clippy` and then `cargo test --no-run` for the same arguments. After `chugun clippy`, it runs the test build. `CHUGUN_SPECULATE=off` turns this off.
 
 - The pre-run uses a private target directory under `<store>/spec/<worktree id>/`. It runs with `--locked --offline -j 2`, so it never writes `Cargo.lock`, never uses the network and uses two jobs at most. It drops `--fix` and `--target-dir`.
+- A pre-run uses incremental compilation when the build of the user does, because the key holds this option. A wrapper call of a pre-run first removes the incremental state of its unit. The compile then starts from nothing, so chugun can publish its result also after an edit.
 - The runner lowers its own priority with `nice` and `taskpolicy -b -p`. It starts only when the load average is below `CHUGUN_SPEC_LOAD_LIMIT` (default: the CPU count), when at least two compile slots exist, and when one of two runner locks is free. It stops itself when the load average passes twice the limit. On Windows, see "Windows".
 - The wrapper calls of a pre-run set `CHUGUN_SPECULATIVE=1`. Each takes a speculative slot before a compile slot. There is one speculative slot fewer than compile slots, so a pre-run never holds every compile slot.
 - The private directories share 16 GiB (`CHUGUN_SPEC_DISK_GIB`). The oldest directory without a live runner goes first.

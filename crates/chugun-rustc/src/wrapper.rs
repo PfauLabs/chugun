@@ -218,7 +218,7 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     .map_err(internal(Stage::Key))?;
     key::check_policy(&gathered.input)?;
     let k1 = key::derive(&gathered.input);
-    let session = Session {
+    let mut session = Session {
         services: &services,
         unit: &unit,
         roots: &roots,
@@ -233,8 +233,9 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     };
     let coord = Coord::open(&services.root).map_err(internal(Stage::Setup))?;
     let stats = Stats::new(&services.root);
-    let reserve =
-        coord::reserve(&coord, coord::Priority::from_env()).map_err(internal(Stage::Setup))?;
+    let priority = coord::Priority::from_env();
+    forget_state(&mut session, priority);
+    let reserve = coord::reserve(&coord, priority).map_err(internal(Stage::Setup))?;
     let _lease = take_lease(&coord, &k1).map_err(internal(Stage::Setup))?;
     let _interest = coord.interest(&k1).map_err(internal(Stage::Setup))?;
     let mut audited = None;
@@ -397,6 +398,16 @@ fn compile_args(s: &Session<'_>, rest: &[OsString], report: Option<OsString>) ->
     args.extend(added_binary_dep_flag(s));
     args.extend(s.incremental.as_ref().map(State::flag));
     args
+}
+
+/// The directory of a pre-run is private, and chugun publishes no result that comes from state. So
+/// a pre-run with state would help nobody.
+fn forget_state(s: &mut Session<'_>, priority: coord::Priority) {
+    if priority == coord::Priority::Speculative
+        && let Some(forgotten) = s.incremental.as_mut().map(State::forget)
+    {
+        s.note("remove the state of a pre-run", forgotten);
+    }
 }
 
 /// Starts an edited unit from the state of another worktree. Without one, the compile starts from
