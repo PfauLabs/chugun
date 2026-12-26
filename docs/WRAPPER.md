@@ -248,7 +248,15 @@ The wrapper publishes a result only when all of these hold.
 
 A record names every path by token: `$CWD`, `$CARGO_HOME`, `$TARGET`, `$HOST_TARGET`, `$OUT`, `$SYSROOT`. A hit resolves tokens against the roots of the new call. `$OUT` is `--out-dir`. `$TARGET` is the parent of the `build` or `deps` directory above `--out-dir`. With `--target`, Cargo puts proc macros and build scripts in a second profile directory, and passes both directories to rustc. `$HOST_TARGET` is that directory: `<dir>/debug` for the `$TARGET` `<dir>/<triple>/debug`. Captured stderr, stdout and dep-info are stored with tokens and expanded on a hit. The new `--out-dir` therefore appears in replayed artifact messages.
 
-If an output holds the text of `$TARGET` or `$HOST_TARGET`, the record gets a `roots` read. A consumer then needs the same target directory. The same holds when rustc, a macro or the linker reads a file in `$HOST_TARGET` that is not a proc macro that Cargo passed. Such a path comes from a literal or from a variable such as `LIBRARY_PATH`, and it names the same file for each worktree. An rlib there is always such a file, because a unit of the target loads only proc macros of the host. Limit: on nightly, dep-info also lists the proc macros that rustc loaded, so a source that includes the bytes of a dynamic library in a `-L dependency` directory of the host is not told apart from them.
+If an output holds the text of `$TARGET` or `$HOST_TARGET`, the record gets a `roots` read. A consumer then needs the same target directory.
+
+A path in a build directory can also stay the same for each worktree. It then comes from a literal, or from a variable such as `LIBRARY_PATH`. The token would name another file in another worktree, so the record gets a `roots` read for the directory (`fixed_paths::pin`). This applies to each file in `$TARGET`, `$HOST_TARGET` or `$OUT` that rustc, a macro or the linker read, except for the paths that Cargo gives to each worktree:
+
+- a file below the value of a variable that the unit read, such as `$OUT_DIR`. The record holds that value by its place.
+- a library of the arguments, when rustc loaded it. In `$HOST_TARGET` this is only a proc macro, because a unit of the target loads no other library of the host.
+- an input of the linker that an argument names, that is in a `-L native` directory, or that the key covers. This does not apply in a directory of `LIBRARY_PATH` or `LIB`.
+
+Limit: on nightly, dep-info also lists the libraries that rustc loaded. A source that includes the bytes of a library in a `-L dependency` directory is not told apart from them.
 
 ### Path modes
 

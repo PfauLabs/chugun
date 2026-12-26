@@ -1,5 +1,6 @@
 pub mod clippy;
 pub mod explain;
+pub mod fixed_paths;
 pub mod members;
 pub mod sandbox;
 pub mod session;

@@ -19,7 +19,7 @@ mod proofs;
 mod publish;
 mod wrapper;
 
-use call::{clippy, explain, members, sandbox, session, spool, toolchain, workspace};
+use call::{clippy, explain, fixed_paths, members, sandbox, session, spool, toolchain, workspace};
 use macros::{allowlist, manifest, reach};
 
 pub use explain::main as explain_main;

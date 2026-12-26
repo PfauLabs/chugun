@@ -2362,35 +2362,61 @@ fn an_output_with_the_directory_of_the_host_units_hits_only_there() {
     assert_eq!(run_for_host(&lab, "tree-b"), "miss-published");
 }
 
+fn run_without_target(lab: &Lab, tree: &str) -> String {
+    let out = lab.work().join(tree).join("debug/deps");
+    fs::create_dir_all(&out).unwrap();
+    let search = format!("dependency={}", out.display());
+    let ran = lab.unit("w").out(&out).args(&["-L", &search]).run();
+    assert!(ran.ok, "{}", ran.stderr);
+    ran.event
+}
+
+/// Another worktree reads the file that the literal names, and not its own copy.
+fn assert_literal_stays(lab: &Lab, file: &str, run: fn(&Lab, &str) -> String) {
+    lab.write(&format!("tree-a/{file}"), "one");
+    lab.write(&format!("tree-b/{file}"), "one");
+    let literal = lab.work().join("tree-a").join(file);
+    // On Windows, a source can name the file with either separator.
+    let literal = literal.to_str().unwrap().replace('\\', "/");
+    let source = format!("pub const T: &str = include_str!({literal:?});\n");
+    lab.write("w/src/lib.rs", &source);
+    assert_eq!(run(lab, "tree-a"), "miss-published", "{file}");
+    assert_eq!(run(lab, "tree-a"), "hit", "{file}");
+    run(lab, "tree-b");
+    lab.write(&format!("tree-a/{file}"), "two");
+    assert_eq!(run(lab, "tree-b"), "miss-published", "{file}");
+}
+
 #[test]
 fn a_literal_path_in_the_directory_of_the_host_units_stays_the_same_file() {
-    let in_host_dir = ["debug/input.txt", "debug/deps/input.rlib"];
-    let with_the_same_start = ["debug-other/input.txt"];
-    let files = in_host_dir.into_iter().chain(with_the_same_start);
-    let toolchains = [rustc(STABLE), rustc(NIGHTLY)];
-    for (toolchain, file) in toolchains
-        .iter()
-        .flatten()
-        .flat_map(|t| files.clone().map(move |f| (t, f)))
-    {
-        let lab = Lab::new(toolchain.clone());
-        let input = |tree: &str| format!("{tree}/{file}");
-        lab.write(&input("tree-a"), "one");
-        lab.write(&input("tree-b"), "one");
-        let literal = lab.work().join("tree-a").join(file);
-        // On Windows, a source can name the file with either separator.
-        let literal = literal.to_str().unwrap().replace('\\', "/");
-        let source = format!("pub const T: &str = include_str!({literal:?});\n");
-        lab.write("w/src/lib.rs", &source);
-        assert_eq!(run_for_host(&lab, "tree-a"), "miss-published");
-        assert_eq!(run_for_host(&lab, "tree-a"), "hit");
-        run_for_host(&lab, "tree-b");
-        let dep_info = host_out_dir(&lab, "tree-b").join("w-w.d");
-        let dep_info = fs::read_to_string(dep_info).unwrap();
-        assert!(dep_info.replace('\\', "/").contains(&literal), "{dep_info}");
-        lab.write(&input("tree-a"), "two");
-        assert_eq!(run_for_host(&lab, "tree-b"), "miss-published");
+    for toolchain in [rustc(STABLE), rustc(NIGHTLY)].into_iter().flatten() {
+        for file in [
+            "debug/input.txt",
+            "debug/deps/input.rlib",
+            "debug-other/input.txt",
+        ] {
+            let lab = Lab::new(toolchain.clone());
+            assert_literal_stays(&lab, file, run_for_host);
+            let dep_info = fs::read_to_string(host_out_dir(&lab, "tree-b").join("w-w.d")).unwrap();
+            let literal = format!("tree-a/{file}");
+            assert!(dep_info.replace('\\', "/").contains(&literal), "{dep_info}");
+        }
     }
+}
+
+#[test]
+fn a_literal_path_in_the_target_directory_stays_the_same_file() {
+    let files = [
+        "debug/input.txt",
+        "debug/deps/input.txt",
+        "debug-other/input.txt",
+    ];
+    for toolchain in [rustc(STABLE), rustc(NIGHTLY)].into_iter().flatten() {
+        for file in files {
+            assert_literal_stays(&Lab::new(toolchain.clone()), file, run_without_target);
+        }
+    }
+    assert_literal_stays(&stable_lab(), "debug/deps/input.rlib", run_without_target);
 }
 
 #[test]

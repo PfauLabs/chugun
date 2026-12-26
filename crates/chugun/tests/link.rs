@@ -521,20 +521,24 @@ fn another_file_for_a_system_library_misses() {
     built("hit", "nothing changed");
 }
 
-/// `LIBRARY_PATH` names the directory of the host units of the first worktree for both.
+/// `LIBRARY_PATH` names the build directory of the first worktree for both.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_library_in_the_host_directory_of_another_worktree_is_an_input() {
-    let dir = TempDir::new().unwrap();
-    let base = os::canonical(dir.path()).unwrap();
-    let store = base.join("store");
+fn a_library_in_the_build_directory_of_another_worktree_is_an_input() {
     let version = Command::new("rustc").arg("-vV").output().unwrap();
     let version = String::from_utf8(version.stdout).unwrap();
     let host = version.lines().find_map(|l| l.strip_prefix("host: "));
-    let host = host.unwrap();
+    assert_library_of_another_worktree_is_an_input(&["build", "--target", host.unwrap()]);
+    assert_library_of_another_worktree_is_an_input(&["build"]);
+}
+
+#[cfg(target_os = "linux")]
+fn assert_library_of_another_worktree_is_an_input(args: &[&str]) {
+    let dir = TempDir::new().unwrap();
+    let base = os::canonical(dir.path()).unwrap();
+    let store = base.join("store");
     for tree in ["one", "two"] {
         workspace(&base.join(tree), 1);
-        system_library(&base, &format!("{tree}/target/debug"), "so", 1);
     }
     let cargo = Cargo {
         wrapper: chugun(),
@@ -546,16 +550,17 @@ fn a_library_in_the_host_directory_of_another_worktree_is_an_input() {
         ("LIBRARY_PATH", place.to_str().unwrap()),
         ("CHUGUN_TEST_LIBRARY", "dylib=ping"),
     ];
-    let built = |tree: &str, event: &str, why: &str| {
+    let built = |tree: &str, value: u32, event: &str, why: &str| {
         let seen = events(&store, 0).len();
         let root = base.join(tree);
-        let _ = fs::remove_dir_all(root.join("target").join(host));
-        cargo.run(&root, &["build", "--target", host], &env);
+        cargo.run(&root, &["clean"], &[]);
+        system_library(&base, "one/target/debug", "so", value);
+        system_library(&base, "two/target/debug", "so", 1);
+        cargo.run(&root, args, &env);
         let new = events(&store, seen);
         assert!(has(&new, event, "app"), "{why}: {new:?}");
     };
-    built("one", "miss-published", "the first build");
-    built("one", "hit", "nothing changed");
-    system_library(&base, "one/target/debug", "so", 2);
-    built("two", "miss-published", "the library changed");
+    built("one", 1, "miss-published", "the first build");
+    built("one", 1, "hit", "nothing changed");
+    built("two", 2, "miss-published", "the library changed");
 }

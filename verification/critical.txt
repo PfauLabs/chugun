@@ -20,6 +20,7 @@ crates/chugun-sweep/src/scan.rs crates/chugun-sweep/src/proofs.rs
 crates/chugun-sweep/src/lock.rs crates/chugun-sweep/tests/sweep.rs
 crates/chugun-sweep/src/delete.rs crates/chugun-sweep/tests/sweep.rs
 crates/chugun-sweep/src/profile.rs crates/chugun-sweep/tests/sweep.rs
+crates/chugun-rustc/src/call/fixed_paths.rs crates/chugun/tests/wrapper.rs crates/chugun/tests/link.rs
 crates/chugun-rustc/src/publish.rs verification/tla/ crates/chugun-rustc/src/proofs/
 crates/chugun-gc/src/plan.rs crates/chugun-gc/src/proofs.rs verification/tla/StoreGc.tla
 crates/chugun-gc/src/collect.rs verification/tla/StoreGc.tla crates/chugun/tests/gc.rs
