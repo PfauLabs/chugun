@@ -124,13 +124,7 @@ pub fn first_difference(l: &Lookup<'_>, record: &Record) -> Result<Option<Differ
 }
 
 fn blobs_present(l: &Lookup<'_>, record: &Record) -> bool {
-    record
-        .outputs
-        .iter()
-        .map(|o| &o.blob)
-        .chain(record.stdout_blob.iter())
-        .chain(record.stderr_blob.iter())
-        .all(|b| l.services.store.contains(&b.0))
+    l.services.holds_blobs(record)
 }
 
 fn deliver(l: &Lookup<'_>, record: &Record) -> Result<()> {

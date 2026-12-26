@@ -416,13 +416,7 @@ fn holds_path(leased: &BTreeSet<PathBuf>, dir: &Path) -> bool {
 }
 
 fn blobs_of(record: &Record) -> Vec<ContentKey> {
-    record
-        .outputs
-        .iter()
-        .map(|o| o.blob.0)
-        .chain(record.stdout_blob.iter().map(|b| b.0))
-        .chain(record.stderr_blob.iter().map(|b| b.0))
-        .collect()
+    record.blobs().map(|blob| blob.0).collect()
 }
 
 fn blobs_by_key(scan: &Scan) -> BTreeMap<K1, BTreeSet<ContentKey>> {

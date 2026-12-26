@@ -22,6 +22,7 @@ All notable changes to `chugun` are documented here. The format follows
 - On Windows, chugun started pre-runs also when all CPUs were busy, because it did not measure the load.
 - On Windows, a link with `-C link-arg=/PDBALTPATH:...` was not cached. This argument reads no file, so chugun now caches such a link.
 - The first build of a project was slow on a hard disk, because chugun flushed two directories to the disk for each file that it stored. It now flushes only the file.
+- When a file of the store was lost or damaged, the crate that needed it could stay out of the cache for good. The next compile now repairs it.
 
 ## [0.4.2] - 2026-12-25
 
