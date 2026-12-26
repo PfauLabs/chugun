@@ -8,7 +8,7 @@ use chugun_store::{Store, Verify};
 use crate::digest::{EnvHasher, hash_archive};
 use crate::error::{Context, Error, Result};
 use crate::log::Log;
-use crate::record::ActionCache;
+use crate::record::{ActionCache, Record};
 use crate::snapshot::DigestCache;
 
 static TEMP: AtomicU64 = AtomicU64::new(0);
@@ -58,6 +58,24 @@ impl Services {
         self.root.join("probe")
     }
 
+    #[must_use]
+    pub fn holds_blobs(&self, record: &Record) -> bool {
+        record.blobs().all(|blob| self.store.contains(&blob.0))
+    }
+
+    /// Publishes a record in place of one with the same reads that no lookup can use, because the
+    /// store lost a blob of it or its file is damaged. The first usable record stays.
+    ///
+    /// # Errors
+    /// Returns an error when the old record cannot be removed or the new one cannot be written.
+    pub fn publish_record(&self, record: &Record) -> Result<()> {
+        let mut found = self.actions.candidates(&record.k1).into_iter();
+        if !found.any(|old| old.k2 == record.k2 && self.holds_blobs(&old)) {
+            self.actions.remove(&record.k1, &record.k2)?;
+        }
+        self.actions.publish(record)
+    }
+
     /// Writes `bytes` to a private temporary file and publishes it as a blob.
     ///
     /// # Errors
@@ -96,4 +114,58 @@ pub fn store_root() -> Result<PathBuf> {
             .map_or_else(|| home.join(".cache"), PathBuf::from)
             .join("chugun")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::Services;
+    use crate::digest::{ActionKind, Digest, K1, K2};
+    use crate::record::{BlobKey, FORMAT_VERSION, Record};
+
+    fn record(blob: BlobKey) -> Record {
+        Record {
+            v: FORMAT_VERSION,
+            k1: K1(Digest::of(b"k1")),
+            k2: K2(Digest::of(b"k2")),
+            tool: String::new(),
+            kind: ActionKind("test".into()),
+            label: String::new(),
+            reads: Vec::new(),
+            outputs: Vec::new(),
+            stdout_blob: Some(blob),
+            stderr_blob: None,
+            created_ns: 0,
+            group: None,
+        }
+    }
+
+    #[test]
+    fn a_new_record_replaces_only_one_that_no_lookup_can_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let services = Services::at(dir.path().to_path_buf()).unwrap();
+        let blob = |bytes: &[u8]| services.publish_bytes(bytes).unwrap();
+        let (first, second, third) = (blob(b"first"), blob(b"second"), blob(b"third"));
+        let publish = |blob| services.publish_record(&record(BlobKey(blob))).unwrap();
+        let kept = || {
+            let mut found = services.actions.candidates(&K1(Digest::of(b"k1")));
+            found.pop()?.stdout_blob.map(|blob| blob.0)
+        };
+        publish(first);
+        publish(second);
+        assert_eq!(kept(), Some(first));
+
+        services.store.remove(&first).unwrap();
+        publish(second);
+        assert_eq!(kept(), Some(second));
+
+        let hex = Digest::of(b"k1").to_hex();
+        let (shard, name) = hex.split_at(2);
+        let file = format!("{}.json", K2(Digest::of(b"k2")));
+        let file = dir.path().join("actions").join(shard).join(name).join(file);
+        fs::write(file, "torn").unwrap();
+        publish(third);
+        assert_eq!(kept(), Some(third));
+    }
 }

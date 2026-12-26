@@ -237,7 +237,7 @@ pub fn publish(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Result<Published> {
     let s = if names_own_files(s, m) { &located } else { s };
     match build_record(s, k1, m) {
         Ok(record) => {
-            s.services.actions.publish(&record)?;
+            s.services.publish_record(&record)?;
             share_outputs(s, &record);
             Ok(Published::Yes(record.k2))
         }

@@ -57,7 +57,7 @@ If the usage is above the cap, or the free space is below the floor, the collect
 
 A live lease always holds its key. A file in the record directory whose key is not known is never evicted.
 
-An evicted record is a later miss. The wrapper then compiles again and publishes a new record. A hit never delivers an evicted record, because a lookup needs the record file and all its blobs.
+An evicted record is a later miss. The wrapper then compiles again and publishes a new record. A hit never delivers an evicted record, because a lookup needs the record file and all its blobs. A record that lost a blob in another way, or whose file is damaged, does not stay in the way: a compile with the same reads puts its own record in its place (`Services::publish_record`).
 
 Physical bytes of a blob count in full, also when a worktree file clones it. So the bytes that eviction frees on disk can be lower than the plan.
 

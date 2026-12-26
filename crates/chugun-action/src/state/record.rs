@@ -153,6 +153,14 @@ pub struct Record {
 }
 
 impl Record {
+    /// Every blob that a hit needs.
+    pub fn blobs(&self) -> impl Iterator<Item = &BlobKey> {
+        let outputs = self.outputs.iter().map(|o| &o.blob);
+        outputs.chain(&self.stdout_blob).chain(&self.stderr_blob)
+    }
+}
+
+impl Record {
     /// # Errors
     /// Returns an error when the reads cannot be encoded.
     pub fn k2(kind: &ActionKind, k1: &K1, reads: &[Read]) -> Result<K2> {

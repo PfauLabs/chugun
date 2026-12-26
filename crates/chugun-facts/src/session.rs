@@ -265,7 +265,7 @@ pub fn ingest(services: &Services, ws: &Workspace) -> Result<Ingest> {
             created_ns: now_ns(),
             group: Some(format!("rx:{}:{name}", ws.key)),
         };
-        services.actions.publish(&record)?;
+        services.publish_record(&record)?;
         units.insert(name, UnitRef { k1, k2 });
         report.published += 1;
     }

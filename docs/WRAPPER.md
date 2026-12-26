@@ -40,7 +40,7 @@ The log has one line per wrapper decision: `<ms> pid=<pid> <event> label=<name> 
 
 The wrapper caches a rustc call only when all of these hold.
 
-- The crate type is `lib` or `rlib`, or the unit is an executable: `--crate-type bin`, or a test harness (`--test`, which has no crate type). See "Executables". A `proc-macro` crate is cached too, under the rules of an executable. Its output is the dynamic library.
+- The crate type is `lib` or `rlib`, or the unit is an executable: `--crate-type bin`, or a test harness (`--test`, which has no crate type). See "Executables". A check, which emits no link output, can also have the type `cdylib`, `dylib` or `staticlib`. A `proc-macro` crate is cached too, under the rules of an executable. Its output is the dynamic library.
 - `--emit` lists only `link`, `metadata` and `dep-info`, and includes `dep-info`.
 - Every flag is known. `-C lto`, `-C target-cpu=native` and profile flags pass through. A `-l static` library must be a `.a` file in a `-L native` directory. K1 holds each such file.
 - A `-L` kind other than `dependency`, `crate` and `native` (including a bare `-L dir`) runs plain rustc. So does `--sysroot`.
