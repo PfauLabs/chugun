@@ -4,9 +4,12 @@
 //! a token. A path that comes from a literal, or from a variable such as `LIBRARY_PATH`, does not
 //! move with the worktree.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use chugun_action::bytes::replace_all;
 use chugun_action::digest::Digest;
 use chugun_action::record::Read;
 use chugun_action::roots::{RootName, TokenPath, absolute};
@@ -162,21 +165,13 @@ impl<'a> Sources<'a> {
         };
         let unit = self.s.unit;
         let native = unit.link_dirs.iter().filter(|d| d.is_native_dir());
-        let texts = [path, dir].map(|p| p.as_os_str().as_encoded_bytes());
-        self.reads.declared.iter().any(|(known, _)| known == path)
+        let mut values = unit.opts.iter().filter_map(|opt| opt.value.as_deref());
+        self.libraries.holds(path)
+            || self.reads.declared.iter().any(|(known, _)| known == path)
             || native
                 .map(|d| absolute(self.s.cwd, &d.path))
                 .any(|d| path.starts_with(d))
-            || unit
-                .opts
-                .iter()
-                .filter_map(|opt| opt.value.as_ref())
-                .any(|value| {
-                    let value = value.as_encoded_bytes();
-                    texts
-                        .iter()
-                        .any(|text| memchr::memmem::find(value, text).is_some())
-                })
+            || values.any(|value| names(value, path, dir))
     }
 
     fn paths<'r>(&'r self, reads: &'r [Read]) -> impl Iterator<Item = PathBuf> + 'r {
@@ -188,5 +183,47 @@ impl<'a> Sources<'a> {
             };
             self.s.roots.resolve(&token)
         })
+    }
+}
+
+/// True when an argument holds the path of the file, or ends with its directory, as `-L<dir>` does.
+fn names(argument: &OsStr, path: &Path, dir: &Path) -> bool {
+    let [argument, path, dir] = [argument, path.as_os_str(), dir.as_os_str()].map(one_separator);
+    memchr::memmem::find(&argument, &path).is_some() || argument.ends_with(&dir)
+}
+
+/// A path of Windows can hold both separators, and Cargo and rustc do not write the same ones.
+fn one_separator(text: &OsStr) -> Cow<'_, [u8]> {
+    let text = text.as_encoded_bytes();
+    if cfg!(windows) {
+        Cow::Owned(replace_all(text, b"/", b"\\"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    use super::names;
+
+    #[test]
+    fn an_argument_names_a_file_or_its_directory() {
+        let dir = Path::new("/t/debug/build/a/out");
+        let holds = |argument: &str| names(OsStr::new(argument), &dir.join("a.o"), dir);
+        assert!(holds("link-arg=/t/debug/build/a/out/a.o"));
+        assert!(holds("link-arg=-L/t/debug/build/a/out"));
+        assert!(!holds("link-arg=/t/debug/build/a/out/b.o"));
+        assert!(!holds("link-arg=/t/debug/build/b/out/a.o"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_argument_names_a_file_with_other_separators() {
+        let argument = OsStr::new(r"link-arg=C:\t\debug\build\a/0f/out/a.res");
+        let dir = Path::new(r"C:\t\debug\build\a\0f\out");
+        assert!(names(argument, &dir.join("a.res"), dir));
     }
 }
