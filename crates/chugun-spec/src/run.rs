@@ -41,6 +41,12 @@ pub fn run(kinds: &[Kind], user: &[OsString]) -> ExitCode {
     let Ok(dir) = Dir::open(&store, &cwd) else {
         return skip("no-state");
     };
+    #[cfg(windows)]
+    let job = match dir.job_name().and_then(|name| os::Job::enter(&name)) {
+        Ok(job) => job,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return skip("run-live"),
+        Err(e) => return skip(&format!("job: {e}")),
+    };
     let Ok(Some(lock)) = dir.claim() else {
         return skip("run-live");
     };
@@ -64,6 +70,16 @@ pub fn run(kinds: &[Kind], user: &[OsString]) -> ExitCode {
         let verdict = run_kind(&dir, *kind, user, limit).unwrap_or_else(|e| format!("error: {e}"));
         log.event(Event::SpecRun, kind.name(), &format_args!("{verdict}"));
         if verdict != "exit=0" {
+            #[cfg(windows)]
+            if verdict == "overloaded"
+                && let Err(e) = job.terminate()
+            {
+                log.event(
+                    Event::Degraded,
+                    "-",
+                    &format_args!("cannot end the job: {e}"),
+                );
+            }
             break;
         }
     }
@@ -73,8 +89,8 @@ pub fn run(kinds: &[Kind], user: &[OsString]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// A cancel finds the processes by the pid file, so no Cargo starts before the file names the
-/// runner.
+/// On Unix a cancel finds the processes by the pid file, so no Cargo starts before the file names
+/// the runner.
 fn run_kind(dir: &Dir, kind: Kind, user: &[OsString], limit: f64) -> io::Result<String> {
     dir.write_pids(std::process::id(), None)?;
     let chugun = std::env::current_exe()?;
@@ -123,5 +139,78 @@ fn wait(child: &mut Child, limit: f64) -> String {
             return "overloaded".to_owned();
         }
         thread::sleep(POLL);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::io::{BufRead as _, BufReader};
+    use std::os::windows::process::CommandExt as _;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    use chugun_store::os;
+
+    use crate::state::Dir;
+
+    const MODE: &str = "CHUGUN_TEST_JOB_MODE";
+    const STORE: &str = "CHUGUN_TEST_JOB_STORE";
+    const LEFT: &str = "left";
+    const ENTERED: &str = "entered";
+
+    fn leave_an_orphan(store: &Path) {
+        let dir = Dir::open(store, store).unwrap();
+        let _job = os::Job::enter(&dir.job_name().unwrap()).unwrap();
+        let parent = Command::new("cmd")
+            .raw_arg("/c start /b ping -n 5 127.0.0.1")
+            .status()
+            .unwrap();
+        assert!(parent.success());
+        println!("{LEFT}");
+    }
+
+    fn enter_after_the_orphan(store: &Path) {
+        let dir = Dir::open(store, store).unwrap();
+        os::Job::enter(&dir.job_name().unwrap()).unwrap();
+        println!("{ENTERED}");
+    }
+
+    fn helper(mode: &str, store: &Path) -> Command {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([&name, "--exact", "--nocapture"])
+            .env(MODE, mode)
+            .env(STORE, store)
+            .stdout(Stdio::piped());
+        command
+    }
+
+    #[test]
+    fn the_leftovers_of_an_ended_run_do_not_block_a_new_run() {
+        if let (Some(mode), Some(store)) = (std::env::var_os(MODE), std::env::var_os(STORE)) {
+            if mode == LEFT {
+                leave_an_orphan(Path::new(&store));
+            } else {
+                enter_after_the_orphan(Path::new(&store));
+            }
+            return;
+        }
+        let store = tempfile::tempdir().unwrap();
+        let mut first = helper(LEFT, store.path()).spawn().unwrap();
+        let mut output = BufReader::new(first.stdout.take().unwrap());
+        let mut line = String::new();
+        while !line.contains(LEFT) {
+            line.clear();
+            assert!(output.read_line(&mut line).unwrap() > 0, "no orphan");
+        }
+        assert!(first.wait().unwrap().success());
+
+        let second = helper(ENTERED, store.path()).output().unwrap();
+        assert!(
+            String::from_utf8_lossy(&second.stdout).contains(ENTERED),
+            "{}",
+            String::from_utf8_lossy(&second.stdout)
+        );
     }
 }

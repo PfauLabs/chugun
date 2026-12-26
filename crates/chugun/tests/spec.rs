@@ -90,6 +90,7 @@ fn pids_file(ws: &Ws) -> Option<String> {
         .find_map(|e| fs::read_to_string(e.path().join("pids")).ok())
 }
 
+#[cfg(unix)]
 fn alive(pid: i32) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
@@ -97,6 +98,16 @@ fn alive(pid: i32) -> bool {
         .unwrap()
         .status
         .success()
+}
+
+#[cfg(windows)]
+fn alive(pid: i32) -> bool {
+    let out = Command::new("tasklist")
+        .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).contains(&format!(",\"{pid}\","))
 }
 
 fn reap(child: &mut Child) {
@@ -185,8 +196,6 @@ fn cancel_stops_a_running_pre_run_and_it_publishes_nothing() {
     assert_eq!(count(&ws, "spec-cancel"), 1);
 }
 
-/// Windows has no load average.
-#[cfg(unix)]
 #[test]
 fn a_busy_machine_skips_the_pre_run() {
     let ws = workspace(None);

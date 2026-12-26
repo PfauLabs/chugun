@@ -72,6 +72,14 @@ pub fn plain(path: PathBuf) -> PathBuf {
     }
 }
 
+#[must_use]
+pub fn program_file(path: PathBuf) -> PathBuf {
+    let mut exe = path.clone().into_os_string();
+    exe.push(".exe");
+    let exe = PathBuf::from(exe);
+    if exe.is_file() { exe } else { path }
+}
+
 /// A virus scanner or an indexer opens a new file for a moment, and a rename fails meanwhile.
 pub(super) fn patient(mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let mut wait = Duration::from_millis(1);

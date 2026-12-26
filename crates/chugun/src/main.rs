@@ -72,6 +72,10 @@ fn main() -> ExitCode {
         Some("gc") => chugun_gc::main(rest),
         Some("compact") => chugun_compact::main(rest),
         Some("q") => chugun_facts::cli::main(rest),
+        #[cfg(windows)]
+        Some("mcrs-lint") if rest.first().is_some_and(|arg| arg == "wrapper") => {
+            mcrs_lint::wrapper(os_rest.get(1..).unwrap_or_default())
+        }
         Some("mcrs-lint") => mcrs_lint::main(rest),
         Some("--version" | "-V") => {
             println!("chugun {}", env!("CARGO_PKG_VERSION"));

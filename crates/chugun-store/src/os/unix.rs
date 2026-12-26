@@ -37,6 +37,11 @@ pub fn plain(path: PathBuf) -> PathBuf {
     path
 }
 
+#[must_use]
+pub fn program_file(path: PathBuf) -> PathBuf {
+    path
+}
+
 pub(super) fn patient(mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     step()
 }

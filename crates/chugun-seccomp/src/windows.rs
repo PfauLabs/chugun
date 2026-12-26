@@ -19,13 +19,15 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-    JobObjectBasicAccountingInformation, QueryInformationJobObject,
+    JobObjectBasicAccountingInformation, OpenJobObjectW, QueryInformationJobObject,
+    TerminateJobObject,
 };
 use windows_sys::Win32::System::SystemInformation::{
     GetSystemTimeAsFileTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
+use windows_sys::Win32::System::SystemServices::JOB_OBJECT_TERMINATE;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, IDLE_PRIORITY_CLASS, SetPriorityClass,
+    GetCurrentProcess, GetSystemTimes, IDLE_PRIORITY_CLASS, SetPriorityClass,
 };
 
 /// What names a file on its volume, and when it changed.
@@ -160,9 +162,32 @@ pub fn file_clock() -> SystemTime {
     let mut now = FILETIME::default();
     // SAFETY: the system fills the local above.
     unsafe { GetSystemTimeAsFileTime(&raw mut now) };
-    let ticks = u64::from(now.dwHighDateTime) << 32 | u64::from(now.dwLowDateTime);
-    let since_1970 = ticks.saturating_sub(116_444_736_000_000_000);
+    let since_1970 = ticks(now).saturating_sub(116_444_736_000_000_000);
     UNIX_EPOCH + Duration::from_nanos(since_1970.saturating_mul(100))
+}
+
+fn ticks(time: FILETIME) -> u64 {
+    u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)
+}
+
+#[derive(Clone, Copy)]
+pub struct SystemTimes {
+    pub idle: u64,
+    pub kernel: u64,
+    pub user: u64,
+}
+
+/// # Errors
+/// Returns an error when the system does not answer.
+pub fn system_times() -> io::Result<SystemTimes> {
+    let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
+    // SAFETY: the system fills the three locals above.
+    done(unsafe { GetSystemTimes(&raw mut idle, &raw mut kernel, &raw mut user) })?;
+    Ok(SystemTimes {
+        idle: ticks(idle),
+        kernel: ticks(kernel),
+        user: ticks(user),
+    })
 }
 
 /// The memory that the system can hand out without paging.
@@ -227,23 +252,16 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 
 /// Counts the processes that this process and its programs start.
 pub struct Offspring {
-    job: OwnedHandle,
+    job: Job,
 }
 
 impl Offspring {
     /// # Errors
     /// Returns an error when the system refuses the job object.
     pub fn watch() -> io::Result<Self> {
-        // SAFETY: null stands for a job without a name and with the default rights.
-        let job = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
-        if job.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: the handle is valid, and nothing else owns it.
-        let job = unsafe { OwnedHandle::from_raw_handle(job) };
-        // SAFETY: both handles are valid, and the call touches no memory.
-        done(unsafe { AssignProcessToJobObject(job.as_raw_handle(), GetCurrentProcess()) })?;
-        Ok(Self { job })
+        Ok(Self {
+            job: Job::around_this_process(None)?,
+        })
     }
 
     /// The number of processes since [`Offspring::watch`].
@@ -256,7 +274,7 @@ impl Offspring {
         // above, at most its size.
         done(unsafe {
             QueryInformationJobObject(
-                self.job.as_raw_handle(),
+                self.job.handle.as_raw_handle(),
                 JobObjectBasicAccountingInformation,
                 (&raw mut found).cast(),
                 size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(),
@@ -265,5 +283,77 @@ impl Offspring {
         })?;
         // The job holds this process too.
         Ok(found.TotalProcesses.saturating_sub(1))
+    }
+}
+
+pub struct Job {
+    handle: OwnedHandle,
+}
+
+impl Job {
+    /// # Errors
+    /// Returns `AlreadyExists` when the name is taken, and an error when the system refuses.
+    pub fn enter(name: &str) -> io::Result<Self> {
+        Self::around_this_process(Some(name))
+    }
+
+    fn around_this_process(name: Option<&str>) -> io::Result<Self> {
+        let name = name.map(|name| wide(Path::new(name))).transpose()?;
+        let pointer = name.as_ref().map_or(ptr::null(), Vec::as_ptr);
+        // SAFETY: null security gives the default rights, and `pointer` is null or points to a name
+        // that ends with a zero and lives past the call.
+        let handle = unsafe { CreateJobObjectW(ptr::null(), pointer) };
+        let status = io::Error::last_os_error();
+        if handle.is_null() {
+            return Err(status);
+        }
+        // SAFETY: the handle is valid, and nothing else owns it.
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        if name.is_some() && status.kind() == io::ErrorKind::AlreadyExists {
+            return Err(status);
+        }
+        // SAFETY: both handles are valid, and the call touches no memory.
+        done(unsafe { AssignProcessToJobObject(handle.as_raw_handle(), GetCurrentProcess()) })?;
+        Ok(Self { handle })
+    }
+
+    /// # Errors
+    /// Returns `NotFound` when no job has the name, and an error when the system refuses.
+    pub fn open(name: &str) -> io::Result<Self> {
+        let name = wide(Path::new(name))?;
+        // SAFETY: the name ends with a zero, and the call only reads it.
+        let handle = unsafe { OpenJobObjectW(JOB_OBJECT_TERMINATE, 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the handle is valid, and nothing else owns it.
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        Ok(Self { handle })
+    }
+
+    /// # Errors
+    /// Returns an error when the system refuses.
+    pub fn terminate(&self) -> io::Result<()> {
+        // SAFETY: the handle is valid, and the call touches no memory.
+        done(unsafe { TerminateJobObject(self.handle.as_raw_handle(), 1) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::Job;
+
+    #[test]
+    fn a_job_name_is_taken_once_and_ends_with_its_value() {
+        let name = format!(r"Local\chugun-test-{}", std::process::id());
+        let job = Job::enter(&name).unwrap();
+        let taken = Job::enter(&name).map(drop).unwrap_err();
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        assert!(Job::open(&name).is_ok());
+        drop(job);
+        let gone = Job::open(&name).map(drop).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
     }
 }

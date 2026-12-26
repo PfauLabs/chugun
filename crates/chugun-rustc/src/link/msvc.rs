@@ -42,6 +42,7 @@ const ALLOWED: &[&str] = &[
     "/LARGEADDRESSAWARE",
     "/NXCOMPAT",
     "/OPT:",
+    "/PDBALTPATH:",
     "/STACK:",
     "/SUBSYSTEM:",
 ];
@@ -241,6 +242,17 @@ mod tests {
         }
         assert!(is_message("app.o : warning LNK4099: no PDB"));
         assert!(!is_message("Finished searching libraries"));
+    }
+
+    #[test]
+    fn a_link_argument_that_names_only_the_stored_pdb_path_is_allowed() {
+        let link_arg = |arg: &str| Opt {
+            flag: "-C".to_owned(),
+            value: Some(format!("link-arg={arg}").into()),
+        };
+        assert!(check_option(&link_arg("/PDBALTPATH:%_PDB%")).is_ok());
+        assert!(check_option(&link_arg("/pdbaltpath:app.pdb")).is_ok());
+        assert!(check_option(&link_arg("/DEF:exports.def")).is_err());
     }
 
     #[test]

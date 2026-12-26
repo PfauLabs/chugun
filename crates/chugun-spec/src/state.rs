@@ -3,7 +3,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use chugun_action::digest::KeyHasher;
-use chugun_action::files::{present, read_if_present};
+use chugun_action::files::present;
+#[cfg(unix)]
+use chugun_action::files::read_if_present;
 use chugun_store::os;
 
 const DEFAULT_DISK_GIB: u64 = 16;
@@ -30,6 +32,18 @@ impl Dir {
     #[must_use]
     pub fn target(&self, kind: &str) -> PathBuf {
         self.path.join(format!("target-{kind}"))
+    }
+
+    /// # Errors
+    /// Returns an error when the directory is gone.
+    #[cfg(windows)]
+    pub fn job_name(&self) -> io::Result<String> {
+        let mut h = KeyHasher::new("spec-job/v1");
+        h.os("dir", os::canonical(&self.path)?.as_os_str());
+        Ok(format!(
+            r"Global\chugun-prerun-{}",
+            h.finish().short::<16>()
+        ))
     }
 
     fn lock_path(&self) -> PathBuf {
@@ -75,6 +89,7 @@ impl Dir {
     ///
     /// # Errors
     /// Returns an error when the file exists and cannot be read.
+    #[cfg(unix)]
     pub fn pids(&self) -> io::Result<(Option<i32>, Option<i32>)> {
         let text = read_if_present(&self.pids_path())?.unwrap_or_default();
         let mut lines = text.lines().map(|l| l.trim().parse::<i32>().ok());

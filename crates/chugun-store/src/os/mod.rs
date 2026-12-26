@@ -17,12 +17,12 @@ use windows as system;
 pub use system::{
     Offspring, allow_execute, bytes_to_os, create_private, create_sealed, detach, end_group,
     end_process, exchange, flush, free_bytes, hand_down, is_executable, lease_file, lock_lease,
-    lower_priority, make_writable, mode_bits, plain, protect, read_exact_at, replace_process,
-    set_modified, sync_dir, sync_file, take_over, touch, try_exclusive,
+    lower_priority, make_writable, mode_bits, plain, program_file, protect, read_exact_at,
+    replace_process, set_modified, sync_dir, sync_file, take_over, touch, try_exclusive,
 };
 
 #[cfg(windows)]
-pub use chugun_seccomp::windows::available_memory;
+pub use chugun_seccomp::windows::{Job, SystemTimes, available_memory, system_times};
 
 /// What names a file on its volume, its size and its times.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

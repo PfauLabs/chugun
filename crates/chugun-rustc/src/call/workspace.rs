@@ -94,6 +94,10 @@ fn resolve(base: &Path, path: &Path) -> PathBuf {
     }
 }
 
+fn script_of(base: &Path, entry: &Entry) -> PathBuf {
+    os::program_file(resolve(base, &entry.script))
+}
+
 /// The declaration for `script` in the nearest `chugun.toml` above `cwd`.
 ///
 /// # Errors
@@ -102,7 +106,7 @@ pub fn find(script: &Path, cwd: &Path, cache: &DigestCache) -> Result<Found> {
     let Some(project) = load(cwd)? else {
         return Ok(Found::Undeclared);
     };
-    let script = cwd.join(script);
+    let script = os::program_file(cwd.join(script));
     // A script that does not exist matches no declaration.
     let Some(wanted) = present(os::canonical(&script)).context(script.display())? else {
         return Ok(Found::Undeclared);
@@ -110,7 +114,7 @@ pub fn find(script: &Path, cwd: &Path, cache: &DigestCache) -> Result<Found> {
     let entry = project
         .entries
         .iter()
-        .find(|e| os::canonical(resolve(&project.base, &e.script)).is_ok_and(|p| p == wanted));
+        .find(|e| os::canonical(script_of(&project.base, e)).is_ok_and(|p| p == wanted));
     match entry {
         Some(entry) => declare(entry, &project.base, &wanted, cache),
         None => Ok(Found::Undeclared),
@@ -139,7 +143,7 @@ pub fn chugun_runs(cwd: &Path) -> Result<Option<PathBuf>> {
         .entries
         .iter()
         .find(|e| e.mode == Mode::ChugunRunsDriver)
-        .map(|e| resolve(&project.base, &e.script)))
+        .map(|e| script_of(&project.base, e)))
 }
 
 fn declare(entry: &Entry, base: &Path, script: &Path, cache: &DigestCache) -> Result<Found> {

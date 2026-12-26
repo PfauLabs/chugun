@@ -1,7 +1,17 @@
+#[cfg(unix)]
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+use windows::install;
+#[cfg(windows)]
+pub use windows::wrapper;
+
+#[cfg(unix)]
 const SCRIPT: &str = include_str!("../templates/mcrs-rustc-wrapper.sh");
 
 const USAGE: &str = "\
@@ -40,6 +50,7 @@ fn default_dir() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join(".local/mcrs"))
 }
 
+#[cfg(unix)]
 fn install(dir: &std::path::Path) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let path = dir.join("rustc-wrapper");
