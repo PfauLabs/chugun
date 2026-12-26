@@ -198,13 +198,14 @@ impl Store {
     pub fn publish(&self, src: &Path) -> Result<ContentKey, StoreError> {
         let staged = self.stage(src)?;
         let key = staged.key;
-        staged.sync()?;
         self.commit(&staged)?;
         staged.discard()?;
         Ok(key)
     }
 
-    /// Makes the staged blob visible. An existing object stays as it is.
+    /// Makes the staged blob visible. An existing object stays as it is. The directory is not
+    /// flushed: `stage` flushed the bytes, so a power loss can only take the name, and that is a
+    /// miss.
     ///
     /// # Errors
     /// Returns an error when the object directory or the link cannot be created.
@@ -217,7 +218,7 @@ impl Store {
         fs::create_dir_all(shard).map_err(|e| StoreError::io("create", shard, e))?;
         // rename would replace an existing object; a hard link fails instead, which keeps it immutable.
         match fs::hard_link(&staged.file, &target) {
-            Ok(()) => sync_dir(shard),
+            Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             Err(e) => Err(StoreError::io("link", &target, e)),
         }
@@ -312,12 +313,6 @@ fn make_writable(file: &Path) -> Result<(), StoreError> {
 }
 
 impl Staged {
-    /// # Errors
-    /// Returns an error when the staging directory cannot be flushed.
-    pub fn sync(&self) -> Result<(), StoreError> {
-        sync_dir(&self.dir)
-    }
-
     /// # Errors
     /// Returns an error when the staging directory cannot be removed.
     pub(crate) fn discard(self) -> Result<(), StoreError> {

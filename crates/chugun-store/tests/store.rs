@@ -77,12 +77,6 @@ fn crash_at_any_publish_step_exposes_no_partial_object() {
     std::mem::forget(staged);
 
     let staged = store.stage(&src).unwrap();
-    staged.sync().unwrap();
-    assert!(!store.contains(&key));
-    std::mem::forget(staged);
-
-    let staged = store.stage(&src).unwrap();
-    staged.sync().unwrap();
     store.commit(&staged).unwrap();
     std::mem::forget(staged);
     assert_eq!(objects(&root).len(), 1);
