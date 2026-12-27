@@ -342,7 +342,8 @@ Windows has no variable that puts a library into one process. chugun starts rust
 - rustc stops when it loads a macro. chugun puts a breakpoint at the entry point of the macro. There, the loader has bound the imports, and no code of the macro ran. Then chugun points each import of a watched function at a stub: a breakpoint and a jump to the function. Only the macro calls through its import table, so rustc does not stop at its own calls.
 - In the library of the compiler and in `std`, only `CreateProcessW` has a stub. So chugun also sees the programs that a lint of clippy starts.
 - Each import must be watched or harmless, as on the other systems. An import by number, a late import, a function of a library that is not a part of Windows, a direct system call, or a read of the block of the process that holds the variables leaves the macro to the source check.
-- `GetProcAddress` gives a function that has no stub, so the call is an effect, like `dlsym`.
+- `GetProcAddress` gives a function that has no stub, so the call is an effect unless the function is harmless. No review of a macro covers this effect.
+- The network functions of `ws2_32.dll` are often imports by number. `connect` and `socket` get a stub also then.
 - `GetFinalPathNameByHandleW` gives the real path of an open file. It adds a `macro-real/1` read for each file that the macro opened before.
 - The programs that rustc starts, such as the linker, run without a debugger. So the rustc that a proxy such as the one of rustup starts gets no watch. Cargo starts the rustc of the toolchain itself.
 - rustc ends when chugun is killed, because it would stop at the next breakpoint for good.

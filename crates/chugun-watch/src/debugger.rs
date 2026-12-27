@@ -1,7 +1,7 @@
 //! chugun follows rustc as a debugger. The process stops at each call of a macro to a system
 //! function that reads or changes the world, and chugun notes the call before it happens.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -158,6 +158,14 @@ impl Observer for Calls<'_> {
             "FindFirstFileExW" => path()?.map(search),
             // The answer of a full path rests on nothing but the path.
             "GetFullPathNameW" if path()?.is_some_and(|p| p.is_absolute()) => return Ok(()),
+            // The function that it gives has no stub.
+            "GetProcAddress" => match call.function_name(1)? {
+                Some(name) if WINDOWS.is_harmless(&name) => return Ok(()),
+                name => name.map(|name| Access::Effect(format!("GetProcAddress of {name}"))),
+            },
+            // The standard library makes the pipes of a child process so. An empty name opens the file
+            // of a handle again.
+            "NtOpenFile" if is_pipe(&call.object_name(2)?) => return Ok(()),
             "GetFinalPathNameByHandleW" => {
                 let opened = self.opened.iter().filter(|(by, _)| *by == image);
                 let events = opened.map(|(image, path)| Event {
@@ -175,13 +183,16 @@ impl Observer for Calls<'_> {
     }
 }
 
+fn is_pipe(name: &OsStr) -> bool {
+    name.is_empty() || name.to_string_lossy().starts_with(r"\Device\NamedPipe\")
+}
+
 /// The name of an effect. The lists use the names of Unix for the calls that both have.
 fn effect(function: &str) -> &str {
     match function {
         "CreateProcessW" => "posix_spawnp",
         "GetCurrentDirectoryW" | "GetFullPathNameW" => "getcwd",
         "GetEnvironmentStringsW" => "environ",
-        "GetProcAddress" => "dlsym",
         other => other,
     }
 }

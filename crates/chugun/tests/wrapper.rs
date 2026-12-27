@@ -1655,20 +1655,29 @@ fn manifest_reading_macro_keys_on_the_manifest() {
 /// directory above, and read a file of the workspace or ask a database.
 #[test]
 fn a_reviewed_client_of_a_database_is_cached_while_it_reads_files() {
+    let echo = if cfg!(windows) {
+        format!(
+            "Command::new({:?}).args([\"/C\", \"echo.\"])",
+            env::var("ComSpec").unwrap()
+        )
+    } else {
+        "Command::new(\"echo\")".to_owned()
+    };
     let source = "extern crate proc_macro;\nuse proc_macro::TokenStream;\n#[proc_macro]\n\
          pub fn query(_: TokenStream) -> TokenStream {\n\
-         let echo = std::process::Command::new(\"echo\").output().unwrap();\n\
-         assert_eq!(echo.stdout, b\"\\n\");\n\
+         let echo = std::process::ECHO.output().unwrap();\n\
+         assert_eq!(echo.stdout.trim_ascii(), b\"\");\n\
          let dir = std::env::current_dir().unwrap();\n\
          let found = dir.ancestors().map(|d| d.join(\".env\")).find(|f| f.exists());\n\
          let text = found.map_or(String::new(), |f| std::fs::read_to_string(f).unwrap());\n\
          if text == \"online\" { let _ = std::net::TcpStream::connect(\"127.0.0.1:1\"); }\n\
          text.len().to_string().parse().unwrap() }\n\
-         #[proc_macro]\npub fn idle(_: TokenStream) -> TokenStream { \"1\".parse().unwrap() }\n";
+         #[proc_macro]\npub fn idle(_: TokenStream) -> TokenStream { \"1\".parse().unwrap() }\n"
+        .replace("ECHO", &echo);
     for lab in watched_labs() {
         let pm = lab.registry_package("pm", "1.0.0");
         fs::create_dir_all(pm.join("src")).unwrap();
-        fs::write(pm.join("src/lib.rs"), source).unwrap();
+        fs::write(pm.join("src/lib.rs"), &source).unwrap();
         let macros = lab.unit("pm").proc_macro();
         macros.source(&pm.join("src/lib.rs")).run();
         let list = lab.home().join("allow.toml");

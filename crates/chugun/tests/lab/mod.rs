@@ -272,7 +272,12 @@ impl Unit<'_> {
             .cloned()
             .unwrap_or_default();
         eprintln!("{line}");
-        for t in String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.contains("TEMPORARY")) { eprintln!("{t}"); }
+        for t in String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .filter(|l| l.contains("TEMPORARY"))
+        {
+            eprintln!("{t}");
+        }
         let mut words = line.splitn(5, ' ').skip(2);
         let event = words.next().unwrap_or("").to_owned();
         let detail = words.nth(1).unwrap_or("").to_owned();

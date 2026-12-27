@@ -225,6 +225,7 @@ const WINDOWS_WATCHED: &[&str] = &[
     "CreateSymbolicLinkW",
     "DeleteFileW",
     "FindFirstFileExW",
+    "GetAddrInfoW",
     "GetCommandLineW",
     "GetConsoleMode",
     "GetCurrentDirectoryW",
@@ -260,8 +261,12 @@ const WINDOWS_WATCHED: &[&str] = &[
     "SetFileAttributesW",
     "WSASocketW",
     "connect",
+    "getaddrinfo",
     "getenv",
     "socket",
+    // `connect` and `socket`, as the library for the linker names them.
+    "ws2_32.dll#4",
+    "ws2_32.dll#23",
 ];
 
 const WINDOWS_HARMLESS: &[&str] = &[
@@ -288,6 +293,7 @@ const WINDOWS_HARMLESS: &[&str] = &[
     "FlushFileBuffers",
     "FormatMessageW",
     "FreeEnvironmentStringsW",
+    "GetConsoleOutputCP",
     "GetCurrentProcess",
     "GetCurrentProcessId",
     "GetCurrentThread",
@@ -434,9 +440,11 @@ pub fn unknown_import(dylib: &Path) -> Option<String> {
 
 impl Functions {
     fn know(&self, name: &str) -> bool {
-        self.watched.contains(&name)
-            || self.harmless.contains(&name)
-            || self.harmless_prefixes.iter().any(|p| name.starts_with(p))
+        self.watched.contains(&name) || self.is_harmless(name)
+    }
+
+    pub(crate) fn is_harmless(&self, name: &str) -> bool {
+        self.harmless.contains(&name) || self.harmless_prefixes.iter().any(|p| name.starts_with(p))
     }
 }
 

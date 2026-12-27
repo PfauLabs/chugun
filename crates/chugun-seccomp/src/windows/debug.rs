@@ -51,7 +51,8 @@ const LONGEST: usize = 1 << 16;
 
 /// Decides what to follow, and gets the calls.
 pub trait Observer {
-    /// The functions whose calls by this library count.
+    /// The functions whose calls by this library count. An import by number has the name
+    /// `<library>#<number>`, in small letters.
     fn functions(&mut self, library: &Path) -> &'static [&'static str];
     /// Runs before the call. The process stands still.
     ///
@@ -99,13 +100,35 @@ impl Call<'_> {
         Ok(Some(OsString::from_wide(&units)))
     }
 
-    /// The text of one byte for each character that argument `n` points to.
+    /// The path in the `OBJECT_ATTRIBUTES` that argument `n` points to, which a call of the kernel
+    /// takes. It starts at an open file when it is no full path.
     ///
     /// # Errors
-    /// Returns an error when the text cannot be read.
-    pub fn text(&self, n: u64) -> io::Result<String> {
-        let bytes = self.process.until_zero::<1>(self.argument(n)?)?.concat();
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    /// Returns an error when the path cannot be read.
+    pub fn object_name(&self, n: u64) -> io::Result<OsString> {
+        let name = self.process.number(self.argument(n)? + 16)?;
+        let [low, high] = self.process.read::<2>(name)?;
+        let mut bytes = vec![0u8; usize::from(u16::from_le_bytes([low, high]))];
+        if !bytes.is_empty() {
+            self.process
+                .fill(self.process.number(name + 8)?, &mut bytes)?;
+        }
+        let units = bytes.as_chunks::<2>().0.iter();
+        let units: Vec<u16> = units.map(|unit| u16::from_le_bytes(*unit)).collect();
+        Ok(OsString::from_wide(&units))
+    }
+
+    /// The name of a function in argument `n`. `None` when it is a number.
+    ///
+    /// # Errors
+    /// Returns an error when the name cannot be read.
+    pub fn function_name(&self, n: u64) -> io::Result<Option<String>> {
+        let start = self.argument(n)?;
+        if start <= u64::from(u16::MAX) {
+            return Ok(None);
+        }
+        let bytes = self.process.until_zero::<1>(start)?.concat();
+        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
     }
 }
 
@@ -284,16 +307,19 @@ fn bind(process: Process, base: u64, functions: &[&str]) -> io::Result<u64> {
         if names == base {
             return Err(io::Error::other("imports without names"));
         }
+        let library = base + u64::from(process.word(entry + 12)?);
+        let library = process.until_zero::<1>(library)?.concat();
+        let library = String::from_utf8_lossy(&library).to_lowercase();
         for at in (0..).step_by(8) {
             let name = process.number(names + at)?;
             if name == 0 {
                 break;
             }
-            // An import by number. The check of the imports refuses a macro that has one.
-            if name >> 63 != 0 {
-                continue;
-            }
-            let text = process.until_zero::<1>(base + name + 2)?.concat();
+            let text = if name >> 63 == 0 {
+                process.until_zero::<1>(base + name + 2)?.concat()
+            } else {
+                format!("{library}#{}", name & 0xffff).into_bytes()
+            };
             let known = functions.iter().zip(stubs.as_chunks_mut::<16>().0);
             for (n, (_, stub)) in (0u64..)
                 .zip(known)
