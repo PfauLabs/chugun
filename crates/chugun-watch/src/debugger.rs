@@ -129,7 +129,7 @@ impl Observer for Calls<'_> {
         let name = library.file_name().unwrap_or_default().to_string_lossy();
         let is_driver = name.starts_with("rustc_driver-");
         self.holds_the_compiler |= is_driver;
-        if is_driver || name.starts_with("std-") {
+        if self.is_of_compiler(&file) && (is_driver || name.starts_with("std-")) {
             COMPILER
         } else if self.system.iter().any(|dir| library.starts_with(dir)) || !can_hold_macros(&file)
         {
