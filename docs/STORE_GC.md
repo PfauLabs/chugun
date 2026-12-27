@@ -112,7 +112,7 @@ The collector scans the store without a lock that a build waits for. The scan ta
 1. Take the lock of the collector. Bring back each object that a killed collection left aside.
 2. Read the records, then the leases, then the manifests. The order is important. A build that used a record before step 2 has its lease until its manifest line is there, so the collector sees one of the two. A build that uses a record later changes the time of the record file.
 3. Make the plan of the superseded, expired and evicted records.
-4. Delete each record of the plan. The collector tries the exclusive interest lock of the key. If a build has the key, the record stays. If the time of the record file is not the one of step 2, the record stays.
+4. Delete each record of the plan. The collector tries the exclusive interest lock of the key. If a build has the key, the record stays. If the time of the record file is not the one of step 2, the record stays. The clock of some file systems moves in steps of up to 16 ms. A build that uses a record in the same step as step 2, and ends before the delete, is not seen. That costs a later compile.
 5. Move each blob that no remaining record names from `objects/` and `packed/` to `aside/`. A reader looks there too, so it finds the blob at each instant. A publish does not look there, so it stores the same bytes again.
 6. Wait until each publish that runs now has ended. Such a publish can have found the blob before step 5, and its record can come later.
 7. Read the record files that are new or have another time than in step 2. Bring back each blob that one of them names. Delete the others.

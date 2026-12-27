@@ -124,6 +124,8 @@ pub fn store_root() -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, SystemTime};
+
     use std::fs;
 
     use super::Services;
@@ -159,6 +161,12 @@ mod tests {
             found.pop()?.stdout_blob.map(|blob| blob.0)
         };
         publish(first);
+        let file = services
+            .actions
+            .path(&K1(Digest::of(b"k1")), &K2(Digest::of(b"k2")));
+        // The clock of some file systems moves in steps of some milliseconds.
+        let earlier = SystemTime::now() - Duration::from_mins(1);
+        chugun_store::os::set_modified(&file, earlier).unwrap();
         let before = services.actions.scan();
         assert!(services.actions.scan_since(&before).records.is_empty());
         publish(second);
@@ -171,10 +179,6 @@ mod tests {
         publish(second);
         assert_eq!(kept(), Some(second));
 
-        let hex = Digest::of(b"k1").to_hex();
-        let (shard, name) = hex.split_at(2);
-        let file = format!("{}.json", K2(Digest::of(b"k2")));
-        let file = dir.path().join("actions").join(shard).join(name).join(file);
         fs::write(file, "torn").unwrap();
         publish(third);
         assert_eq!(kept(), Some(third));
