@@ -1801,16 +1801,13 @@ fn the_workspace_that_cargo_finds_for_a_macro_is_a_read_of_the_record() {
         let second = build("b/two");
         if second != "hit" {
             let mut dirs = vec![lab.store().join("actions")];
-            while let Some(d) = dirs.pop() {
-                for e in fs::read_dir(d).unwrap() {
-                    let e = e.unwrap().path();
-                    if e.is_dir() {
-                        dirs.push(e)
+            while let Some(dir) = dirs.pop() {
+                for entry in fs::read_dir(dir).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_dir() {
+                        dirs.push(path);
                     } else {
-                        let t = fs::read_to_string(&e).unwrap();
-                        if t.contains("\"label\":\"app\"") {
-                            eprintln!("TEMPORARY {} {t}", e.display());
-                        }
+                        eprintln!("TEMPORARY {}", fs::read_to_string(path).unwrap());
                     }
                 }
             }
