@@ -833,6 +833,7 @@ fn macro_reads(
         if m.watched.is_some() && observable(&lineage, dylib, &digest) {
             continue;
         }
+        eprintln!("TEMPORARY {:?} {:?}", chugun_watch::unknown_import(dylib), m.watched);
         let loaded = Macro {
             dylib,
             digest,
