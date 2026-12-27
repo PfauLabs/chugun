@@ -638,13 +638,9 @@ mod stamps {
         for path in &files {
             fs::write(path, path.to_str().unwrap()).unwrap();
         }
-        let known = || {
-            let kept = fs::read_dir(dir.path().join("statcache/batch"));
-            let mut files = kept.into_iter().flatten().flatten();
-            files
-                .next()
-                .map_or_else(String::new, |f| fs::read_to_string(f.path()).unwrap())
-        };
+        let batch_dir = dir.path().join("statcache/batch");
+        let batch_file = batch_dir.join(Digest::of(b"units").to_hex());
+        let known = || fs::read_to_string(&batch_file).unwrap_or_default();
         // No cache keeps the digest of a file that is younger than the racy margin. The new file is
         // asked for first, so the old one is past the margin when the new one is.
         let [old, new] = files
@@ -660,6 +656,11 @@ mod stamps {
             batches.into_iter().for_each(Batch::save);
         }
         assert!(known().contains(&old));
+
+        let wrong = Digest::of(b"not the content");
+        fs::write(&batch_file, known().replace(&old, &wrong.to_hex())).unwrap();
+        let answer = cache.batch("units").unwrap().answer(&files[0]);
+        assert_eq!(answer, Answer::Have(wrong), "the saved line answers");
     }
 
     #[test]
