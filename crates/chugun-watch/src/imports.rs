@@ -426,14 +426,7 @@ pub fn unknown_import(dylib: &Path) -> Option<String> {
         mach_o_imports(&bytes).map(|imports| (MACOS, imports))
     };
     match judged {
-        Ok((functions, imports)) => {
-            // TEMPORARY
-            let all: Vec<_> = imports
-                .into_iter()
-                .filter(|name| !functions.know(name))
-                .collect();
-            (!all.is_empty()).then(|| all.join(" "))
-        }
+        Ok((functions, imports)) => imports.into_iter().find(|name| !functions.know(name)),
         Err(why) => Some(why.to_owned()),
     }
 }

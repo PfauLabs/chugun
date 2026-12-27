@@ -1294,9 +1294,10 @@ fn a_file_below_the_manifest_directory_is_read_in_each_worktree() {
         assert_eq!(build("one").0, "miss-published");
         let (event, dep_info) = build("two");
         assert_eq!(event, "hit", "an equal file");
-        let own = lab.work().join("two/abi.json");
+        let own = lab.work().join("two").join("abi.json");
         assert!(dep_info.contains(own.to_str().unwrap()), "{dep_info}");
-        assert!(!dep_info.contains("/one/"), "{dep_info}");
+        let other = ["", "one", ""].join(std::path::MAIN_SEPARATOR_STR);
+        assert!(!dep_info.contains(&other), "{dep_info}");
         assert_eq!(build("three").0, "miss-published", "another file");
         lab.write("two/abi.json", "{  }");
         assert_ne!(build("two").0, "hit", "an edited file");
@@ -1797,7 +1798,24 @@ fn the_workspace_that_cargo_finds_for_a_macro_is_a_read_of_the_record() {
             );
         }
         assert_eq!(build("a/one"), "miss-published");
-        assert_eq!(build("b/two"), "hit", "equal manifests");
+        let second = build("b/two");
+        if second != "hit" {
+            let mut dirs = vec![lab.store().join("actions")];
+            while let Some(d) = dirs.pop() {
+                for e in fs::read_dir(d).unwrap() {
+                    let e = e.unwrap().path();
+                    if e.is_dir() {
+                        dirs.push(e)
+                    } else {
+                        let t = fs::read_to_string(&e).unwrap();
+                        if t.contains("\"label\":\"app\"") {
+                            eprintln!("TEMPORARY {} {t}", e.display());
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(second, "hit", "equal manifests");
 
         lab.write("b/two/Cargo.toml", &format!("{ROOT}# other\n"));
         assert_eq!(build("b/two"), "miss-published", "another workspace");
