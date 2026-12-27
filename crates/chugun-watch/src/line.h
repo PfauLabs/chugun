@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 static int log_fd = -1;
@@ -37,6 +38,17 @@ static void line(char kind, const char *image, const char *argument) {
 
 #define CALLER __builtin_return_address(0)
 #define EFFECT(name) report('W', CALLER, name)
+
+// The process that began the log. The standard library prepares a child with calls that would change
+// the process itself, and there the fork is an effect already. `PID` asks the system, not this library.
+static pid_t watched;
+#define EFFECT_BEFORE_FORK(name) \
+  if (PID() == watched) EFFECT(name)
+
+// These requests change only the descriptor. The standard library makes them for a pipe.
+static int is_plain_request(unsigned long request) {
+  return request == FIONBIO || request == FIOCLEX;
+}
 
 static int writes(int flags) {
   return (flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC));

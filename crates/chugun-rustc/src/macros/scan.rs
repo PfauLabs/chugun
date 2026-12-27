@@ -677,28 +677,45 @@ const DETAILS: &[&str] = &[
     "readonly",
 ];
 
+/// Names that can lead to the list of all variables on Unix.
+const VARIABLES: &[&str] = &[
+    "vars",
+    "vars_os",
+    "environ",
+    "__environ",
+    "_environ",
+    "asm",
+    "global_asm",
+    "naked_asm",
+    "include",
+];
+
 /// True unless the sources of the closure of `dylib` name no detail of a file.
 #[must_use]
 pub fn reads_details(dylib: &Digest, lineage: &Lineage) -> bool {
-    let Some(crates) = closure(dylib, lineage) else {
-        return true;
-    };
-    crates
-        .iter()
-        .flat_map(|sources| &sources.0)
-        .any(|(path, digest)| {
-            let rust = path.extension().is_some_and(|e| e == "rs");
-            rust && fs::read(path)
-                .ok()
-                .filter(|bytes| Digest::of(bytes) == *digest)
-                .and_then(|bytes| tokens(&String::from_utf8_lossy(&bytes)).ok())
-                .is_none_or(|toks| {
-                    each(&toks).any(|at| {
-                        matches!(at.token, Token::Ident(word) if DETAILS.contains(&word.as_str()))
-                            && at.follows_step()
-                    })
-                })
+    closure(dylib, lineage).is_none_or(|linked| {
+        linked.any(|at| {
+            matches!(at.token, Token::Ident(word) if DETAILS.contains(&word.as_str()))
+                && at.follows_step()
         })
+    })
+}
+
+/// True unless the sources of the closure of `dylib` name nothing that gives all variables. The
+/// standard library passes the list to a program that it starts, which is another call.
+#[must_use]
+pub fn lists_variables(dylib: &Digest, lineage: &Lineage) -> bool {
+    closure(dylib, lineage).is_none_or(|linked| linked.has_macros || linked.any(names_variables))
+}
+
+fn names_variables(at: &At<'_>) -> bool {
+    match at.token {
+        Token::Ident(word) if word == "extern" => {
+            matches!(at.after, [Token::Literal(_) | Token::Punct('{'), ..])
+        }
+        Token::Ident(word) => VARIABLES.contains(&word.as_str()),
+        _ => false,
+    }
 }
 
 /// The registry packages that `dylib` links, as `name-version`.
@@ -708,8 +725,8 @@ pub fn packages(
     lineage: &Lineage,
     cargo_home: Option<&Path>,
 ) -> Option<BTreeSet<String>> {
-    let crates = closure(dylib, lineage)?;
-    let roots = crates.iter().filter_map(|sources| sources.root());
+    let linked = closure(dylib, lineage)?;
+    let roots = linked.crates.iter().filter_map(|sources| sources.root());
     Some(
         roots
             .filter_map(|r| Package::of_root(r, cargo_home))
@@ -718,21 +735,46 @@ pub fn packages(
     )
 }
 
-/// The sources of each crate that `dylib` links. `None` when chugun did not see each compile.
-fn closure(dylib: &Digest, lineage: &Lineage) -> Option<Vec<Sources>> {
+/// What a dylib links.
+struct Closure {
+    crates: Vec<Sources>,
+    /// The expansion of another macro is code of one of the crates.
+    has_macros: bool,
+}
+
+impl Closure {
+    /// True when a token of a source passes, or when a source is not the one that rustc read.
+    fn any(&self, passes: impl Fn(&At<'_>) -> bool) -> bool {
+        let mut files = self.crates.iter().flat_map(|sources| &sources.0);
+        files.any(|(path, digest)| {
+            let rust = path.extension().is_some_and(|e| e == "rs");
+            rust && fs::read(path)
+                .ok()
+                .filter(|bytes| Digest::of(bytes) == *digest)
+                .and_then(|bytes| tokens(&String::from_utf8_lossy(&bytes)).ok())
+                .is_none_or(|toks| each(&toks).any(|at| passes(&at)))
+        })
+    }
+}
+
+/// `None` when chugun did not see each compile.
+fn closure(dylib: &Digest, lineage: &Lineage) -> Option<Closure> {
     let mut pending = vec![*dylib];
     let mut seen = BTreeSet::new();
-    let mut found = Vec::new();
+    let mut found = Closure {
+        crates: Vec::new(),
+        has_macros: false,
+    };
     while let Some(library) = pending.pop() {
         if seen.insert(library) {
-            found.push(lineage.sources(&library)?);
-            let dependencies = lineage.dependencies(&library)?;
-            pending.extend(
-                dependencies
-                    .iter()
-                    .filter(|d| !d.is_macro())
-                    .map(|d| d.digest),
-            );
+            found.crates.push(lineage.sources(&library)?);
+            for dependency in lineage.dependencies(&library)? {
+                if dependency.is_macro() {
+                    found.has_macros = true;
+                } else {
+                    pending.push(dependency.digest);
+                }
+            }
         }
     }
     Some(found)
@@ -844,12 +886,34 @@ fn check_sources(
 
 #[cfg(test)]
 mod tests {
-    use super::Findings;
+    use super::{Findings, each, names_variables, tokens};
 
     fn first_denied(src: &str) -> Option<String> {
         let mut findings = Findings::default();
         findings.scan(src, None);
         findings.verdict().err()
+    }
+
+    #[test]
+    fn the_check_finds_each_way_to_the_list_of_all_variables() {
+        let lists = |src: &str| each(&tokens(src).unwrap()).any(|at| names_variables(&at));
+        for src in [
+            "fn f() { std::env::vars(); }",
+            "use std::env::{self, vars_os as all};",
+            "unsafe extern \"C\" { static environ: *const u8; }",
+            "extern { #[link_name = \"environ\"] static E: *const u8; }",
+            "fn f() { std::arch::asm!(\"nop\"); }",
+            "include!(\"other.txt\");",
+        ] {
+            assert!(lists(src), "{src}");
+        }
+        for src in [
+            "fn f() { std::process::Command::new(\"a\").env(\"A\", \"vars\").spawn(); }",
+            "fn f() { std::env::var(\"A\"); } // vars()",
+            "extern crate proc_macro; type F = Token![extern];",
+        ] {
+            assert!(!lists(src), "{src}");
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ All notable changes to `chugun` are documented here. The format follows
 
 - On Windows, and on Linux without glibc, chugun did not cache a crate that uses a macro when the macro was built with a version of `proc-macro2`, `quote`, `syn` or `unicode-ident` that this chugun did not know. This was the case for most macros after each release of these libraries. The version does not count any more.
 - On Linux without glibc, and on Windows without a watch, chugun now also caches crates that use macros such as the ones of `clap`, `strum`, `prost`, `schemars`, `darling`, `utoipa` and `derive_more`.
+- chugun now caches crates that use a macro which can start a program but does not, such as the macros of salsa. They start `rustfmt` only when `SALSA_DEBUG_MACRO` is set. On Linux this needs a macro whose sources never ask for all variables.
 
 ## [0.4.3] - 2026-12-26
 
