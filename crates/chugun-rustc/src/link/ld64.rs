@@ -1,10 +1,11 @@
 //! The linker of macOS, which writes the files that it opened and the paths that it did not find
 //! to `-dependency_info`.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{Finder, library_name, run_text, static_library, strip_identity, unbounded};
+use super::{Finder, library_name, static_library, strip_identity, unbounded};
 use crate::args::{LinkDir, Opt, Unit};
 use crate::policy::RustcPolicy;
 use crate::toolchain::Toolchain;
@@ -22,22 +23,22 @@ pub(super) fn identify(
     unit.opts.iter().try_for_each(check_option)?;
     let driver = find.driver(h, unit)?;
     let ld = driver
-        .text(&["-print-prog-name=ld"])
+        .text(find, &["-print-prog-name=ld"])
         .and_then(|p| find.program(p.as_ref()))
         .ok_or_else(|| unbounded("the linker does not name its ld"))?;
     find.digest(h, "ld", &ld)?;
-    if !reports_inputs(&ld) {
+    if !reports_inputs(&ld, find) {
         return Err(unbounded("the linker cannot report its input files"));
     }
     if let Some(clang) = driver
-        .text(&["-print-prog-name=clang"])
+        .text(find, &["-print-prog-name=clang"])
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_file())
     {
         find.digest(h, "clang", &clang)?;
     }
     strip_identity(h, unit, toolchain, find)?;
-    let sdk = sdk_root()?;
+    let sdk = sdk_root(find)?;
     sdk_identity(h, &sdk, find)?;
     named_libraries(h, unit, &sdk, find)
 }
@@ -78,14 +79,15 @@ fn check_link_arg(arg: &str) -> Result<(), RustcPolicy> {
     }
 }
 
-fn sdk_root() -> Result<PathBuf, RustcPolicy> {
+fn sdk_root(find: &Finder<'_>) -> Result<PathBuf, RustcPolicy> {
     let from_env = std::env::var_os("SDKROOT")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_dir());
     if let Some(sdk) = from_env {
         return Ok(sdk);
     }
-    run_text(Path::new("xcrun"), &["--show-sdk-path", "--sdk", "macosx"])
+    find.program(OsStr::new("xcrun"))
+        .and_then(|xcrun| find.ask(&xcrun, &["--show-sdk-path", "--sdk", "macosx"]))
         .map(|p| PathBuf::from(p.trim()))
         .filter(|p| p.is_dir())
         .ok_or_else(|| unbounded("the SDK is not found"))
@@ -154,9 +156,11 @@ fn framework_file(sdk: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// ld64 prints its banner on standard error. Only it writes `-dependency_info`.
-fn reports_inputs(ld: &Path) -> bool {
-    Command::new(ld)
-        .arg("-v")
-        .output()
-        .is_ok_and(|o| o.stderr.starts_with(b"@(#)PROGRAM:ld"))
+fn reports_inputs(ld: &Path, find: &Finder<'_>) -> bool {
+    let banner = || {
+        let out = Command::new(ld).arg("-v").output().ok()?;
+        String::from_utf8(out.stderr).ok()
+    };
+    let banner = find.answers.keep(ld, &["-v"], banner);
+    banner.is_some_and(|text| text.starts_with("@(#)PROGRAM:ld"))
 }

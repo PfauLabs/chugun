@@ -479,7 +479,10 @@ mod delivery {
 mod stamps {
     use std::fs;
 
-    use crate::snapshot::Stamp;
+    use proptest::prelude::*;
+
+    use crate::digest::Digest;
+    use crate::snapshot::{Answer, Batch, DigestCache, Fingerprint, Nanos, Stamp};
 
     // The stamp time is moved forward to reach the trusted case. A file system with a coarse
     // clock, such as ext4, can then give a write the same ctime as the stamp. In real use the
@@ -583,8 +586,8 @@ mod stamps {
                     format!("{fingerprint}\t{recorded}\t{wrong}\t{}\n", path.display()),
                 )
                 .unwrap();
-                let (kept, _) = cache.batch("unit").unwrap().answer_with_fingerprint(&path);
-                prop_assert_eq!(kept, Answer::Have(wrong));
+                let answer = || cache.batch("unit").unwrap().answer(&path);
+                prop_assert_eq!(answer(), Answer::Have(wrong));
 
                 let mut changed = bytes.clone();
                 let i = flip.index(changed.len());
@@ -593,10 +596,71 @@ mod stamps {
                 if restore_mtime {
                     File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
                 }
-                let (read_again, _) = cache.batch("unit").unwrap().answer_with_fingerprint(&path);
-                prop_assert_eq!(read_again, Answer::Have(Digest::of(&changed)));
+                prop_assert_eq!(answer(), Answer::Have(Digest::of(&changed)));
             }
         }
+    }
+
+    proptest! {
+        /// Many processes append to a batch file, and one of them can die in a write. The
+        /// line that it cut never gives a file the digest of another one.
+        #[test]
+        fn a_cut_line_of_a_batch_gives_no_wrong_digest(
+            cut in any::<prop::sample::Index>(),
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = DigestCache::new(dir.path().join("statcache"));
+            let batch_file = dir.path().join("statcache/batch").join(Digest::of(b"units").to_hex());
+            fs::create_dir_all(batch_file.parent().unwrap()).unwrap();
+            let files = ["first", "second"].map(|name| dir.path().join(name));
+            let recorded = Nanos::now().0 + 3_000_000_000;
+            let [first, second] = files.each_ref().map(|path| {
+                let text = path.to_str().unwrap();
+                fs::write(path, text).unwrap();
+                let fingerprint = Fingerprint::of(path).unwrap().to_text();
+                format!("{fingerprint}\t{recorded}\t{}\t{text}\n", Digest::of(text.as_bytes()))
+            });
+            fs::write(&batch_file, [&first[..cut.index(first.len())], &second].concat()).unwrap();
+            let mut batch = cache.batch("units").unwrap();
+            for path in &files {
+                let content = Digest::of(path.to_str().unwrap().as_bytes());
+                prop_assert_eq!(batch.answer(path), Answer::Have(content));
+            }
+        }
+    }
+
+    /// The calls of one build append to one file and see the entries of each other.
+    #[test]
+    fn a_batch_keeps_the_entries_of_each_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DigestCache::new(dir.path().join("statcache"));
+        let files = ["old", "new"].map(|name| dir.path().join(name));
+        for path in &files {
+            fs::write(path, path.to_str().unwrap()).unwrap();
+        }
+        let batch_dir = dir.path().join("statcache/batch");
+        let batch_file = batch_dir.join(Digest::of(b"units").to_hex());
+        let known = || fs::read_to_string(&batch_file).unwrap_or_default();
+        // No cache keeps the digest of a file that is younger than the racy margin. The new file is
+        // asked for first, so the old one is past the margin when the new one is.
+        let [old, new] = files
+            .each_ref()
+            .map(|p| Digest::of(p.to_str().unwrap().as_bytes()).to_hex());
+        while !known().contains(&new) {
+            let [old, new] = files.each_ref().map(|path| (path, cache.batch("units")));
+            let batches = [new, old].map(|(path, batch)| {
+                let mut batch = batch.unwrap();
+                batch.answer(path);
+                batch
+            });
+            batches.into_iter().for_each(Batch::save);
+        }
+        assert!(known().contains(&old));
+
+        let wrong = Digest::of(b"not the content");
+        fs::write(&batch_file, known().replace(&old, &wrong.to_hex())).unwrap();
+        let answer = cache.batch("units").unwrap().answer(&files[0]);
+        assert_eq!(answer, Answer::Have(wrong), "the saved line answers");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::key::{
     ClosureProof, DriverKey, DriverKind, EnvInput, ExternInput, KeyInput, LinkDirInput, LinkKey,
     SearchFile, TargetSpec,
 };
-use crate::lineage::{self, Dependency, is_archive, is_dylib};
+use crate::lineage::{self, Dependency, Libraries, Listed, is_archive, is_dylib};
 use crate::link::LinkInput;
 use crate::loader;
 use crate::path_mode::{CwdRemap, PathMode};
@@ -84,9 +84,13 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
     stamps.take(&root_path);
     let root_source = hash_file(&root_path).context("root source")?;
     let mut known_files = vec![(root_path, root_source)];
-    let externs = externs(g, &mut known_files, &mut stamps)?;
+    let out_dir = absolute(g.cwd, &g.unit.out_dir);
+    let target = session::target_root(&out_dir).unwrap_or_else(|| out_dir.clone());
+    let mut libraries = Libraries::open(g.services, &target)?;
+    let externs = externs(g, &mut libraries, &mut known_files, &mut stamps)?;
+    let listed = list_dirs(g);
     let closure = match g.toolchain.channel {
-        Channel::Stable => lineage::closure(g.unit, g.cwd, g.services),
+        Channel::Stable => lineage::closure(g.unit, &listed, &mut libraries),
         Channel::Unstable => None,
     };
     let proof = match g.toolchain.channel {
@@ -94,8 +98,14 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
         Channel::Stable if closure.is_some() => ClosureProof::Lineage,
         Channel::Stable => ClosureProof::Argv,
     };
-    let (search_files, mut dylibs) =
-        search_files(g, closure.as_ref(), &mut known_files, &mut stamps)?;
+    let (search_files, mut dylibs) = search_files(
+        g,
+        (&listed, closure.as_ref()),
+        &mut libraries,
+        &mut known_files,
+        &mut stamps,
+    )?;
+    libraries.save();
     dylibs.extend(
         g.unit
             .externs
@@ -139,10 +149,7 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
         driver: g.driver,
         link: g.link.map(|link| LinkKey {
             identity: link.identity,
-            out_dir: g
-                .roots
-                .tokenize_path(&absolute(g.cwd, &g.unit.out_dir))
-                .to_string(),
+            out_dir: g.roots.tokenize_path(&out_dir).to_string(),
         }),
     };
     Ok(Gathered {
@@ -193,6 +200,7 @@ fn target_spec(g: &Gather<'_>) -> Result<TargetSpec> {
 
 fn externs(
     g: &Gather<'_>,
+    libraries: &mut Libraries<'_>,
     known: &mut Vec<(PathBuf, Digest)>,
     stamps: &mut Stamps,
 ) -> Result<Vec<ExternInput>> {
@@ -204,7 +212,7 @@ fn externs(
                 Some(path) => {
                     let path = absolute(g.cwd, path);
                     stamps.take(&path);
-                    let d = g.services.digests.answer(&path).have(&path)?;
+                    let d = libraries.answer(&path).have(&path)?;
                     known.push((path, d));
                     Some(d)
                 }
@@ -223,6 +231,20 @@ fn externs(
         .collect()
 }
 
+/// The search directories whose files can be key inputs. A directory that cannot be read has none.
+fn list_dirs<'a>(g: &Gather<'a>) -> Vec<Listed<'a>> {
+    let dirs = g.unit.link_dirs.iter().filter(|d| {
+        d.is_native_dir() || (d.is_rust_search_dir() && g.toolchain.channel == Channel::Stable)
+    });
+    dirs.filter_map(|dir| {
+        let listing = fs::read_dir(absolute(g.cwd, &dir.path)).ok()?;
+        let mut files: Vec<PathBuf> = listing.flatten().map(|e| e.path()).collect();
+        files.sort();
+        Some(Listed { dir, files })
+    })
+    .collect()
+}
+
 /// On stable, a library file in a Rust search directory that rustc can load is a key input.
 /// `closure` names the stems of these files. Without it, each file there is one. With the
 /// dep-info proof, only the files that rustc loaded
@@ -235,20 +257,14 @@ fn externs(
 /// there the rlib stays.
 fn search_files(
     g: &Gather<'_>,
-    closure: Option<&BTreeSet<String>>,
+    (listed, closure): (&[Listed<'_>], Option<&BTreeSet<String>>),
+    libraries: &mut Libraries<'_>,
     known: &mut Vec<(PathBuf, Digest)>,
     stamps: &mut Stamps,
 ) -> Result<(Vec<SearchFile>, BTreeSet<PathBuf>)> {
     let mut found = Vec::new();
     let mut dylibs = BTreeSet::new();
-    for dir in g.unit.link_dirs.iter().filter(|d| {
-        d.is_native_dir() || (d.is_rust_search_dir() && g.toolchain.channel == Channel::Stable)
-    }) {
-        let Ok(listing) = fs::read_dir(absolute(g.cwd, &dir.path)) else {
-            continue;
-        };
-        let mut files: Vec<PathBuf> = listing.flatten().map(|e| e.path()).collect();
-        files.sort();
+    for Listed { dir, files } in listed {
         let metas: BTreeSet<OsString> = files
             .iter()
             .filter(|p| p.extension() == Some(OsStr::new("rmeta")))
@@ -260,21 +276,21 @@ fn search_files(
                 && ext == "rlib"
                 && file.file_stem().is_some_and(|s| metas.contains(s));
             let wanted = if dir.is_native_dir() {
-                is_archive(&file) || (g.link.is_some() && matches!(ext, "dylib" | "tbd" | "so"))
+                is_archive(file) || (g.link.is_some() && matches!(ext, "dylib" | "tbd" | "so"))
             } else {
-                lineage::is_library(&file)
-                    && closure.is_none_or(|c| lineage::stem(&file).is_some_and(|s| c.contains(&s)))
+                lineage::is_library(file)
+                    && closure.is_none_or(|c| lineage::stem(file).is_some_and(|s| c.contains(&s)))
             };
             if !wanted || shadowed || !file.is_file() {
                 continue;
             }
-            if is_dylib(&file) {
+            if is_dylib(file) {
                 dylibs.insert(file.clone());
             }
-            stamps.take(&file);
-            let digest: Digest = g.services.digests.answer(&file).have(&file)?;
-            let key_digest = if is_archive(&file) {
-                g.services.archive_digests.answer(&file).have(&file)?
+            stamps.take(file);
+            let digest: Digest = libraries.answer(file).have(file)?;
+            let key_digest = if is_archive(file) {
+                g.services.archive_digests.answer(file).have(file)?
             } else {
                 digest
             };
@@ -282,7 +298,7 @@ fn search_files(
                 name: file.file_name().unwrap_or_default().to_owned(),
                 digest: key_digest,
             });
-            known.push((file, digest));
+            known.push((file.clone(), digest));
         }
     }
     Ok((found, dylibs))

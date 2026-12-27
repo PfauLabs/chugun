@@ -149,7 +149,7 @@ On Windows it works with the MSVC toolchain.
 
 The cache is local. To share builds between machines or with CI, use sccache.
 
-Build scripts run again in every worktree, together with any C code they compile. A crate that puts `env!("CARGO_MANIFEST_DIR")` into its output is compiled again as well, since the path is different each time. Snapshot tests with insta do that, which is why uv gains less than helix.
+Build scripts run again in every worktree, together with any C code they compile. A crate that puts `env!("CARGO_MANIFEST_DIR")` into its output is compiled again as well, since the path is different each time. Snapshot tests with insta do that. uv has both, a long C build of jemalloc and many insta tests, so it gains less than helix.
 
 Builds with LTO or `target-cpu=native` are not cached.
 

@@ -6,6 +6,10 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The first build with chugun loses less time. chugun reads what it knows about the libraries of a target directory from one file instead of thousands, one process hashes a large file of the toolchain while the others wait, and on macOS the tools of Xcode are asked once instead of on every link.
+
 ## [0.4.4] - 2026-12-27
 
 ### Added

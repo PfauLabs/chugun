@@ -40,7 +40,7 @@ use crate::path_mode::{CwdRemap, PathMode};
 use crate::policy::RustcPolicy;
 use crate::publish::{self, Miss, Published, Unpublished};
 use crate::sandbox;
-use crate::session::{self, Session};
+use crate::session::{self, Session, target_root};
 use crate::spool::{self, Outcome as SpoolOutcome};
 use crate::toolchain::{Channel, Toolchain};
 use crate::workspace;
@@ -578,7 +578,7 @@ fn link_input(
         toolchain,
         cwd,
         target_root(out_dir).is_some(),
-        &services.digests,
+        services,
     )
     .map(Some)
     .map_err(Fallback::from)
@@ -711,14 +711,6 @@ fn build_roots(
         PathMode::Remapped => roots.relative_only(name(session::CWD)),
         PathMode::Pinned => roots,
     }
-}
-
-fn target_root(out_dir: &Path) -> Option<PathBuf> {
-    out_dir
-        .ancestors()
-        .find(|a| a.file_name().is_some_and(|n| n == "build" || n == "deps"))
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
 }
 
 /// With `--target`, Cargo puts the units of the target below `<triple>/<profile>`, and proc macros

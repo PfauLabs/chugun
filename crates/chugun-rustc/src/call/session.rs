@@ -78,3 +78,13 @@ impl Session<'_> {
         ))
     }
 }
+
+/// The directory that holds the units of one profile: the parent of `build` or `deps`.
+#[must_use]
+pub fn target_root(out_dir: &Path) -> Option<PathBuf> {
+    out_dir
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "build" || n == "deps"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+}

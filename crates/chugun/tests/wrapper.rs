@@ -1496,6 +1496,20 @@ fn a_file_that_rustc_cannot_load_stays_out_of_the_key_on_stable() {
         "an unrelated file"
     );
 
+    let lineage = fs::read_dir(lab.store().join("lineage")).unwrap();
+    let mut entries = lineage.map(|entry| entry.unwrap().path());
+    let stems = entries.find(|p| p.extension().is_some_and(|e| e == "stems"));
+    let stems = fs::File::options()
+        .write(true)
+        .open(stems.unwrap())
+        .unwrap();
+    stems.set_len(stems.metadata().unwrap().len() - 9).unwrap();
+    assert_eq!(
+        unit("app", &["mid"]).run().event,
+        "hit",
+        "a crash cut the last line of the kept names"
+    );
+
     lab.write("base/src/lib.rs", "pub fn one() -> u32 { 2 }\n");
     unit("base", &[]).run();
     let after = unit("app", &["mid"]).run();

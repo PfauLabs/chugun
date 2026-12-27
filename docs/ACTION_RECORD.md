@@ -76,6 +76,7 @@ A failed run is never stored, so a record has no exit status.
 <store>/targets/                         target directory manifests, the roots of store collection
 <store>/coord/gc.lock                      store lock
 <store>/statcache/                         stat fingerprint to digest cache
+<store>/answers/                           what the tools of Xcode answered
 <store>/probe/                             rustc probe results
 <store>/hmac.key                           key for environment digests
 <store>/chugun.log                           decision log

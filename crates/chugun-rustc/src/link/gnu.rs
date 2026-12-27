@@ -61,13 +61,8 @@ pub(super) fn identify(
     super::check_unset(UNBOUNDED_ENV)?;
     super::check_options(unit, check_option)?;
     let driver = find.driver(h, unit)?;
-    // clang names the configuration files that it read.
-    for file in driver
-        .version
-        .lines()
-        .filter_map(|l| l.strip_prefix("Configuration file: "))
-    {
-        find.digest(h, "configuration", Path::new(file))?;
+    for file in driver.configuration() {
+        find.digest(h, "configuration", file)?;
     }
     for part in ["collect2", "liblto_plugin.so", "specs"] {
         let question = if part == "collect2" {
@@ -75,13 +70,17 @@ pub(super) fn identify(
         } else {
             "-print-file-name="
         };
-        let answer = driver.text(&[&format!("{question}{part}")]);
+        let answer = driver.text(find, &[&format!("{question}{part}")]);
         // The driver repeats a name that it does not find.
         if let Some(file) = answer.map(PathBuf::from).filter(|p| p.is_absolute()) {
             find.digest(h, part, &file)?;
         }
     }
-    let mut dirs = search_dirs(&driver.text(&["-print-search-dirs"]).unwrap_or_default());
+    let mut dirs = search_dirs(
+        &driver
+            .text(find, &["-print-search-dirs"])
+            .unwrap_or_default(),
+    );
     for linker in linkers(unit, toolchain, &driver, find)? {
         find.digest(h, "ld", &linker)?;
         own_libraries(h, &linker, find)?;
@@ -118,7 +117,7 @@ fn linkers(
         Some(name) => format!("ld.{name}"),
         None => "ld".to_owned(),
     };
-    let path = driver.text(&[&format!("-print-prog-name={program}")]);
+    let path = driver.text(find, &[&format!("-print-prog-name={program}")]);
     let linker = path
         .and_then(|p| find.program(OsStr::new(&p)))
         .ok_or_else(|| unbounded(format!("the linker {program} is not found")))?;
