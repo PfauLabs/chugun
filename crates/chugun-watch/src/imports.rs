@@ -31,7 +31,7 @@ pub(crate) const LINUX: Functions = Functions {
 pub(crate) const WINDOWS: Functions = Functions {
     watched: WINDOWS_WATCHED,
     harmless: WINDOWS_HARMLESS,
-    harmless_prefixes: &["Rtl", "__CxxFrameHandler", "__std_"],
+    harmless_prefixes: &["__CxxFrameHandler", "__std_"],
 };
 
 /// The names in `macos.c`. Keep the two lists equal.
@@ -336,6 +336,13 @@ const WINDOWS_HARMLESS: &[&str] = &[
     "ReleaseMutex",
     "ReleaseSRWLockExclusive",
     "ReleaseSRWLockShared",
+    "RtlCaptureContext",
+    "RtlLookupFunctionEntry",
+    "RtlNtStatusToDosError",
+    "RtlPcToFileHeader",
+    "RtlUnwind",
+    "RtlUnwindEx",
+    "RtlVirtualUnwind",
     "SetFileInformationByHandle",
     "SetFilePointerEx",
     "SetFileTime",

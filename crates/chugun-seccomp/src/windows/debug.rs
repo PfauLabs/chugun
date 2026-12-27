@@ -2,8 +2,9 @@
 //! interface of Windows for debuggers. The child must start with the flag [`FOLLOW`].
 //!
 //! The process stops when it loads a library, before the library is bound to its imports. A
-//! breakpoint at the entry point of the library stops it again after that and before any code of the
-//! library runs. Then each import of a chosen function gets the address of a stub instead: a
+//! breakpoint at the entry point of the library stops it again after that and before the code of the
+//! library runs. Only callbacks for the local values of a thread run earlier. The one of the
+//! standard library does nothing there. Then each import of a chosen function gets the address of a stub instead: a
 //! breakpoint and a jump to the function. Only that library calls through its import table, so the
 //! calls of the program itself never stop.
 
@@ -17,14 +18,15 @@ use std::process::Child;
 use std::{mem, ptr};
 
 use windows_sys::Win32::Foundation::{
-    DBG_CONTINUE, DBG_EXCEPTION_NOT_HANDLED, EXCEPTION_BREAKPOINT, NTSTATUS,
+    DBG_CONTINUE, DBG_EXCEPTION_NOT_HANDLED, EXCEPTION_BREAKPOINT, EXCEPTION_INVALID_HANDLE,
+    NTSTATUS,
 };
 use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
 use windows_sys::Win32::System::Diagnostics::Debug::{
     CONTEXT, CONTEXT_CONTROL_AMD64, CONTEXT_INTEGER_AMD64, CREATE_PROCESS_DEBUG_EVENT,
-    ContinueDebugEvent, DEBUG_EVENT, EXCEPTION_DEBUG_EVENT, EXIT_PROCESS_DEBUG_EVENT,
-    FlushInstructionCache, GetThreadContext, LOAD_DLL_DEBUG_EVENT, ReadProcessMemory,
-    SetThreadContext, WaitForDebugEventEx, WriteProcessMemory,
+    ContinueDebugEvent, DEBUG_EVENT, DebugActiveProcessStop, EXCEPTION_DEBUG_EVENT,
+    EXIT_PROCESS_DEBUG_EVENT, FlushInstructionCache, GetThreadContext, LOAD_DLL_DEBUG_EVENT,
+    ReadProcessMemory, SetThreadContext, WaitForDebugEventEx, WriteProcessMemory,
 };
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE,
@@ -137,6 +139,15 @@ impl Call<'_> {
 /// # Errors
 /// Returns an error when the child cannot be followed. The child is then ended.
 pub fn follow(child: &Child, observer: &mut dyn Observer) -> io::Result<()> {
+    attend(child, observer).inspect_err(|_| {
+        Process(child.as_raw_handle()).end();
+        // The process can end only when no debugger holds it. Best effort: mostly it ended already.
+        // SAFETY: the call takes a number only.
+        let _ = unsafe { DebugActiveProcessStop(child.id()) };
+    })
+}
+
+fn attend(child: &Child, observer: &mut dyn Observer) -> io::Result<()> {
     let mut session = Session {
         process: Process(child.as_raw_handle()),
         observer,
@@ -226,10 +237,14 @@ impl Session<'_> {
             EXCEPTION_DEBUG_EVENT => {
                 // SAFETY: as above.
                 let record = unsafe { event.u.Exception.ExceptionRecord };
-                if record.ExceptionCode != EXCEPTION_BREAKPOINT {
-                    return Ok(DBG_EXCEPTION_NOT_HANDLED);
+                match record.ExceptionCode {
+                    EXCEPTION_BREAKPOINT => {
+                        self.stop(event.dwThreadId, record.ExceptionAddress as u64)
+                    }
+                    // Windows raises this one for a bad handle only when a debugger is there.
+                    EXCEPTION_INVALID_HANDLE => Ok(DBG_CONTINUE),
+                    _ => Ok(DBG_EXCEPTION_NOT_HANDLED),
                 }
-                self.stop(event.dwThreadId, record.ExceptionAddress as u64)
             }
             _ => Ok(DBG_CONTINUE),
         }

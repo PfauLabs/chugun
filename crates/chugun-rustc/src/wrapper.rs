@@ -942,7 +942,7 @@ fn run_watched(
     };
     watch.clear().context("empty the log of the watch")?;
     let run = tool(&[&watch.env(), env].concat(), watch.attendant())?;
-    if run.code != Some(0) && watch.events().is_none() {
+    if run.code != Some(0) && watch.may_have_failed(run.code) {
         return tool(env, None);
     }
     Ok(run)

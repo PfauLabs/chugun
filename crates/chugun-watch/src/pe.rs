@@ -71,6 +71,21 @@ pub fn can_hold_macros(file: &Path) -> bool {
     answer.unwrap_or(true)
 }
 
+/// True when each library that a library of Windows needs is a part of Windows, so that nothing
+/// calls the system for it out of sight. True also for a file of another system.
+#[must_use]
+pub fn stands_alone(file: &Path) -> bool {
+    let answer = |bytes: &[u8]| {
+        let Some(pe) = Pe::of(bytes) else {
+            return Some(true);
+        };
+        let needed = pe.libraries()?;
+        let is_base = needed.iter().all(|library| is_base_library(&library.name));
+        Some(is_base && pe.table(LATE_IMPORTS)? == 0)
+    };
+    fs::read(file).ok().and_then(|bytes| answer(&bytes)) == Some(true)
+}
+
 /// A function that a library takes from another one.
 pub(crate) struct Function {
     pub library: String,

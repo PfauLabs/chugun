@@ -1096,14 +1096,24 @@ fn what_a_macro_reads_is_a_read_of_the_record() {
         assert_eq!(run_reader(&lab, &[("ANSWER", "bb")]), moved, "a variable");
         assert_eq!(run_reader(&lab, &[]), moved, "an unset variable");
 
-        for (body, what) in [(&read, "a file"), (&list, "a listing"), (&probe, "a probe")] {
+        let entries = format!("std::fs::read_dir({dir:?}).unwrap().map(|e| e.unwrap().metadata()");
+        let sizes = format!("{entries}.unwrap().len() as usize).sum()");
+        let times = format!("{entries}.unwrap().modified().map_or(0, |_| 1)).sum()");
+        for (body, what) in [
+            (&read, "a file"),
+            (&list, "a listing"),
+            (&probe, "a probe"),
+            (&sizes, "a size in a listing"),
+            (&times, "a time in a listing"),
+        ] {
             lab.write("world/data.txt", "one");
             lab.write("pm/src/lib.rs", &reading_macro(body));
             lab.unit("pm").proc_macro().run();
             assert_eq!(run_reader(&lab, &[]), published, "{what}");
             assert_eq!(run_reader(&lab, &[]), hit, "{what}");
             match what {
-                "a file" => lab.write("world/data.txt", "three"),
+                "a file" | "a size in a listing" => lab.write("world/data.txt", "three"),
+                "a time in a listing" => lab.write("world/data.txt", "one"),
                 "a listing" => lab.write("world/more.txt", ""),
                 _ => lab.remove("world/data.txt"),
             }

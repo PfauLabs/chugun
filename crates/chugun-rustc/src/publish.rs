@@ -39,7 +39,7 @@ use chugun_action::snapshot::{
 };
 use chugun_action::swap;
 use chugun_store::os;
-use chugun_watch::{Access, Event};
+use chugun_watch::{Access, Event, pe};
 
 pub struct Miss<'a> {
     pub allowlist: &'a Allowlist,
@@ -839,7 +839,8 @@ fn macro_reads(
             cwd: s.cwd,
             lineage: &lineage,
         };
-        if m.watched.is_some() && m.allowlist.covered_effects(&loaded).is_some() {
+        let is_reviewed = m.allowlist.covered_effects(&loaded).is_some();
+        if m.watched.is_some() && is_reviewed && pe::stands_alone(dylib) {
             continue;
         }
         match m.allowlist.attest(&loaded) {

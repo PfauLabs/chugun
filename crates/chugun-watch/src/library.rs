@@ -96,6 +96,12 @@ impl Watch {
         None
     }
 
+    /// True when the watch can be the reason why rustc failed: the loader refused the library.
+    #[must_use]
+    pub fn may_have_failed(&self, _code: Option<i32>) -> bool {
+        self.events().is_none()
+    }
+
     /// Empties the log before a run.
     ///
     /// # Errors

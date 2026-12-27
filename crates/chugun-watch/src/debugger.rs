@@ -13,7 +13,7 @@ use chugun_seccomp::windows::debug::{Call, FOLLOW, Observer, follow};
 use chugun_store::os;
 
 use crate::imports::WINDOWS;
-use crate::pe::can_hold_macros;
+use crate::pe::{can_hold_macros, is_base_library};
 use crate::{Access, Event};
 
 /// What the compiler itself calls to start a program. A lint of clippy reads what one answers.
@@ -22,25 +22,30 @@ const HOST: &str = "x86_64-pc-windows-msvc";
 
 /// The observation of one rustc process.
 pub struct Watch {
-    /// Directories of libraries that are no macros.
-    system: Vec<PathBuf>,
-    seen: Mutex<Option<Vec<Event>>>,
+    toolchain: PathBuf,
+    seen: Mutex<Seen>,
+}
+
+enum Seen {
+    /// No rustc ran, or a proxy ran it.
+    Nothing,
+    Calls(Vec<Event>),
+    /// chugun could not follow rustc and ended it.
+    Broken,
 }
 
 impl Watch {
     /// `None` when chugun cannot follow the rustc of `host`.
     ///
     /// # Errors
-    /// Returns an error when the directory of the toolchain or of Windows cannot be found.
+    /// Returns an error when the directory of the toolchain cannot be found.
     pub fn prepare(_store: &Path, sysroot: &Path, host: &str) -> io::Result<Option<Self>> {
-        let Some(windows) = std::env::var_os("SystemRoot").filter(|_| host == HOST) else {
+        if host != HOST {
             return Ok(None);
-        };
-        let system = [sysroot, Path::new(&windows)];
-        let system = system.map(|dir| Ok(folded(&os::canonical(dir)?)));
+        }
         Ok(Some(Self {
-            system: system.into_iter().collect::<io::Result<_>>()?,
-            seen: Mutex::new(None),
+            toolchain: folded(&os::canonical(sysroot)?),
+            seen: Mutex::new(Seen::Nothing),
         }))
     }
 
@@ -61,21 +66,29 @@ impl Watch {
     /// # Errors
     /// Never.
     pub fn clear(&self) -> io::Result<()> {
-        self.keep(None);
+        self.keep(Seen::Nothing);
         Ok(())
     }
 
     /// The calls of all macros, each one once. `None` when chugun did not follow a rustc to its end.
     #[must_use]
     pub fn events(&self) -> Option<Vec<Event>> {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        match &*self.seen.lock().unwrap_or_else(PoisonError::into_inner) {
+            Seen::Calls(events) => Some(events.clone()),
+            Seen::Nothing | Seen::Broken => None,
+        }
     }
 
-    fn keep(&self, events: Option<Vec<Event>>) {
-        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = events;
+    /// True when the watch can be the reason why rustc failed: chugun ended it, or it crashed. Windows
+    /// gives a crash as an exit code with the highest bits set.
+    #[must_use]
+    pub fn may_have_failed(&self, code: Option<i32>) -> bool {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        matches!(*seen, Seen::Broken) || code.is_none_or(|code| code < 0)
+    }
+
+    fn keep(&self, seen: Seen) {
+        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = seen;
     }
 }
 
@@ -86,16 +99,21 @@ impl Attend for Watch {
 
     fn follow(&self, child: &mut Child) -> io::Result<()> {
         let mut calls = Calls {
-            system: &self.system,
+            toolchain: &self.toolchain,
             holds_the_compiler: false,
             opened: Vec::new(),
             events: Vec::new(),
         };
-        follow(child, &mut calls).or_else(|_| child.kill())?;
-        let mut events = calls.events;
-        events.sort();
-        events.dedup();
-        self.keep(calls.holds_the_compiler.then_some(events));
+        self.keep(match follow(child, &mut calls) {
+            Err(_) => Seen::Broken,
+            Ok(()) if !calls.holds_the_compiler => Seen::Nothing,
+            Ok(()) => {
+                let mut events = calls.events;
+                events.sort();
+                events.dedup();
+                Seen::Calls(events)
+            }
+        });
         Ok(())
     }
 }
@@ -106,19 +124,17 @@ fn folded(path: &Path) -> PathBuf {
 }
 
 struct Calls<'a> {
-    /// The toolchain comes first.
-    system: &'a [PathBuf],
+    toolchain: &'a Path,
     /// A proxy such as the one of rustup starts rustc as a child, which nobody follows.
     holds_the_compiler: bool,
-    /// The library and the path of each file that a macro opened.
+    /// The library and the path of each file that a macro opened since it last asked for a real path.
     opened: Vec<(PathBuf, PathBuf)>,
     events: Vec<Event>,
 }
 
 impl Calls<'_> {
     fn is_of_compiler(&self, library: &Path) -> bool {
-        let toolchain = self.system.first();
-        toolchain.is_some_and(|dir| folded(library).starts_with(dir))
+        folded(library).starts_with(self.toolchain)
     }
 }
 
@@ -129,10 +145,12 @@ impl Observer for Calls<'_> {
         let name = library.file_name().unwrap_or_default().to_string_lossy();
         let is_driver = name.starts_with("rustc_driver-");
         self.holds_the_compiler |= is_driver;
-        if self.is_of_compiler(&file) && (is_driver || name.starts_with("std-")) {
-            COMPILER
-        } else if self.system.iter().any(|dir| library.starts_with(dir)) || !can_hold_macros(&file)
-        {
+        if self.is_of_compiler(&file) {
+            let starts_programs = is_driver || name.starts_with("std-");
+            return if starts_programs { COMPILER } else { &[] };
+        }
+        // The place of a file says nothing: a service can build below the directory of Windows.
+        if is_base_library(&name) || !can_hold_macros(&file) {
             &[]
         } else {
             WINDOWS.watched
@@ -167,12 +185,11 @@ impl Observer for Calls<'_> {
             // of a handle again.
             "NtOpenFile" if is_pipe(&call.object_name(2)?) => return Ok(()),
             "GetFinalPathNameByHandleW" => {
-                let opened = self.opened.iter().filter(|(by, _)| *by == image);
-                let events = opened.map(|(image, path)| Event {
-                    image: image.clone(),
-                    access: Access::Resolve(path.clone()),
-                });
-                self.events.extend(events);
+                let resolved = self.opened.extract_if(.., |(by, _)| *by == image);
+                self.events.extend(resolved.map(|(image, path)| Event {
+                    image,
+                    access: Access::Resolve(path),
+                }));
                 return Ok(());
             }
             _ => None,

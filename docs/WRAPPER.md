@@ -344,10 +344,12 @@ Windows has no variable that puts a library into one process. chugun starts rust
 - Each import must be watched or harmless, as on the other systems. An import by number, a late import, a function of a library that is not a part of Windows, a direct system call, or a read of the block of the process that holds the variables leaves the macro to the source check.
 - `GetProcAddress` gives a function that has no stub, so the call is an effect unless the function is harmless. No review of a macro covers this effect.
 - The network functions of `ws2_32.dll` are often imports by number. `connect` and `socket` get a stub also then.
-- `GetFinalPathNameByHandleW` gives the real path of an open file. It adds a `macro-real/1` read for each file that the macro opened before.
+- `GetFinalPathNameByHandleW` gives the real path of an open file. It adds a `macro-real/1` read for each file that the macro opened since it last asked.
+- A list of a directory gives the size and the times of each file without another call. So the read `macro-list/1` holds the sizes on Windows, and a macro whose sources name a detail such as `modified` gets a `macro-details/1` read for each entry. A directory that a macro opens as a file counts as listed.
+- A macro of class `watched` must need only libraries of Windows, because nobody follows the calls of another library.
 - The programs that rustc starts, such as the linker, run without a debugger. So the rustc that a proxy such as the one of rustup starts gets no watch. Cargo starts the rustc of the toolchain itself.
 - rustc ends when chugun is killed, because it would stop at the next breakpoint for good.
-- When chugun cannot follow rustc to its end, rustc runs again without the watch.
+- When chugun cannot follow rustc to its end, or rustc crashes, rustc runs again without the watch.
 - This needs a chugun and a rustc for `x86_64-pc-windows-msvc`.
 
 A macro that reads `CARGO_MANIFEST_DIR` pins a workspace unit to its worktree, because the value could reach the output in a form that no check finds. A list entry of class `located` states that the macro uses the value only to find a file, and that it names the file to rustc by its full path, as `sol!` of alloy and `embed_migrations!` of refinery do. A directory that the macro walks gives `macro-list/1` reads, so a new file is a miss. `with` lists the reviewed packages that the macro links. For such a unit, a full path below the working directory is a path of each worktree, so the record serves a worktree whose own file is equal. clippy names its configuration file in the dep-info by the full path that it found from `CARGO_MANIFEST_DIR`, so the same rule applies to a clippy unit with such a file. This does not apply when a source of the unit holds the path of the working directory as text, or when another macro read `CARGO_MANIFEST_DIR`.
