@@ -64,15 +64,21 @@ impl Services {
     }
 
     /// Publishes a record in place of one with the same reads that no lookup can use, because the
-    /// store lost a blob of it or its file is damaged. The first usable record stays.
+    /// store lost a blob of it or its file is damaged. The first usable record stays, with the time
+    /// of now, so that a collection that runs meanwhile sees the use.
     ///
     /// # Errors
     /// Returns an error when the old record cannot be removed or the new one cannot be written.
     pub fn publish_record(&self, record: &Record) -> Result<()> {
-        let mut found = self.actions.candidates(&record.k1).into_iter();
-        if !found.any(|old| old.k2 == record.k2 && self.holds_blobs(&old)) {
-            self.actions.remove(&record.k1, &record.k2)?;
+        let found = self.actions.candidates(&record.k1);
+        if found
+            .iter()
+            .any(|old| old.k2 == record.k2 && self.holds_blobs(old))
+        {
+            self.actions.touch(record);
+            return Ok(());
         }
+        self.actions.remove(&record.k1, &record.k2)?;
         self.actions.publish(record)
     }
 
@@ -153,10 +159,15 @@ mod tests {
             found.pop()?.stdout_blob.map(|blob| blob.0)
         };
         publish(first);
+        let before = services.actions.scan();
+        assert!(services.actions.scan_since(&before).records.is_empty());
         publish(second);
         assert_eq!(kept(), Some(first));
+        let used = services.actions.scan_since(&before);
+        assert_eq!(used.records.len(), 1, "a collection sees the use");
 
-        services.store.remove(&first).unwrap();
+        services.store.set_aside(&first).unwrap();
+        services.store.remove_aside(&first).unwrap();
         publish(second);
         assert_eq!(kept(), Some(second));
 

@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use chugun_action::coord::Coord;
+use chugun_action::coord::{Coord, GcGuard};
 use chugun_action::digest::K2;
 use chugun_action::error::{Context, Result};
 use chugun_action::files::present;
@@ -214,8 +214,7 @@ fn press_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> 
         let stage = Stage::new(&staging).context(staging.display())?;
         let ready = pressed(&stage, &batch, report).context("compress the store")?;
         settle(&ready).context("write the store")?;
-        // The collector deletes no object while the lock is held.
-        let _shared = coord.gc_shared()?;
+        let _objects = keep_objects(coord)?;
         let saved = place(ready, report);
         report.store.join(saved);
     }
@@ -236,14 +235,19 @@ fn pack_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> {
         if !meta.is_some_and(|meta| disk::is_loose(&path, &meta)) {
             continue;
         }
-        // The collector deletes no object while the lock is held.
-        let _shared = coord.gc_shared()?;
+        let _objects = keep_objects(coord)?;
         let packed = store.pack(&key).map_err(io::Error::other);
         if let Some(Packed { before, after }) = report.keep(&path, packed).flatten() {
             report.store.add(before, after);
         }
     }
     Ok(())
+}
+
+/// No collector removes or moves an object until the drop. One of chugun 0.4.5 or older knows only the
+/// store lock.
+fn keep_objects(coord: &Coord) -> Result<(File, GcGuard)> {
+    Ok((coord.collector_lock()?, coord.gc_shared()?))
 }
 
 fn staging(store: &Store) -> PathBuf {

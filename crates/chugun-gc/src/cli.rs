@@ -14,6 +14,7 @@ use chugun_store::volume::Volume;
 use crate::collect::{Options, collect};
 use crate::config::Config;
 use crate::report::Report;
+use crate::size;
 
 /// How often the compression looks at a directory that a build uses.
 const TRIES: u32 = 30;
@@ -78,7 +79,13 @@ pub fn main(args: &[String]) -> ExitCode {
         keep: config.keep(),
         cap: config.cap(),
     };
-    let result = store_root().and_then(|root| clean(&root, options));
+    let result = store_root().and_then(|root| {
+        let mut report = clean(&root, options)?;
+        if delete {
+            report.store_after = Some(size::tree(&root).context(root.display())?);
+        }
+        Ok(report)
+    });
     match result {
         Ok(report) if json => {
             println!("{:#}", report.to_json());
@@ -148,7 +155,7 @@ fn collected(root: &Path, config: &Config) -> std::result::Result<String, String
     Ok(format!("blobs={count} bytes={bytes}"))
 }
 
-/// Works at low priority, and not before the collection, whose lock a build can wait for. The
+/// Works at low priority, and not before the collection, because a build can wait for a moment of it. The
 /// build that started this process often still runs, so its directory gets more than one try.
 fn compacted(root: &Path) -> std::result::Result<String, String> {
     in_background().map_err(|e| e.to_string())?;

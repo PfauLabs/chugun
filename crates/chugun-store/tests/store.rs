@@ -19,6 +19,11 @@ fn write(dir: &TempDir, name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
+fn remove(store: &Store, key: &ContentKey) {
+    store.set_aside(key).unwrap();
+    store.remove_aside(key).unwrap();
+}
+
 fn objects(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(shards) = fs::read_dir(root.join("objects/sha256")) else {
@@ -172,8 +177,8 @@ fn keys_lists_objects_and_remove_deletes_one() {
     let mut want = [a, b];
     want.sort();
     assert_eq!(keys, want);
-    store.remove(&a).unwrap();
-    store.remove(&a).unwrap();
+    remove(&store, &a);
+    remove(&store, &a);
     assert_eq!(store.keys().unwrap(), [b]);
 }
 
@@ -222,7 +227,7 @@ fn a_packed_object_gives_the_same_bytes_as_a_plain_one() {
         assert_eq!(store.publish(&input).unwrap(), key);
         assert!(!store.object_path(&key).exists(), "one file is enough");
         assert!(!store.share(&key, &dir.path().join("clone")).unwrap());
-        store.remove(&key).unwrap();
+        remove(&store, &key);
         assert!(!store.contains(&key) && store.keys().unwrap().is_empty());
         assert!(matches!(store.read(&key), Err(StoreError::NotFound(_))));
         assert!(matches!(
@@ -268,4 +273,65 @@ fn a_damaged_object_is_not_packed_and_a_damaged_pack_gives_no_file() {
     fs::write(&packed, other).unwrap();
     assert!(store.materialize(&key, &out).is_err());
     assert!(!out.exists());
+}
+
+#[test]
+fn an_object_that_is_aside_is_there_for_readers_and_not_for_a_publish() {
+    for packed in [false, true] {
+        let (dir, store) = fixture(Verify::Full);
+        let input = write(&dir, "in", b"blob");
+        let key = store.publish(&input).unwrap();
+        if packed {
+            store.pack(&key).unwrap().unwrap();
+        }
+        let out = dir.path().join("out");
+        let reads = || {
+            store.materialize(&key, &out).unwrap();
+            assert!(store.contains(&key));
+            assert_eq!(store.read(&key).unwrap(), b"blob");
+            assert_eq!(fs::read(&out).unwrap(), b"blob");
+        };
+        store.set_aside(&key).unwrap();
+        reads();
+        assert_eq!(store.keys().unwrap(), []);
+        assert_eq!(store.keys_aside().unwrap(), [key]);
+
+        store.take_back(&key).unwrap();
+        reads();
+        assert_eq!(store.keys().unwrap(), [key]);
+        assert_eq!(store.keys_aside().unwrap(), []);
+
+        store.set_aside(&key).unwrap();
+        store.publish(&input).unwrap();
+        assert_eq!(store.keys().unwrap(), [key], "a publish stores it again");
+        store.remove_aside(&key).unwrap();
+        reads();
+
+        store.set_aside(&key).unwrap();
+        store.publish(&input).unwrap();
+        store.take_back(&key).unwrap();
+        reads();
+        assert_eq!(store.keys_aside().unwrap(), []);
+        remove(&store, &key);
+        assert!(!store.contains(&key));
+        assert!(matches!(store.read(&key), Err(StoreError::NotFound(_))));
+    }
+}
+
+#[test]
+fn a_reader_finds_an_object_that_moves_meanwhile() {
+    let (dir, store) = fixture(Verify::Full);
+    let key = store.publish(&write(&dir, "in", b"blob")).unwrap();
+    let out = dir.path().join("out");
+    for round in 0..500 {
+        thread::scope(|threads| {
+            threads.spawn(|| match round % 2 {
+                0 => store.set_aside(&key).unwrap(),
+                _ => store.take_back(&key).unwrap(),
+            });
+            assert!(store.contains(&key));
+            assert_eq!(store.read(&key).unwrap(), b"blob");
+            store.materialize(&key, &out).unwrap();
+        });
+    }
 }

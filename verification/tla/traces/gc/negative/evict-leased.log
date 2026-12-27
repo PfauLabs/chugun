@@ -3,4 +3,8 @@
 1 scan1 k1 | k1
 1 evict k1
 1 sweep
+1 aside b1
+1 settled
+1 rescan
+1 delblob b1
 1 unlock

@@ -72,9 +72,11 @@ A failed run is never stored, so a record has no exit status.
 ```
 <store>/objects/sha256/<2 hex>/<62 hex>   blobs, mode 0444
 <store>/packed/sha256/<2 hex>/<62 hex>    blobs that `chugun compact` packed on Linux, see `COMPACT.md`
+<store>/aside/<objects or packed>/...      blobs that a collection looks at once more before it deletes them
 <store>/actions/...                        records
 <store>/targets/                         target directory manifests, the roots of store collection
 <store>/coord/gc.lock                      store lock
+<store>/coord/collect.lock                 lock of the collector
 <store>/statcache/                         stat fingerprint to digest cache
 <store>/answers/                           what the tools of Xcode answered
 <store>/probe/                             rustc probe results

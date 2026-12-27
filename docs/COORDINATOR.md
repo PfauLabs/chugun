@@ -19,7 +19,7 @@ A passthrough call and a probe such as `-vV` never reach step 1. They take no lo
 | Path | Holder | Meaning |
 |---|---|---|
 | `coord/flight/<xx>/<rest>.lock` | Owner, exclusive | Single flight of one key. |
-| `coord/flight/<xx>/<rest>.interest` | Each interested process, shared | Interest in one key. |
+| `coord/flight/<xx>/<rest>.interest` | Each interested process, shared. The collector, exclusive, for one delete | Interest in one key. |
 | `coord/leases/<pid>-<ns>` | Session, exclusive | Body lists the keys that the session read. |
 | `coord/flight/<xx>/<rest>.live` | Owner and its rustc, exclusive | Live compile of one key. |
 | `coord/slots/<n>.lock` | Compile and its rustc, exclusive | One running compile. |
@@ -90,7 +90,7 @@ The trace of each test above is checked against the model. See `docs/VERIFICATIO
 
 ## Design notes
 
-- The wrapper is the runner. Nobody probes the interest lock exclusively, so it has no effect now.
+- The wrapper is the runner. Only the store collector takes the interest lock exclusive. It deletes a record only while no process is interested in its key.
 - No staging directory is used for the flight. Staging changes the output path that rustc sees, and path-neutral bytes are not proven for every output kind. chugun keeps the output directory and excludes an orphan with the live lock instead. See "Orphans".
 - Slots wait by polling, not by a blocking lock. A blocking lock on one slot file cannot wait for any of N files.
 - The wrapper takes a lease. Store collection (`docs/STORE_GC.md`) is the only reader of leases. The wrapper creates the lease under the shared store lock.

@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::stats::{Stat, Stats};
-use super::{Coord, exclusive, open_lock_file, trace};
+use super::{Coord, exclusive, free, open_lock_file, trace};
 use crate::digest::K1;
 use crate::error::{Context, Result};
 
@@ -23,7 +23,8 @@ pub struct Owner {
     live: File,
 }
 
-/// A shared lock that marks a process as interested in a key.
+/// A lock that marks a process as interested in a key. A session holds it shared from before the
+/// first lookup of the key until after its manifest line. The collector holds it exclusive.
 pub struct Interest {
     _file: File,
 }
@@ -61,6 +62,17 @@ impl Coord {
         trace::event(format_args!("interest"));
         Ok(Interest { _file: file })
     }
+
+    /// For the collector: a key that no session is interested in. A session that comes now waits for
+    /// the drop. `None` when a session has the key.
+    ///
+    /// # Errors
+    /// Returns an error when the lock file cannot be opened or locked.
+    pub fn sole_interest(&self, k1: &K1) -> Result<Option<Interest>> {
+        let file = open_lock_file(&self.key_file("flight", k1, "interest"))?;
+        let held = free(&file).context("interest lock")?;
+        Ok(held.then_some(Interest { _file: file }))
+    }
 }
 
 impl Flight {
@@ -71,14 +83,10 @@ impl Flight {
     /// # Errors
     /// Returns an error when the lock call fails.
     fn claim(&self, stats: &Stats) -> Result<()> {
-        match self.lock.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                let start = Instant::now();
-                self.lock.lock().context("flight lock")?;
-                stats.add(Stat::FlightWait(start.elapsed()));
-            }
-            Err(std::fs::TryLockError::Error(e)) => return Err(e).context("flight lock"),
+        if !free(&self.lock).context("flight lock")? {
+            let start = Instant::now();
+            self.lock.lock().context("flight lock")?;
+            stats.add(Stat::FlightWait(start.elapsed()));
         }
         trace::event(format_args!("claim won"));
         Ok(())

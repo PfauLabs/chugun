@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -39,6 +39,8 @@ pub struct Manifest {
     pub uses: Vec<Use>,
     /// The units whose dep-info file is in the target directory.
     pub present: BTreeSet<String>,
+    /// The length and the time of the file before it was read.
+    pub state: (u64, SystemTime),
 }
 
 /// The records that the target directories hold.
@@ -59,7 +61,8 @@ impl Manifests {
     }
 
     /// Records that the unit with the dep-info file `dep_info` came from `record`. The caller
-    /// holds the shared store lock, which keeps the collector from rewriting the manifest.
+    /// holds the shared store lock, so the collector replaces no manifest between the open and the
+    /// write.
     ///
     /// # Errors
     /// Returns an error when the manifest cannot be created or written.
@@ -149,22 +152,23 @@ impl Manifest {
             .extend(current.filter_map(|(_, record)| record));
     }
 
-    /// Drops the lines that hold nothing any more, and the file when no line is left. The
-    /// caller holds the exclusive store lock.
-    ///
-    /// # Errors
-    /// Returns an error when the file cannot be replaced or removed.
-    pub fn compact(&self, now: SystemTime, keep: Duration) -> Result<()> {
+    /// The manifest without the lines that hold nothing any more. `None` when it needs each line.
+    #[must_use]
+    pub fn compacted(&self, now: SystemTime, keep: Duration) -> Option<Compacted> {
         let uses = self.needed(now, keep);
-        if uses.is_empty() {
-            return fs::remove_file(&self.file).context(self.file.display());
+        if !uses.is_empty() && uses.len() == self.uses.len() {
+            return None;
         }
-        if uses.len() == self.uses.len() {
-            return Ok(());
+        let mut text = String::new();
+        if !uses.is_empty() {
+            text = header(&self.target);
+            text.extend(uses.into_iter().map(line));
         }
-        let mut text = header(&self.target);
-        text.extend(uses.into_iter().map(line));
-        replace_file(&self.file, text.as_bytes())
+        Some(Compacted {
+            file: self.file.clone(),
+            state: self.state,
+            text,
+        })
     }
 
     /// The first line of each run of equal lines of a unit, from the last version that `keep`
@@ -189,6 +193,36 @@ impl Manifest {
         lines.sort_by_key(|(i, _)| *i);
         lines.into_iter().map(|(_, used)| used).collect()
     }
+}
+
+/// The shorter text of a manifest. It is empty when no line is left.
+pub struct Compacted {
+    file: PathBuf,
+    state: (u64, SystemTime),
+    text: String,
+}
+
+impl Compacted {
+    /// Gives the file the text, or removes it. The caller holds the exclusive store lock. A file that
+    /// got a line since it was read stays for the next collection.
+    ///
+    /// # Errors
+    /// Returns an error when the file cannot be examined, replaced or removed.
+    pub fn place(&self) -> Result<()> {
+        let now = present(state_of(&self.file)).context(self.file.display())?;
+        if now != Some(self.state) {
+            return Ok(());
+        }
+        if self.text.is_empty() {
+            return fs::remove_file(&self.file).context(self.file.display());
+        }
+        replace_file(&self.file, self.text.as_bytes())
+    }
+}
+
+fn state_of(file: &Path) -> io::Result<(u64, SystemTime)> {
+    let meta = fs::metadata(file)?;
+    Ok((meta.len(), meta.modified()?))
 }
 
 /// True when `at` is at least `keep` before `now`.
@@ -247,6 +281,7 @@ fn parse(line: &str) -> Option<Use> {
 }
 
 fn read_manifest(file: &Path) -> Option<Manifest> {
+    let state = state_of(file).ok()?;
     let text = fs::read_to_string(file).ok()?;
     let (first, rest) = text.split_once('\n')?;
     let target = parse_header(first)?;
@@ -262,6 +297,7 @@ fn read_manifest(file: &Path) -> Option<Manifest> {
         target,
         uses,
         present,
+        state,
     })
 }
 
@@ -288,6 +324,7 @@ mod tests {
                 })
                 .collect(),
             present: present.iter().map(|p| (*p).to_owned()).collect(),
+            state: (0, UNIX_EPOCH),
         }
     }
 
@@ -341,6 +378,35 @@ mod tests {
                 assert_eq!(held(&before, then), held(&after, then), "{cut} {later}");
             }
         }
+    }
+
+    #[test]
+    fn a_manifest_that_got_a_line_since_the_scan_stays() {
+        let store = tempfile::tempdir().unwrap();
+        let dep_info = store.path().join("debug/deps/a.d");
+        fs::create_dir_all(dep_info.parent().unwrap()).unwrap();
+        fs::write(&dep_info, "").unwrap();
+        let manifests = Manifests::new(store.path());
+        let use_now = |name: &str| manifests.record(&dep_info, Some(&k2(name))).unwrap();
+        let shorter = || {
+            let found = manifests.read_all().pop().unwrap();
+            found.compacted(SystemTime::now(), Duration::ZERO)
+        };
+        use_now("1");
+        assert!(shorter().is_none());
+        use_now("2");
+        let late = shorter().unwrap();
+        use_now("3");
+        late.place().unwrap();
+        let uses = |count| assert_eq!(manifests.read_all().pop().unwrap().uses.len(), count);
+        uses(3);
+        shorter().unwrap().place().unwrap();
+        uses(1);
+        fs::remove_file(&dep_info).unwrap();
+        let gone = shorter().unwrap();
+        gone.place().unwrap();
+        assert!(manifests.read_all().is_empty());
+        gone.place().unwrap();
     }
 
     #[test]

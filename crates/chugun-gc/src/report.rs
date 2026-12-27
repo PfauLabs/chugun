@@ -57,6 +57,8 @@ pub(crate) struct Report {
     pub targets: usize,
     pub unreadable_records: usize,
     pub opaque_records: usize,
+    /// Exec directories and manifests that wait for the next collection.
+    pub postponed: usize,
     pub cap: Option<CapReport>,
 }
 
@@ -85,6 +87,7 @@ impl Report {
             targets: 0,
             unreadable_records: 0,
             opaque_records: 0,
+            postponed: 0,
             cap: None,
         }
     }
@@ -126,6 +129,7 @@ impl Report {
             "targets": self.targets,
             "unreadable_records": self.unreadable_records,
             "opaque_records": self.opaque_records,
+            "postponed": self.postponed,
             "blob_sweep_skipped": self.unreadable_records > 0,
             "cap": self.cap.map(|c| json!({
                 "store_bytes": c.cap.store,
@@ -206,6 +210,13 @@ impl Report {
                 out,
                 "{} record files could not be read: the blob sweep and the eviction were skipped",
                 self.unreadable_records
+            );
+        }
+        if self.postponed > 0 {
+            let _ = writeln!(
+                out,
+                "{} test binaries and lists of units wait for the next collection, because builds were busy",
+                self.postponed
             );
         }
         if let Some(after) = self.store_after {
