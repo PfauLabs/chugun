@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "chugun"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-compact",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-action"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-store",
  "getrandom",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-compact"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-seccomp",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-facts"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-store",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-fence"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-seccomp",
  "proptest",
@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-gc"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-compact",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-rustc"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-fence",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-seccomp"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-spec"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-store",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-store"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-seccomp",
  "fiemap",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-sweep"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-store",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-test"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-fence",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "chugun-watch"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "chugun-action",
  "chugun-seccomp",

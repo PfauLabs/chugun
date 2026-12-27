@@ -6,6 +6,8 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-27
+
 ### Changed
 
 - The first build with chugun loses less time. chugun reads what it knows about the libraries of a target directory from one file instead of thousands, one process hashes a large file of the toolchain while the others wait, and on macOS the tools of Xcode are asked once instead of on every link.
@@ -159,7 +161,8 @@ All notable changes to `chugun` are documented here. The format follows
 - A `Cargo.toml` that chugun cannot read stops the publish of a unit that loads a package-class macro through a dependency.
 - `chugun test` reports a contradicted result that it cannot delete.
 
-[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.4...HEAD
+[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/PfauLabs/chugun/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/PfauLabs/chugun/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/PfauLabs/chugun/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/PfauLabs/chugun/compare/v0.4.1...v0.4.2
