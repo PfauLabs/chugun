@@ -144,3 +144,33 @@ fn doctor_names_the_wrapper_and_sees_a_hit() {
     let config = f.config().display().to_string();
     assert!(said(&out).contains(&config), "{}", said(&out));
 }
+
+#[test]
+fn init_keeps_a_stable_link_from_path_or_invocation() {
+    let f = Fixture::new(None);
+    let profile = f.path("profile");
+    fs::create_dir_all(&profile).unwrap();
+    let link = profile.join("chugun");
+    symlink(f.path("chugun"), &link).unwrap();
+
+    let quote = if cfg!(windows) { '\'' } else { '"' };
+    let expected = format!("rustc-wrapper = {quote}{}{quote}", link.display());
+
+    let out = f
+        .command(&f.path("chugun"), &["init"])
+        .env("PATH", &profile)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(f.text(), format!("[build]\n{expected}\n"));
+
+    assert!(f.run(&["init", "--remove"]).status.success());
+
+    let out = f
+        .command(&link, &["init"])
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(f.text(), format!("[build]\n{expected}\n"));
+}

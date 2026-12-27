@@ -1,5 +1,6 @@
 //! `chugun init` makes Cargo use chugun, and `chugun doctor` tells whether that works.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -66,6 +67,59 @@ fn this_chugun() -> Result<PathBuf> {
     std::env::current_exe().context("the path of chugun")
 }
 
+/// On Linux `current_exe` resolves symlinks into versioned directories such as `/nix/store` or
+/// Linuxbrew's Cellar, which vanish after an upgrade and GC. Prefer a stable link on `PATH` or in
+/// `argv[0]` that points to the same binary, and fall back to `"chugun"` for a bare `/nix/store`
+/// path (such as inside a Nix devShell).
+fn wrapper_path(exe: &Path) -> Result<String> {
+    let exe_canon = os::canonical(exe).context(exe.display())?;
+    let invoked = std::env::args_os().next().map(PathBuf::from);
+    let path_env = std::env::var_os("PATH");
+    resolve_wrapper_path(exe, &exe_canon, invoked.as_deref(), path_env.as_deref())
+}
+
+fn resolve_wrapper_path(
+    exe: &Path,
+    exe_canon: &Path,
+    invoked: Option<&Path>,
+    path_env: Option<&OsStr>,
+) -> Result<String> {
+    let same_exe = |candidate: &Path| {
+        !is_nix_store(candidate) && os::canonical(candidate).is_ok_and(|target| target == exe_canon)
+    };
+    if let (Some(name), Some(paths)) = (exe.file_name(), path_env) {
+        for dir in std::env::split_paths(paths) {
+            if !dir.is_absolute() {
+                continue;
+            }
+            let candidate = dir.join(name);
+            if same_exe(&candidate) {
+                return utf8_path(&candidate);
+            }
+        }
+    }
+    if let Some(arg0) = invoked
+        && arg0.is_absolute()
+        && same_exe(arg0)
+    {
+        return utf8_path(arg0);
+    }
+    if is_nix_store(exe) || is_nix_store(exe_canon) {
+        return Ok("chugun".to_owned());
+    }
+    utf8_path(exe)
+}
+
+fn is_nix_store(path: &Path) -> bool {
+    path.starts_with("/nix/store")
+}
+
+fn utf8_path(path: &Path) -> Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::new("the path of chugun is not UTF-8"))
+}
+
 fn add() -> Result<String> {
     let chugun = this_chugun()?;
     // Cargo keeps this file in each profile of a target directory. After a `cargo clean`, a wrapper from
@@ -80,9 +134,7 @@ fn add() -> Result<String> {
             target.display()
         )));
     }
-    let path = chugun
-        .to_str()
-        .ok_or_else(|| Error::new("the path of chugun is not UTF-8"))?;
+    let path = wrapper_path(&chugun)?;
     let file = cargo_config::of_user()?;
     match cargo_config::setting(&file, WRAPPER)? {
         Some(now) if now == path => {
@@ -94,7 +146,7 @@ fn add() -> Result<String> {
                 file.display()
             )));
         }
-        _ => cargo_config::set(&file, WRAPPER, Some(path))?,
+        _ => cargo_config::set(&file, WRAPPER, Some(&path))?,
     }
     with_advice(format!(
         "{} now uses {path}\nRun `chugun doctor` to test it, or `chugun init --remove` to undo it.",
@@ -269,4 +321,44 @@ fn write_package(dir: &Path) -> std::io::Result<()> {
         dir.join("src/main.rs"),
         "fn main() {\n    println!(\"{}\", chugun_probe::answer());\n}\n",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+
+    #[test]
+    fn resolve_prefers_stable_path_link_and_falls_back_for_nix_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = os::canonical(dir.path()).unwrap();
+        let cellar = root.join("cellar/0.4.5/bin");
+        let profile = root.join("profile/bin");
+        let other = root.join("other/bin");
+        fs::create_dir_all(&cellar).unwrap();
+        fs::create_dir_all(&profile).unwrap();
+        fs::create_dir_all(&other).unwrap();
+
+        let exe = cellar.join("chugun");
+        fs::write(&exe, b"exe").unwrap();
+        let other_exe = other.join("chugun");
+        fs::write(&other_exe, b"other").unwrap();
+        let link = profile.join("chugun");
+        symlink(&exe, &link).unwrap();
+
+        let joined = std::env::join_paths([Path::new("relative"), &other, &profile]).unwrap();
+        let picked =
+            resolve_wrapper_path(&exe, &exe, Some(Path::new("chugun")), Some(&joined)).unwrap();
+        assert_eq!(picked, link.to_str().unwrap());
+
+        let via_arg0 = resolve_wrapper_path(&exe, &exe, Some(&link), None).unwrap();
+        assert_eq!(via_arg0, link.to_str().unwrap());
+
+        let nix_exe = Path::new("/nix/store/00000000000000000000000000000000-chugun/bin/chugun");
+        let bare = resolve_wrapper_path(nix_exe, nix_exe, Some(nix_exe), None).unwrap();
+        assert_eq!(bare, "chugun");
+    }
 }
