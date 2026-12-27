@@ -211,6 +211,7 @@ name = "chugun-watch"
 version = "0.4.3"
 dependencies = [
  "chugun-action",
+ "chugun-seccomp",
  "chugun-store",
  "iced-x86",
  "tempfile",

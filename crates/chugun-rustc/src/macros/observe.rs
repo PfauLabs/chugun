@@ -16,7 +16,7 @@ use chugun_watch::{Access, Event};
 
 /// The kind of a path: a file, a directory, or nothing.
 pub(crate) const KIND: &str = "macro-stat/1:";
-/// The names in a directory and the kind of each one.
+/// The names in a directory and the kind of each one. On Windows also the size of each file.
 pub(crate) const LIST: &str = "macro-list/1:";
 /// The path that the links of a path lead to.
 pub(crate) const REAL: &str = "macro-real/1:";
@@ -91,11 +91,16 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
             }
             Access::Open(path) | Access::Stat(path) => {
                 out.push(content(path, scene)?);
+                // On Windows, a program can list a directory through its open handle.
+                let opens = matches!(event.access, Access::Open(_));
+                if cfg!(windows) && opens && absolute(scene.cwd, path).is_dir() {
+                    out.extend(listing(event, path, scene)?);
+                }
                 if (scene.reads_details)(&event.image) {
                     out.push(derived_read(DETAILS, path, scene)?);
                 }
             }
-            Access::List(path) => out.push(derived_read(LIST, path, scene)?),
+            Access::List(path) => out.extend(listing(event, path, scene)?),
             Access::Resolve(path) => out.push(derived_read(REAL, path, scene)?),
         }
     }
@@ -103,9 +108,35 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
     Ok(out)
 }
 
+/// The names in a directory. On Windows, a list also gives the size and the times of each file, and
+/// a macro gets them without another call.
+fn listing(event: &Event, path: &Path, scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
+    let mut reads = vec![derived_read(LIST, path, scene)?];
+    let full = absolute(scene.cwd, path);
+    if cfg!(windows) && full.is_dir() {
+        let unreadable = |_| Fault::Unreadable(full.clone());
+        for entry in fs::read_dir(&full).map_err(unreadable)? {
+            let name = entry.map_err(unreadable)?.file_name();
+            let file = full.join(&name);
+            if !(scene.unchanged)(&file) {
+                return Err(Fault::Raced(file));
+            }
+            if (scene.reads_details)(&event.image) {
+                reads.push(derived_read(DETAILS, &path.join(&name), scene)?);
+            }
+        }
+    }
+    Ok(reads)
+}
+
 /// The standard library opens the null device as the input of a child process.
 pub(super) fn is_input_of_child(image: &Path, path: &Path, scene: &Scene<'_>) -> bool {
-    path == Path::new("/dev/null") && (scene.covers)(image, "").is_some()
+    let null = if cfg!(windows) {
+        r"\\.\NUL"
+    } else {
+        "/dev/null"
+    };
+    path == Path::new(null) && (scene.covers)(image, "").is_some()
 }
 
 /// True when `path` stays in `dir` in each step.
@@ -202,14 +233,23 @@ pub fn digest_of(spec: &str, roots: &Roots) -> Option<Digest> {
     } else if let Some(path) = resolve(LIST) {
         match fs::read_dir(path) {
             Ok(entries) => {
+                let facts = |e: fs::DirEntry| {
+                    let kind = e.file_type()?;
+                    let with_size = cfg!(windows) && kind.is_file();
+                    let size = with_size.then(|| e.metadata()).transpose()?;
+                    Ok((e.file_name(), kind_of(kind), size.map(|meta| meta.len())))
+                };
                 let mut names = entries
-                    .map(|e| e.and_then(|e| Ok((e.file_name(), kind_of(e.file_type()?)))))
+                    .map(|e| e.and_then(facts))
                     .collect::<io::Result<Vec<_>>>()
                     .ok()?;
                 names.sort();
-                for (name, kind) in names {
+                for (name, kind, size) in names {
                     h.os("name", &name);
                     h.str("kind", kind);
+                    if let Some(size) = size {
+                        h.bytes("size", &size.to_le_bytes());
+                    }
                 }
             }
             Err(e) if absent(&e) => h.str("kind", "absent"),

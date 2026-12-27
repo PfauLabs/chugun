@@ -60,6 +60,7 @@ A lock of `LockFileEx` ends with the process that took it, also when a child has
 - The live lock and a slot are files that chugun opens without sharing (`os::try_exclusive`). Nobody else can open such a file until the last process with a handle closes it. rustc gets the live lock as standard input, and the slot as an inherited handle.
 - A lease is a file that chugun opens for writing and shares only for reading and deletion (`os::lease_file`). A scan that can open it for writing knows that the holder is gone, and it keeps this hold until the file is deleted (`os::take_over`).
 - The interest lock, the flight lock and the store lock never go to a child. They use `File::lock` as elsewhere.
+- A rustc that chugun watches ends when its wrapper is killed, because chugun is its debugger. The live lock and the slot are then free at once.
 - A background process of chugun gets no handle of Cargo (`os::detach`). With one, Cargo would wait for the end of that process.
 
 ## Counters

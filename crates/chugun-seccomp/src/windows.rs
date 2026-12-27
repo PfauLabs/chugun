@@ -1,5 +1,8 @@
 //! The calls of Windows that the standard library does not offer.
 
+#[cfg(target_arch = "x86_64")]
+pub mod debug;
+
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt as _;

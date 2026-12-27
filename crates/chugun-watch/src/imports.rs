@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::elf::{Elf, word};
+use crate::pe::Pe;
 
 /// The functions of a system that tell something about an import of a dylib.
 pub(crate) struct Functions {
@@ -25,6 +26,12 @@ pub(crate) const LINUX: Functions = Functions {
     watched: LINUX_WATCHED,
     harmless: LINUX_HARMLESS,
     harmless_prefixes: &["_Unwind_", "pthread_", "_ITM_"],
+};
+
+pub(crate) const WINDOWS: Functions = Functions {
+    watched: WINDOWS_WATCHED,
+    harmless: WINDOWS_HARMLESS,
+    harmless_prefixes: &["__CxxFrameHandler", "__std_"],
 };
 
 /// The names in `macos.c`. Keep the two lists equal.
@@ -207,6 +214,201 @@ const LINUX_HARMLESS: &[&str] = &[
     "writev",
 ];
 
+/// `debugger.rs` says what a call means. Each one without a meaning there is an effect.
+const WINDOWS_WATCHED: &[&str] = &[
+    "CopyFileExW",
+    "CreateDirectoryW",
+    "CreateFileA",
+    "CreateFileW",
+    "CreateHardLinkW",
+    "CreateProcessW",
+    "CreateSymbolicLinkW",
+    "DeleteFileW",
+    "FindFirstFileExW",
+    "GetAddrInfoW",
+    "GetCommandLineW",
+    "GetConsoleMode",
+    "GetCurrentDirectoryW",
+    "GetEnvironmentStringsW",
+    "GetEnvironmentVariableA",
+    "GetEnvironmentVariableW",
+    "GetFileAttributesA",
+    "GetFileAttributesExW",
+    "GetFileAttributesW",
+    "GetFinalPathNameByHandleW",
+    "GetFullPathNameW",
+    "GetLocalTime",
+    "GetLogicalDrives",
+    "GetModuleFileNameW",
+    "GetProcAddress",
+    "GetSystemTime",
+    "GetSystemTimeAsFileTime",
+    "GetSystemTimePreciseAsFileTime",
+    "GetTempPathW",
+    "GetTickCount",
+    "GetTickCount64",
+    "LoadLibraryA",
+    "LoadLibraryExW",
+    "LoadLibraryW",
+    "MoveFileExW",
+    "NtCreateFile",
+    "NtOpenFile",
+    "QueryDosDeviceW",
+    "QueryPerformanceCounter",
+    "RemoveDirectoryW",
+    "SetCurrentDirectoryW",
+    "SetEnvironmentVariableW",
+    "SetFileAttributesW",
+    "WSASocketW",
+    "connect",
+    "getaddrinfo",
+    "getenv",
+    "socket",
+    // `connect` and `socket`, as the library for the linker names them.
+    "ws2_32.dll#4",
+    "ws2_32.dll#23",
+];
+
+const WINDOWS_HARMLESS: &[&str] = &[
+    "AcquireSRWLockExclusive",
+    "AcquireSRWLockShared",
+    "AddVectoredExceptionHandler",
+    "CancelIo",
+    "CloseHandle",
+    "CompareStringOrdinal",
+    "CreateEventW",
+    "CreateMutexA",
+    "CreateThread",
+    "DeleteCriticalSection",
+    "DisableThreadLibraryCalls",
+    "DuplicateHandle",
+    "EnterCriticalSection",
+    "ExitProcess",
+    "FindClose",
+    "FindNextFileW",
+    "FlsAlloc",
+    "FlsFree",
+    "FlsGetValue",
+    "FlsSetValue",
+    "FlushFileBuffers",
+    "FormatMessageW",
+    "FreeEnvironmentStringsW",
+    "GetConsoleOutputCP",
+    "GetCurrentProcess",
+    "GetCurrentProcessId",
+    "GetCurrentThread",
+    "GetCurrentThreadId",
+    "GetExitCodeProcess",
+    "GetFileInformationByHandle",
+    "GetFileInformationByHandleEx",
+    "GetFileSizeEx",
+    "GetFileType",
+    "GetLastError",
+    "GetModuleHandleA",
+    "GetModuleHandleExW",
+    "GetModuleHandleW",
+    "GetOverlappedResult",
+    "GetProcessHeap",
+    "GetStdHandle",
+    "GetSystemDirectoryW",
+    "GetSystemInfo",
+    "GetWindowsDirectoryW",
+    "HeapAlloc",
+    "HeapFree",
+    "HeapReAlloc",
+    "HeapSize",
+    "InitializeCriticalSection",
+    "InitializeSListHead",
+    "IsProcessorFeaturePresent",
+    "IsThreadAFiber",
+    "LeaveCriticalSection",
+    "LocalFree",
+    "MultiByteToWideChar",
+    "NtCreateNamedPipeFile",
+    "NtQueryVolumeInformationFile",
+    "NtReadFile",
+    "NtWriteFile",
+    "ProcessPrng",
+    "QueryPerformanceFrequency",
+    "RaiseException",
+    "ReadFile",
+    "ReadFileEx",
+    "ReleaseMutex",
+    "ReleaseSRWLockExclusive",
+    "ReleaseSRWLockShared",
+    "RtlCaptureContext",
+    "RtlLookupFunctionEntry",
+    "RtlNtStatusToDosError",
+    "RtlPcToFileHeader",
+    "RtlUnwind",
+    "RtlUnwindEx",
+    "RtlVirtualUnwind",
+    "SetFileInformationByHandle",
+    "SetFilePointerEx",
+    "SetFileTime",
+    "SetLastError",
+    "SetThreadStackGuarantee",
+    "Sleep",
+    "SleepConditionVariableSRW",
+    "SleepEx",
+    "SwitchToThread",
+    "TlsAlloc",
+    "TlsFree",
+    "TlsGetValue",
+    "TlsSetValue",
+    "TryAcquireSRWLockExclusive",
+    "TryAcquireSRWLockShared",
+    "WaitForMultipleObjects",
+    "WaitForSingleObject",
+    "WaitForSingleObjectEx",
+    "WaitOnAddress",
+    "WakeAllConditionVariable",
+    "WakeByAddressAll",
+    "WakeByAddressSingle",
+    "WakeConditionVariable",
+    "WideCharToMultiByte",
+    "WriteConsoleW",
+    "WriteFile",
+    "WriteFileEx",
+    "_CxxThrowException",
+    "__C_specific_handler",
+    "_cexit",
+    "_configure_narrow_argv",
+    "_crt_atexit",
+    "_dclass",
+    "_execute_onexit_table",
+    "_fdclass",
+    "_initialize_narrow_environment",
+    "_initialize_onexit_table",
+    "_initterm",
+    "_initterm_e",
+    "_register_onexit_function",
+    "_seh_filter_dll",
+    "calloc",
+    "exp",
+    "exp2",
+    "fabs",
+    "floor",
+    "fmod",
+    "free",
+    "log",
+    "log10",
+    "log2",
+    "lstrlenW",
+    "malloc",
+    "memchr",
+    "memcmp",
+    "memcpy",
+    "memmove",
+    "memset",
+    "pow",
+    "powf",
+    "realloc",
+    "strlen",
+    "trunc",
+    "wcslen",
+];
+
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const LC_SYMTAB: u32 = 0x2;
 const HEADER: usize = 32;
@@ -223,9 +425,12 @@ pub fn unknown_import(dylib: &Path) -> Option<String> {
     let Ok(bytes) = fs::read(dylib) else {
         return Some("the file cannot be read".to_owned());
     };
-    let judged = match Elf::of(&bytes) {
-        Some(elf) => elf_imports(&elf).map(|imports| (LINUX, imports)),
-        None => mach_o_imports(&bytes).map(|imports| (MACOS, imports)),
+    let judged = if let Some(elf) = Elf::of(&bytes) {
+        elf_imports(&elf).map(|imports| (LINUX, imports))
+    } else if let Some(pe) = Pe::of(&bytes) {
+        pe_imports(&pe).map(|imports| (WINDOWS, imports))
+    } else {
+        mach_o_imports(&bytes).map(|imports| (MACOS, imports))
     };
     match judged {
         Ok((functions, imports)) => imports.into_iter().find(|name| !functions.know(name)),
@@ -235,9 +440,11 @@ pub fn unknown_import(dylib: &Path) -> Option<String> {
 
 impl Functions {
     fn know(&self, name: &str) -> bool {
-        self.watched.contains(&name)
-            || self.harmless.contains(&name)
-            || self.harmless_prefixes.iter().any(|p| name.starts_with(p))
+        self.watched.contains(&name) || self.is_harmless(name)
+    }
+
+    pub(crate) fn is_harmless(&self, name: &str) -> bool {
+        self.harmless.contains(&name) || self.harmless_prefixes.iter().any(|p| name.starts_with(p))
     }
 }
 
@@ -246,6 +453,22 @@ fn elf_imports(elf: &Elf<'_>) -> Result<Vec<String>, &'static str> {
         return Err("a direct system call");
     }
     elf.imports().ok_or("no symbol table")
+}
+
+fn pe_imports(pe: &Pe<'_>) -> Result<Vec<String>, &'static str> {
+    if pe.code().ok_or("no sections")?.any(leaves_the_libraries) {
+        return Err("a direct system call");
+    }
+    let functions = pe.functions().ok_or("no import table")?;
+    let named = functions.into_iter().map(|function| {
+        let name = function.name.ok_or("an import by number")?;
+        if crate::pe::is_base_library(&function.library) {
+            Ok(name)
+        } else {
+            Err("a function of another library")
+        }
+    });
+    named.collect()
 }
 
 fn mach_o_imports(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
@@ -277,6 +500,32 @@ fn calls_the_kernel(code: &[u8]) -> bool {
     Decoder::new(64, code, DecoderOptions::NONE)
         .iter()
         .any(|i| i.code() == Code::INVALID || calls.contains(&i.mnemonic()))
+}
+
+/// True when code of Windows makes a system call itself, or reads the block of the process that
+/// holds its variables. `int 0x29` ends the process.
+#[cfg(not(target_arch = "x86_64"))]
+fn leaves_the_libraries(_code: &[u8]) -> bool {
+    true
+}
+
+#[cfg(target_arch = "x86_64")]
+fn leaves_the_libraries(code: &[u8]) -> bool {
+    use iced_x86::{Code, Decoder, DecoderOptions, Mnemonic, Register};
+    const FAIL_FAST: u8 = 0x29;
+    const PROCESS_BLOCK: u64 = 0x60;
+    Decoder::new(64, code, DecoderOptions::NONE)
+        .iter()
+        .any(|i| match i.mnemonic() {
+            _ if i.code() == Code::INVALID => true,
+            Mnemonic::Syscall | Mnemonic::Sysenter => true,
+            Mnemonic::Int => i.immediate8() != FAIL_FAST,
+            _ => {
+                i.segment_prefix() == Register::GS
+                    && i.memory_base() == Register::None
+                    && i.memory_displacement64() == PROCESS_BLOCK
+            }
+        })
 }
 
 struct Symbols {
@@ -409,6 +658,19 @@ mod tests {
     fn a_file_that_is_no_dylib_is_not_judged() {
         assert!(unknown_import(Path::new("/nonexistent")).is_some());
         assert!(unknown_import(Path::new(file!())).is_some());
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn code_of_windows_that_reads_the_block_of_the_process_is_found() {
+        use super::leaves_the_libraries as leaves;
+        // mov rax, gs:[0x60]
+        assert!(leaves(&[0x65, 0x48, 0x8b, 0x04, 0x25, 0x60, 0, 0, 0]));
+        // mov rax, gs:[0x58], the local values of a thread
+        assert!(!leaves(&[0x65, 0x48, 0x8b, 0x04, 0x25, 0x58, 0, 0, 0]));
+        assert!(leaves(&[0x0f, 0x05]), "syscall");
+        assert!(leaves(&[0xcd, 0x2e]), "int 0x2e");
+        assert!(!leaves(&[0xcd, 0x29, 0xcc]), "int 0x29 and int3");
     }
 
     #[cfg(target_arch = "x86_64")]

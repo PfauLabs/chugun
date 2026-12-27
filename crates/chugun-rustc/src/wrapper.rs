@@ -16,7 +16,7 @@ use chugun_action::hit::{self, Lookup, Probe};
 use chugun_action::log::{Event, Log};
 use chugun_action::record::{Record, SpecId};
 use chugun_action::roots::{RootName, Roots, absolute};
-use chugun_action::run;
+use chugun_action::run::{self, Attend};
 use chugun_action::services::Services;
 use chugun_action::snapshot::{Answer, Nanos, Snapshot};
 use chugun_action::worktree::Manifests;
@@ -788,14 +788,14 @@ impl<'a> Guard<'a> {
         let starts_programs = |dylib: &PathBuf| {
             publish::covered_effects(s, p.allowlist, dylib).is_some_and(|names| !names.is_empty())
         };
+        // Windows has no fence, and the watch sees more than a count of the programs.
         let by_watch = clippy.is_some()
-            && has_fence
             && watch.is_some()
-            && p.gathered.dylibs.iter().any(starts_programs);
+            && (cfg!(windows) || has_fence && p.gathered.dylibs.iter().any(starts_programs));
         Self {
             fenced: clippy.filter(|_| has_fence && !by_watch),
             by_watch,
-            offspring: (clippy.is_some() && !has_fence).then(Offspring::watch),
+            offspring: (clippy.is_some() && !has_fence && !by_watch).then(Offspring::watch),
         }
     }
 
@@ -817,6 +817,17 @@ fn linker_env(link: Option<&(Scratch, &LinkInput)>) -> Vec<(OsString, OsString)>
         Some(msvc::environment(file.path(), program))
     });
     env.unwrap_or_default()
+}
+
+fn record_run(s: &Session<'_>, rest: &[OsString], p: &Prepared<'_>, code: i32, run: &run::Run) {
+    let outcome = if code == 0 {
+        SpoolOutcome::Miss
+    } else {
+        SpoolOutcome::Failed
+    };
+    let stderr = run.stderr.as_deref().unwrap_or_default();
+    let files = &p.gathered.known_files;
+    record_call(s, rest, &p.k1, files, outcome, Some(code), stderr);
 }
 
 fn run_and_publish(
@@ -843,17 +854,26 @@ fn run_and_publish(
     let watch = watch(s, program)?;
     let mut guard = Guard::of(s, p, watch.as_ref());
     let before_line = |line: &[u8]| keep_dependencies(s, line, &p.gathered.dependencies);
-    let tool = |env: &run::Env| -> Result<run::Run> {
+    let tool = |env: &run::Env, attendant: Option<&dyn Attend>| -> Result<run::Run> {
         let env = &[env, &link_env].concat();
         let (stdin, slot) = (stdin_of(p)?, p.slot.handover()?);
-        run::tee(program, &run_args, env, stdin, slot, &before_line).context("start rustc")
+        run::tee(
+            program,
+            &run_args,
+            env,
+            stdin,
+            slot,
+            &before_line,
+            attendant,
+        )
+        .context("start rustc")
     };
     let is_first = s.incremental.as_ref().is_none_or(State::is_first);
     let run = run_with_state(s, p.audited.is_none(), &mut |env| {
         let Some(driver) = guard.fenced else {
             return run_watched(watch.as_ref(), env, tool);
         };
-        let run = run_watched(watch.as_ref(), env, |env| {
+        let run = run_watched(watch.as_ref(), env, |env, _| {
             let fenced = sandbox::wrap(driver, &run_args, env);
             let (stdin, slot) = (stdin_of(p)?, p.slot.handover()?);
             fenced.run(stdin, slot).context("start clippy-driver")
@@ -878,21 +898,7 @@ fn run_and_publish(
     };
     let log = s.services.log();
     let label = s.unit.crate_name.to_string();
-    let outcome = if code == 0 {
-        SpoolOutcome::Miss
-    } else {
-        SpoolOutcome::Failed
-    };
-    let stderr = run.stderr.as_deref().unwrap_or_default();
-    record_call(
-        s,
-        rest,
-        &p.k1,
-        &p.gathered.known_files,
-        outcome,
-        Some(code),
-        stderr,
-    );
+    record_run(s, rest, p, code, &run);
     if let Some(record) = &p.audited {
         root_unit(s, p.coord, Some(&record.k2));
         return audit(s, record, code, status).map_err(|e| e.at(Stage::Lookup));
@@ -925,19 +931,19 @@ fn run_and_publish(
 }
 
 /// The loader kills a process whose inserted library it refuses, before rustc starts. rustc then
-/// runs again without the library.
+/// runs again without the library. The same holds for a rustc that chugun cannot follow to its end.
 fn run_watched(
     watch: Option<&Watch>,
     env: &run::Env,
-    tool: impl Fn(&run::Env) -> Result<run::Run>,
+    tool: impl Fn(&run::Env, Option<&dyn Attend>) -> Result<run::Run>,
 ) -> Result<run::Run> {
     let Some(watch) = watch else {
-        return tool(env);
+        return tool(env, None);
     };
     watch.clear().context("empty the log of the watch")?;
-    let run = tool(&[&watch.env(), env].concat())?;
-    if run.code != Some(0) && watch.events().is_none() {
-        return tool(env);
+    let run = tool(&[&watch.env(), env].concat(), watch.attendant())?;
+    if run.code != Some(0) && watch.may_have_failed(run.code) {
+        return tool(env, None);
     }
     Ok(run)
 }

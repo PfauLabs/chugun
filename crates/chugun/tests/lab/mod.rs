@@ -74,6 +74,11 @@ impl Lab {
         os::canonical(self.dir.path().join("work")).unwrap()
     }
 
+    /// A path in the working directory with the separator of the system, as Cargo writes it.
+    pub fn path(&self, rel: &str) -> PathBuf {
+        rel.split('/').fold(self.work(), |dir, step| dir.join(step))
+    }
+
     pub fn home(&self) -> PathBuf {
         os::canonical(self.dir.path()).unwrap()
     }
@@ -271,6 +276,7 @@ impl Unit<'_> {
             .find(|l| l.contains(&needle))
             .cloned()
             .unwrap_or_default();
+        eprintln!("{line}");
         let mut words = line.splitn(5, ' ').skip(2);
         let event = words.next().unwrap_or("").to_owned();
         let detail = words.nth(1).unwrap_or("").to_owned();

@@ -145,7 +145,7 @@ It creates a btrfs volume inside a file in `~/.local/share/chugun`, mounts it no
 
 chugun is young and mostly used on macOS. On Linux it needs glibc to watch macros and to cache executables.
 
-On Windows it works with the MSVC toolchain. It can't watch macros there, so a crate stays uncached when one of its macros reads files or variables.
+On Windows it works with the MSVC toolchain.
 
 The cache is local. To share builds between machines or with CI, use sccache.
 

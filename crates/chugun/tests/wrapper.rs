@@ -1052,11 +1052,7 @@ fn reading_macro(body: &str) -> String {
     )
 }
 
-/// None on Windows, where chugun has no library to put into rustc.
 fn watched_labs() -> Vec<Lab> {
-    if cfg!(windows) {
-        return Vec::new();
-    }
     let nightly = rustc(NIGHTLY).map(Lab::new);
     [Some(stable_lab()), nightly]
         .into_iter()
@@ -1100,14 +1096,24 @@ fn what_a_macro_reads_is_a_read_of_the_record() {
         assert_eq!(run_reader(&lab, &[("ANSWER", "bb")]), moved, "a variable");
         assert_eq!(run_reader(&lab, &[]), moved, "an unset variable");
 
-        for (body, what) in [(&read, "a file"), (&list, "a listing"), (&probe, "a probe")] {
+        let entries = format!("std::fs::read_dir({dir:?}).unwrap().map(|e| e.unwrap().metadata()");
+        let sizes = format!("{entries}.unwrap().len() as usize).sum()");
+        let times = format!("{entries}.unwrap().modified().map_or(0, |_| 1)).sum()");
+        let mut cases = vec![(&read, "a file"), (&list, "a listing"), (&probe, "a probe")];
+        // Elsewhere, such a call starts at a descriptor, and no read describes it.
+        if cfg!(windows) {
+            cases.push((&sizes, "a size in a listing"));
+            cases.push((&times, "a time in a listing"));
+        }
+        for (body, what) in cases {
             lab.write("world/data.txt", "one");
             lab.write("pm/src/lib.rs", &reading_macro(body));
             lab.unit("pm").proc_macro().run();
             assert_eq!(run_reader(&lab, &[]), published, "{what}");
             assert_eq!(run_reader(&lab, &[]), hit, "{what}");
             match what {
-                "a file" => lab.write("world/data.txt", "three"),
+                "a file" | "a size in a listing" => lab.write("world/data.txt", "three"),
+                "a time in a listing" => lab.write("world/data.txt", "one"),
                 "a listing" => lab.write("world/more.txt", ""),
                 _ => lab.remove("world/data.txt"),
             }
@@ -1151,7 +1157,9 @@ fn stable_part(file: &Path) -> Vec<u8> {
     bytes
 }
 
-/// The proxy of rustup and a wrapper script start rustc in their place.
+/// The proxy of rustup and a wrapper script start rustc in their place. On Windows, Cargo starts the
+/// rustc of the toolchain itself, and chugun does not follow the child of a proxy.
+#[cfg(unix)]
 #[test]
 fn a_macro_is_watched_when_another_program_starts_rustc() {
     for lab in watched_labs() {
@@ -1296,9 +1304,10 @@ fn a_file_below_the_manifest_directory_is_read_in_each_worktree() {
         assert_eq!(build("one").0, "miss-published");
         let (event, dep_info) = build("two");
         assert_eq!(event, "hit", "an equal file");
-        let own = lab.work().join("two/abi.json");
+        let own = lab.path("two/abi.json");
         assert!(dep_info.contains(own.to_str().unwrap()), "{dep_info}");
-        assert!(!dep_info.contains("/one/"), "{dep_info}");
+        let other = ["", "one", ""].join(std::path::MAIN_SEPARATOR_STR);
+        assert!(!dep_info.contains(&other), "{dep_info}");
         assert_eq!(build("three").0, "miss-published", "another file");
         lab.write("two/abi.json", "{  }");
         assert_ne!(build("two").0, "hit", "an edited file");
@@ -1657,20 +1666,29 @@ fn manifest_reading_macro_keys_on_the_manifest() {
 /// directory above, and read a file of the workspace or ask a database.
 #[test]
 fn a_reviewed_client_of_a_database_is_cached_while_it_reads_files() {
+    let echo = if cfg!(windows) {
+        format!(
+            "Command::new({:?}).args([\"/C\", \"echo.\"])",
+            std::env::var("ComSpec").unwrap()
+        )
+    } else {
+        "Command::new(\"echo\")".to_owned()
+    };
     let source = "extern crate proc_macro;\nuse proc_macro::TokenStream;\n#[proc_macro]\n\
          pub fn query(_: TokenStream) -> TokenStream {\n\
-         let echo = std::process::Command::new(\"echo\").output().unwrap();\n\
-         assert_eq!(echo.stdout, b\"\\n\");\n\
+         let echo = std::process::ECHO.output().unwrap();\n\
+         assert_eq!(echo.stdout.trim_ascii(), b\"\");\n\
          let dir = std::env::current_dir().unwrap();\n\
          let found = dir.ancestors().map(|d| d.join(\".env\")).find(|f| f.exists());\n\
          let text = found.map_or(String::new(), |f| std::fs::read_to_string(f).unwrap());\n\
          if text == \"online\" { let _ = std::net::TcpStream::connect(\"127.0.0.1:1\"); }\n\
          text.len().to_string().parse().unwrap() }\n\
-         #[proc_macro]\npub fn idle(_: TokenStream) -> TokenStream { \"1\".parse().unwrap() }\n";
+         #[proc_macro]\npub fn idle(_: TokenStream) -> TokenStream { \"1\".parse().unwrap() }\n"
+        .replace("ECHO", &echo);
     for lab in watched_labs() {
         let pm = lab.registry_package("pm", "1.0.0");
         fs::create_dir_all(pm.join("src")).unwrap();
-        fs::write(pm.join("src/lib.rs"), source).unwrap();
+        fs::write(pm.join("src/lib.rs"), &source).unwrap();
         let macros = lab.unit("pm").proc_macro();
         macros.source(&pm.join("src/lib.rs")).run();
         let list = lab.home().join("allow.toml");
@@ -1764,7 +1782,7 @@ fn the_workspace_that_cargo_finds_for_a_macro_is_a_read_of_the_record() {
     for lab in watched_labs() {
         let list = asks_cargo(&lab);
         let build = |tree: &str| {
-            let root = lab.work().join(tree);
+            let root = lab.path(tree);
             let ran = lab
                 .unit("app")
                 .externs("pm", "pm", DLL_EXTENSION)
@@ -1774,7 +1792,7 @@ fn the_workspace_that_cargo_finds_for_a_macro_is_a_read_of_the_record() {
                 .env("CARGO", env!("CARGO"))
                 .env(
                     "CARGO_MANIFEST_DIR",
-                    root.join("crates/app").to_str().unwrap(),
+                    lab.path(&format!("{tree}/crates/app")).to_str().unwrap(),
                 )
                 .env("CHUGUN_ALLOWLIST", list.to_str().unwrap())
                 .run();
