@@ -272,6 +272,59 @@ version = "0.10.0"
 class = "located"
 with = ["refinery-core-0.10.2"]
 
+# `#[wasm_bindgen]` reads CARGO_MANIFEST_DIR in each call. It joins it with the path of a local JS
+# module, reads the module and emits `include_str!` of it. For a module, also one of npm, it asks
+# whether `package.json` is there, and only then its path is in the output. The check of the outputs
+# for the working directory finds that path and ties the record to the worktree. The other reads are
+# variables, and the watch reports them.
+[[macro]]
+name = "wasm-bindgen-macro"
+version = "0.2.123"
+class = "located"
+with = ["wasm-bindgen-macro-support-0.2.123"]
+
+[[macro]]
+name = "wasm-bindgen-macro"
+version = "0.2.125"
+class = "located"
+with = ["wasm-bindgen-macro-support-0.2.125"]
+
+[[macro]]
+name = "wasm-bindgen-macro"
+version = "0.2.126"
+class = "located"
+with = ["wasm-bindgen-macro-support-0.2.126"]
+
+[[macro]]
+name = "wasm-bindgen-macro"
+version = "0.2.127"
+class = "located"
+with = ["wasm-bindgen-macro-support-0.2.127"]
+
+[[macro]]
+name = "wasm-bindgen-macro"
+version = "0.2.128"
+class = "located"
+with = ["wasm-bindgen-macro-support-0.2.128"]
+
+[[macro]]
+name = "wasm-bindgen-macro"
+version = "0.2.129"
+class = "located"
+with = ["wasm-bindgen-macro-support-0.2.129"]
+
+[[macro]]
+name = "wasm-bindgen-macro"
+version = "0.2.130"
+class = "located"
+with = ["wasm-bindgen-macro-support-0.2.130"]
+
+[[macro]]
+name = "wasm-bindgen-macro"
+version = "0.2.131"
+class = "located"
+with = ["wasm-bindgen-macro-support-0.2.131"]
+
 # The macros of sqlx read `.env`, the variables and the files of `.sqlx`, or they connect to a
 # database. They start only `cargo metadata`, whose answer is the workspace root, and use it and
 # CARGO_MANIFEST_DIR only to find files. `migrate!` and `query_file!` name their files to rustc.

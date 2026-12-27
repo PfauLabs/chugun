@@ -1391,6 +1391,68 @@ fn a_file_below_the_manifest_directory_is_read_in_each_worktree() {
     }
 }
 
+/// `#[wasm_bindgen]` works like this macro: it reads `CARGO_MANIFEST_DIR` in each call, and its
+/// output holds the path of `package.json` when there is one.
+#[test]
+fn a_path_that_a_located_macro_puts_out_stays_in_its_worktree() {
+    for lab in watched_labs() {
+        let pm = lab.registry_package("pm", "1.0.0");
+        fs::create_dir_all(pm.join("src")).unwrap();
+        fs::write(
+            pm.join("src/lib.rs"),
+            "extern crate proc_macro;\nuse proc_macro::TokenStream;\n#[proc_macro]\n\
+             pub fn package(_: TokenStream) -> TokenStream {\n\
+             let dir = std::path::PathBuf::from(std::env::var_os(\"CARGO_MANIFEST_DIR\").unwrap());\n\
+             let file = dir.join(\"package.json\");\n\
+             let path = if file.exists() { file.to_str().unwrap() } else { \"\" };\n\
+             format!(\"{path:?}\").parse().unwrap() }\n",
+        )
+        .unwrap();
+        lab.unit("pm")
+            .proc_macro()
+            .source(&pm.join("src/lib.rs"))
+            .run();
+        let list = lab.home().join("allow.toml");
+        fs::write(
+            &list,
+            "[[macro]]\nname = \"pm\"\nversion = \"1.0.0\"\nclass = \"located\"\n",
+        )
+        .unwrap();
+        let build = |tree: &str| {
+            let root = lab.work().join(tree);
+            let out = root.join("target/debug/deps");
+            let ran = lab
+                .unit("app")
+                .externs("pm", "pm", DLL_EXTENSION)
+                .source(Path::new("src/lib.rs"))
+                .cwd(&root)
+                .out(&out)
+                .env("CARGO_MANIFEST_DIR", root.to_str().unwrap())
+                .env("CHUGUN_ALLOWLIST", list.to_str().unwrap())
+                .run();
+            assert!(ran.ok, "{}", ran.stderr);
+            let library = fs::read(out.join("libapp-app.rlib")).unwrap();
+            let file = root.join("package.json");
+            let path = file.to_str().unwrap().as_bytes();
+            (ran.event, library.windows(path.len()).any(|w| w == path))
+        };
+        for tree in ["one", "two"] {
+            lab.write(
+                &format!("{tree}/src/lib.rs"),
+                "pub static PACKAGE: &str = pm::package!();\n",
+            );
+        }
+        assert_eq!(build("one"), ("miss-published".to_owned(), false));
+        assert_eq!(build("two"), ("hit".to_owned(), false), "no package.json");
+        for tree in ["one", "two"] {
+            lab.write(&format!("{tree}/package.json"), "{}");
+            let (event, holds_own_path) = build(tree);
+            assert_ne!(event, "hit", "{tree} has a package.json");
+            assert!(holds_own_path, "{tree}");
+        }
+    }
+}
+
 /// `embed_migrations!` of refinery works like this macro: it walks a directory below
 /// `CARGO_MANIFEST_DIR` and names each file to rustc by its full path.
 #[test]
