@@ -56,7 +56,7 @@ An executable is a `bin` crate (also an example or a build script) or a test or 
 
 K1 holds the same parts as for a library, and these parts in addition.
 
-- The linker identity: the digest of the linker program (`-C linker`, or `cc` from `PATH`), its `--version` text, and the digests of the `ld` and `clang` programs that it names. The wrapper asks the linker on every call, so a switch of Xcode changes K1. "Links on Linux" has the parts of a GNU linker.
+- The linker identity: the digest of the linker program (`-C linker`, or `cc` from `PATH`), its `--version` text, and the digests of the `ld` and `clang` programs that it names. A switch of Xcode changes K1. "Links on Linux" has the parts of a GNU linker.
 - On macOS, the SDK: the real path of `SDKROOT` or of `xcrun --show-sdk-path --sdk macosx`, and the digests of `SDKSettings.json` and `usr/lib/libSystem.tbd`. The answers of `xcrun`, `cc` and `ld` are kept in `<store>/answers/` for the version and the tool directories of Xcode, the version of the system and the environment. Tools outside Xcode and `/usr/bin` are asked on each link. `MACOSX_DEPLOYMENT_TARGET` and `SDKROOT` are key environment variables already. These digests are a cheap pre-filter. The exact SDK inputs are read facts, see "Linker inputs".
 - On macOS, the libraries named by `-l`: a `-L native` directory file, or the SDK file that `ld` finds. A `.dylib` or `.tbd` file in a `-L native` directory is a key input, like a `.a` file.
 - The path of the output directory and the path of each `--extern` file, with root tokens, because the debug map holds them.
@@ -229,7 +229,7 @@ On stable, rustc does not say which libraries it loaded. In a target directory o
 An entry is keyed by the digest of the library, so it holds in each worktree and never goes stale.
 
 - Rustc loads the `--extern` libraries, and then each crate that the metadata of a loaded crate names. That metadata names only crates that its own compile got with `--extern`. The closure over the `externs` entries is thus a superset of what rustc can load. K1 holds each file in the search directories that has the name of a member of the closure, also a twin in another directory. A proc macro ends a branch, because rustc does not load the dependencies of a macro.
-- All units of a target directory ask for the same libraries. So chugun keeps the digests of the libraries in one file per target directory (`<store>/statcache/batch/`), and the names from the `externs` entries in another one (`<store>/lineage/<target directory>.stems`). Each call reads both files once and appends what is new. A digest counts only while the file has the same size, times and inode, so a library that Cargo writes again is read again.
+- All units of a target directory ask for the same libraries. So chugun keeps the digests of the libraries in one file per target directory (`<store>/statcache/batch/`), and the names from the `externs` entries in another one (`<store>/lineage/<target directory>.stems`). Each call reads both files once and appends what is new. A file starts again at 4 MB, because the entries per library stay. A digest counts only while the file has the same size, times and inode, so a library that Cargo writes again is read again.
 - When one entry is missing, or a `-L crate` directory is set, K1 holds all library files in the search directories. K1 names the case.
 - Cargo starts a dependent when it reads the notice of the metadata file, before the compile ends. chugun writes the `externs` entry of the metadata before it passes this notice on.
 

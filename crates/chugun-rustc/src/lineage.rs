@@ -167,16 +167,12 @@ pub struct Libraries<'a> {
     digests: Batch<'a>,
     lineage: Lineage,
     file: PathBuf,
-    lines: usize,
     /// The stems of the `--extern` libraries by the digest of the library. Like the entries of
     /// [`Lineage`], they never go stale.
     stems: HashMap<Digest, Vec<String>>,
-    new: Vec<Digest>,
+    /// The lines of the stems that the file does not hold yet.
+    new: String,
 }
-
-/// The file of the stems is written again without the libraries that are gone when it has more
-/// lines than this beyond two for each file.
-const SPARE_LINES: usize = 1000;
 
 impl<'a> Libraries<'a> {
     /// # Errors
@@ -190,17 +186,16 @@ impl<'a> Libraries<'a> {
         let bytes = present(fs::read(&file))
             .context(file.display())?
             .unwrap_or_default();
-        let lines = || bytes.split(|b| *b == b'\n');
         Ok(Self {
-            digests: services.digests.shared_batch(&name)?,
+            digests: services.digests.batch(&name)?,
             lineage,
             file,
-            lines: lines().count(),
             // A line that a crash cut is no JSON, also when the next line follows the cut directly.
-            stems: lines()
+            stems: bytes
+                .split(|b| *b == b'\n')
                 .filter_map(|line| serde_json::from_slice(line).ok())
                 .collect(),
-            new: Vec::new(),
+            new: String::new(),
         })
     }
 
@@ -215,31 +210,18 @@ impl<'a> Libraries<'a> {
             let stems = found
                 .iter()
                 .map(|d| stem(Path::new(&d.file)))
-                .collect::<Option<_>>()?;
+                .collect::<Option<Vec<String>>>()?;
+            self.new += &serde_json::to_string(&(library, &stems)).ok()?;
+            self.new.push('\n');
             self.stems.insert(*library, stems);
-            self.new.push(*library);
         }
         self.stems.get(library).map(Vec::as_slice)
     }
 
     /// Writes the new answers. Without them the next call asks for each library again.
     pub fn save(self) {
-        let present: BTreeSet<Digest> = self.digests.digests().collect();
-        let line = |library: &Digest| {
-            let stems = self.stems.get(library)?;
-            let line = serde_json::to_string(&(library, stems)).ok()?;
-            Some(line + "\n")
-        };
         // Best effort: the entries of the lineage stay.
-        let _ = if self.lines > 2 * present.len() + SPARE_LINES {
-            let lines: String = present.iter().filter_map(line).collect();
-            files::write_atomic(&self.file, lines.as_bytes())
-        } else if self.new.is_empty() {
-            Ok(())
-        } else {
-            let lines: String = self.new.iter().filter_map(line).collect();
-            files::append(&self.file, lines.as_bytes())
-        };
+        let _ = files::add_lines(&self.file, &self.new);
         self.digests.save();
     }
 }

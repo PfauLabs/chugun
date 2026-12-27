@@ -477,7 +477,6 @@ mod delivery {
 
 #[cfg(test)]
 mod stamps {
-    use std::collections::BTreeSet;
     use std::fs;
 
     use proptest::prelude::*;
@@ -587,11 +586,8 @@ mod stamps {
                     format!("{fingerprint}\t{recorded}\t{wrong}\t{}\n", path.display()),
                 )
                 .unwrap();
-                let answers = || {
-                    [cache.batch("unit"), cache.shared_batch("unit")]
-                        .map(|batch| batch.unwrap().answer(&path))
-                };
-                prop_assert_eq!(answers(), [Answer::Have(wrong); 2]);
+                let answer = || cache.batch("unit").unwrap().answer(&path);
+                prop_assert_eq!(answer(), Answer::Have(wrong));
 
                 let mut changed = bytes.clone();
                 let i = flip.index(changed.len());
@@ -600,16 +596,16 @@ mod stamps {
                 if restore_mtime {
                     File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
                 }
-                prop_assert_eq!(answers(), [Answer::Have(Digest::of(&changed)); 2]);
+                prop_assert_eq!(answer(), Answer::Have(Digest::of(&changed)));
             }
         }
     }
 
     proptest! {
-        /// Many processes append to a shared batch file, and one of them can die in a write. The
+        /// Many processes append to a batch file, and one of them can die in a write. The
         /// line that it cut never gives a file the digest of another one.
         #[test]
-        fn a_cut_line_of_a_shared_batch_gives_no_wrong_digest(
+        fn a_cut_line_of_a_batch_gives_no_wrong_digest(
             cut in any::<prop::sample::Index>(),
         ) {
             let dir = tempfile::tempdir().unwrap();
@@ -625,7 +621,7 @@ mod stamps {
                 format!("{fingerprint}\t{recorded}\t{}\t{text}\n", Digest::of(text.as_bytes()))
             });
             fs::write(&batch_file, [&first[..cut.index(first.len())], &second].concat()).unwrap();
-            let mut batch = cache.shared_batch("units").unwrap();
+            let mut batch = cache.batch("units").unwrap();
             for path in &files {
                 let content = Digest::of(path.to_str().unwrap().as_bytes());
                 prop_assert_eq!(batch.answer(path), Answer::Have(content));
@@ -635,26 +631,27 @@ mod stamps {
 
     /// The calls of one build append to one file and see the entries of each other.
     #[test]
-    fn a_shared_batch_keeps_the_entries_of_each_call() {
+    fn a_batch_keeps_the_entries_of_each_call() {
         let dir = tempfile::tempdir().unwrap();
         let cache = DigestCache::new(dir.path().join("statcache"));
         let files = ["old", "new"].map(|name| dir.path().join(name));
         for path in &files {
             fs::write(path, path.to_str().unwrap()).unwrap();
         }
-        let known = || -> BTreeSet<Digest> {
-            let batch = cache.shared_batch("units").unwrap();
-            batch.digests().collect()
+        let known = || {
+            let kept = fs::read_dir(dir.path().join("statcache/batch"));
+            let mut files = kept.into_iter().flatten().flatten();
+            files
+                .next()
+                .map_or_else(String::new, |f| fs::read_to_string(f.path()).unwrap())
         };
         // No cache keeps the digest of a file that is younger than the racy margin. The new file is
         // asked for first, so the old one is past the margin when the new one is.
         let [old, new] = files
             .each_ref()
-            .map(|p| Digest::of(p.to_str().unwrap().as_bytes()));
+            .map(|p| Digest::of(p.to_str().unwrap().as_bytes()).to_hex());
         while !known().contains(&new) {
-            let [old, new] = files
-                .each_ref()
-                .map(|path| (path, cache.shared_batch("units")));
+            let [old, new] = files.each_ref().map(|path| (path, cache.batch("units")));
             let batches = [new, old].map(|(path, batch)| {
                 let mut batch = batch.unwrap();
                 batch.answer(path);

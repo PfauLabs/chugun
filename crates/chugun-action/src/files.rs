@@ -42,12 +42,22 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&temp, path)
 }
 
-/// Adds `lines` at the end of the file with one write, so the lines of two processes do not mix.
-/// Makes the file and its directory when they are absent. After a crash the last line can be cut.
+/// The size at which [`add_lines`] starts a file again.
+const FULL: u64 = 4 << 20;
+
+/// Adds lines at the end of a file that many processes add to. Each one uses one write, so their
+/// lines do not mix. A reader must refuse a line that a crash cut, and must do without the lines
+/// of a full file, which starts again.
 ///
 /// # Errors
 /// Returns an error when the directory or the file cannot be written.
-pub fn append(path: &Path, lines: &[u8]) -> io::Result<()> {
+pub fn add_lines(path: &Path, lines: &str) -> io::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    if fs::metadata(path).is_ok_and(|file| file.len() > FULL) {
+        return write_atomic(path, lines.as_bytes());
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -55,5 +65,26 @@ pub fn append(path: &Path, lines: &[u8]) -> io::Result<()> {
         .append(true)
         .create(true)
         .open(path)?;
-    file.write_all(lines)
+    file.write_all(lines.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::{FULL, add_lines};
+
+    #[test]
+    fn a_full_file_of_lines_starts_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sub/lines");
+        add_lines(&file, "a\n").unwrap();
+        add_lines(&file, "").unwrap();
+        add_lines(&file, "b\n").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a\nb\n");
+        let full = fs::File::options().write(true).open(&file).unwrap();
+        full.set_len(FULL + 1).unwrap();
+        add_lines(&file, "c\n").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "c\n");
+    }
 }

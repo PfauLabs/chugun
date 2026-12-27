@@ -9,7 +9,7 @@ use chugun_store::os::Stat;
 
 use crate::digest::{Digest, hash_file};
 use crate::error::{Context, Error, Result};
-use crate::files::{append, present, write_atomic};
+use crate::files::{add_lines, present};
 
 /// Why a file cannot be answered for. The file may exist, so this never means absence.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -383,7 +383,7 @@ struct Entry {
 
 impl Entry {
     fn answers(&self, now: Fingerprint) -> bool {
-        self.fp == now && self.recorded - now.newest_ns() >= RACY_MARGIN_NS
+        self.fp == now && now.settled_before(Nanos(self.recorded))
     }
 
     fn to_line(self, path: &str) -> String {
@@ -410,31 +410,18 @@ impl Entry {
     }
 }
 
-/// What a batch file holds after a call saves its batch.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Keeps {
-    /// The entries that the last call used. One caller asks for the same files each time.
-    LastCall,
-    /// The entries of all calls. The calls append at the same time, and each one asks for
-    /// other files.
-    EachCall { lines: usize },
-}
-
 /// The stat cache entries of one caller in one file, so that a caller that asks for many
-/// files reads one entry file instead of one per path. An entry follows the trust rule of
+/// files reads one entry file instead of one per path. Many processes can use one batch at the
+/// same time, such as the units of one target directory. An entry follows the trust rule of
 /// [`DigestCache`]: an equal fingerprint, taken when the file was older than the racy margin.
 /// A path with no trusted entry goes to the [`DigestCache`].
 pub struct Batch<'a> {
     cache: &'a DigestCache,
     file: PathBuf,
-    keeps: Keeps,
-    old: HashMap<String, Entry>,
-    new: Vec<(String, Entry)>,
+    known: HashMap<String, Entry>,
+    /// The lines of the entries that the file does not hold yet.
+    new: String,
 }
-
-/// A shared batch file is written again without its replaced entries when it has more lines than
-/// this beyond two for each path.
-const SPARE_LINES: usize = 1000;
 
 impl DigestCache {
     /// The batch of the caller `name`. The first run of a caller has no batch file yet.
@@ -442,19 +429,6 @@ impl DigestCache {
     /// # Errors
     /// Returns an error when the batch file exists and cannot be read.
     pub fn batch(&self, name: &str) -> Result<Batch<'_>> {
-        self.open_batch(name, |_| Keeps::LastCall)
-    }
-
-    /// The batch `name` of many callers that run at the same time, such as the units of one
-    /// target directory.
-    ///
-    /// # Errors
-    /// Returns an error when the batch file exists and cannot be read.
-    pub fn shared_batch(&self, name: &str) -> Result<Batch<'_>> {
-        self.open_batch(name, |lines| Keeps::EachCall { lines })
-    }
-
-    fn open_batch(&self, name: &str, keeps: impl FnOnce(usize) -> Keeps) -> Result<Batch<'_>> {
         let file = self
             .dir
             .join("batch")
@@ -465,9 +439,8 @@ impl DigestCache {
         Ok(Batch {
             cache: self,
             file,
-            keeps: keeps(text.lines().count()),
-            old: text.lines().filter_map(Entry::from_line).collect(),
-            new: Vec::new(),
+            known: text.lines().filter_map(Entry::from_line).collect(),
+            new: String::new(),
         })
     }
 }
@@ -486,10 +459,7 @@ impl Batch<'_> {
         let Some(text) = path.to_str().filter(|t| !t.contains(['\t', '\n', '\r'])) else {
             return (self.cache.answer(path), Some(before));
         };
-        if let Some(entry) = self.old.get(text).filter(|entry| entry.answers(before)) {
-            if self.keeps == Keeps::LastCall {
-                self.new.push((text.to_owned(), *entry));
-            }
+        if let Some(entry) = self.known.get(text).filter(|entry| entry.answers(before)) {
             return (Answer::Have(entry.digest), Some(before));
         }
         let recorded = Nanos::now().0;
@@ -503,10 +473,8 @@ impl Batch<'_> {
                 recorded,
                 digest,
             };
-            self.new.push((text.to_owned(), entry));
-            if self.keeps != Keeps::LastCall {
-                self.old.insert(text.to_owned(), entry);
-            }
+            self.new += &entry.to_line(text);
+            self.known.insert(text.to_owned(), entry);
         }
         (answer, Some(before))
     }
@@ -516,25 +484,10 @@ impl Batch<'_> {
         answer
     }
 
-    /// The digests of the files that a shared batch knows.
-    pub fn digests(&self) -> impl Iterator<Item = Digest> {
-        self.old.values().map(|entry| entry.digest)
-    }
-
-    /// Writes the entries of this run. A failure keeps the old file, which stays correct. A call
-    /// that appends while another one writes the shared file again can lose its entries, and the
-    /// next call then asks the [`DigestCache`].
+    /// Adds the entries of this run to the file. Without them the next call asks the
+    /// [`DigestCache`].
     pub fn save(self) {
-        let new = || self.new.iter().map(|(path, entry)| entry.to_line(path));
-        // Best effort: the entries are optional, and a leftover temp file is harmless.
-        let _ = match self.keeps {
-            Keeps::LastCall => write_atomic(&self.file, new().collect::<String>().as_bytes()),
-            Keeps::EachCall { .. } if self.new.is_empty() => Ok(()),
-            Keeps::EachCall { lines } if lines > 2 * self.old.len() + SPARE_LINES => {
-                let all = self.old.iter().map(|(path, entry)| entry.to_line(path));
-                write_atomic(&self.file, all.collect::<String>().as_bytes())
-            }
-            Keeps::EachCall { .. } => append(&self.file, new().collect::<String>().as_bytes()),
-        };
+        // Best effort: the entries are optional.
+        let _ = add_lines(&self.file, &self.new);
     }
 }
