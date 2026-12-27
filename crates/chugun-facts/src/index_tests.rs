@@ -4,8 +4,8 @@ use proptest::prelude::*;
 
 use crate::index::{IndexView, build};
 use crate::model::{
-    AllocFacts, AllocatorKind, DefKind, DefRow, Facts, FileRow, Header, MacroKind, MacroRow, Names,
-    TypeKind, TypeRow, UnitKind, UseKind, UseRow, Vis,
+    DefKind, DefRow, Facts, FileRow, Header, MacroKind, MacroRow, Names, TypeKind, TypeRow,
+    UnitKind, UseKind, UseRow, Vis,
 };
 
 const PATH: &str = if cfg!(windows) {
@@ -21,40 +21,21 @@ struct Builder {
 
 impl Builder {
     fn new() -> Self {
-        let facts = Facts {
-            header: Header {
-                toolchain: "t".into(),
-                producer: "p".into(),
-                crate_name: "c".into(),
-                unit: UnitKind::Lib,
-                sections: 1,
-                cwd: "/".into(),
-                argv: Vec::new(),
-            },
-            files: vec![FileRow {
-                path: PATH.into(),
-                digest: [7; 32],
-                len: 1000,
-                external: false,
-            }],
-            inputs: Vec::new(),
-            names: Vec::new(),
-            defs: Vec::new(),
-            uses: Vec::new(),
-            types: Vec::new(),
-            impls: Vec::new(),
-            macros: Vec::new(),
-            iface: Vec::new(),
-            instances: Vec::new(),
-            layouts: Vec::new(),
-            exported: Vec::new(),
-            alloc: AllocFacts {
-                has_global_allocator: false,
-                has_alloc_error_handler: false,
-                kind: AllocatorKind::None,
-                items: Vec::new(),
-            },
-        };
+        let mut facts = Facts::new(Header {
+            toolchain: "t".into(),
+            producer: "p".into(),
+            crate_name: "c".into(),
+            unit: UnitKind::Lib,
+            sections: 1,
+            cwd: "/".into(),
+            argv: Vec::new(),
+        });
+        facts.files.push(FileRow {
+            path: PATH.into(),
+            digest: [7; 32],
+            len: 1000,
+            external: false,
+        });
         Self {
             names: Names::default(),
             facts,

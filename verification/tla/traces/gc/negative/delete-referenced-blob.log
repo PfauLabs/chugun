@@ -1,8 +1,11 @@
 1 lock
 1 rec k1 b1
 1 rec k2 b1
-1 scan1 |
+1 scan1  | 
 1 delrec k1
 1 sweep
+1 aside b1
+1 settled
+1 rescan
 1 delblob b1
 1 unlock

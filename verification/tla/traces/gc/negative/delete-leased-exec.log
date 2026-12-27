@@ -1,6 +1,7 @@
 1 lock
 1 exec x1
-1 scan1 | | x1
+1 scan1  | 
 1 sweep
+1 moment x1
 1 delexec x1
 1 unlock

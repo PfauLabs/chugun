@@ -14,7 +14,7 @@ The report shows apparent and physical bytes of the store before and after, and 
 
 After a compile, the wrapper reads the time of `<store>/coord/gc.stamp`. When it is one hour old, the wrapper sets it to now and starts `chugun gc --auto` in the background. A new store waits one hour. The collection writes one line `collected label=gc blobs=<n> bytes=<n>` to the log of the store, or the reason why it failed.
 
-A collection holds the store lock, so a build waits for it. The collection of a store with 288 records takes 0.05 s.
+Builds go on while a collection runs, see "Locks". The collection of a store with 50000 records, 200000 blobs and 100000 units in target directories takes one to two minutes on a busy machine. The longest hit in this time took 36 ms, and 10 ms without a collection.
 
 ## Settings
 
@@ -84,20 +84,69 @@ A collection removes an exec directory unless one of these holds.
 1. A live session leases a path under the directory.
 2. A held record names the blob of the directory.
 
-The report counts the removed directories as kind `exec`.
+The report counts the removed directories as kind `exec`. A directory that found no moment of the store lock in 10 s stays for the next collection, and the report counts it as postponed.
 
 ## Rules
 
-1. A record is deleted only if it is superseded or expired, and no lease and no target directory holds it.
+1. A record is deleted only if it is superseded or expired, and no lease and no target directory holds it. A record that a build uses at the time of the delete, or used since the scan, is not deleted.
 2. A record is expired when its last use is `keep_days` old.
 3. A record is evicted only if the store is above its cap or the volume is below its floor, and no lease holds its key.
-4. A blob is deleted only if no remaining record and no remaining file that is not a record names it.
-5. If the bytes of one record file cannot be read, the blob sweep and the eviction are skipped.
+4. A blob is deleted only if no remaining record and no remaining file that is not a record names it. This holds at the scan, and again after each publish that began before the blob went aside.
+5. If the bytes of one record file or one directory of records cannot be read, the blob sweep and the eviction are skipped. If this occurs at the second look, each blob comes back.
 6. Staging directories and temporary files older than one hour are removed.
 
-## Store lock
+## Locks
 
-`<store>/coord/gc.lock` is a `flock`. A wrapper holds it shared while it creates its lease, while it writes a manifest line, and during a whole publish. The collector holds it exclusive for the whole run. So the collector never sees a half publish or a new lease, and a publish that shares a blob with a deleted record cannot lose the blob. The kernel releases the lock when a process dies.
+The collector scans the store without a lock that a build waits for. The scan takes most of the time, and the time grows with the store. The kernel releases each lock when its process dies.
+
+| Lock | Holder | Purpose |
+|---|---|---|
+| `<store>/coord/collect.lock` | The collector for its whole run, and `chugun compact` for one batch, exclusive | Only one process deletes or replaces objects. No build takes this lock. |
+| `<store>/coord/gc.lock`, the store lock | A wrapper, shared: while it creates its lease, while it writes a manifest line, and during a whole publish | The collector sees no half publish. |
+| The same | The collector, exclusive, for moments | See "Moments". |
+| `<store>/coord/flight/<xx>/<rest>.interest` | A wrapper, shared, from before the first lookup of the key until its end | The record of the key is in use. |
+| The same | The collector, exclusive, for the delete of one record | A build that wants the same key waits for one delete. |
+
+### Steps of a collection
+
+1. Take the lock of the collector. Bring back each object that a killed collection left aside.
+2. Read the records, then the leases, then the manifests. The order is important. A build that used a record before step 2 has its lease until its manifest line is there, so the collector sees one of the two. A build that uses a record later changes the time of the record file.
+3. Make the plan of the superseded, expired and evicted records.
+4. Delete each record of the plan. The collector tries the exclusive interest lock of the key. If a build has the key, the record stays. If the time of the record file is not the one of step 2, the record stays. The clock of some file systems moves in steps of up to 16 ms. A build that uses a record in the same step as step 2, and ends before the delete, is not seen. That costs a later compile.
+5. Move each blob that no remaining record names from `objects/` and `packed/` to `aside/`. A reader looks there too, so it finds the blob at each instant. A publish does not look there, so it stores the same bytes again.
+6. Wait until each publish that runs now has ended. Such a publish can have found the blob before step 5, and its record can come later.
+7. Read the record files that are new or have another time than in step 2. Bring back each blob that one of them names. Delete the others.
+8. Delete the exec directories that nothing holds.
+9. Remove old staging files, shorten the manifests, and remove old facts.
+
+When step 5 finds no blob, steps 6 and 7 do not run.
+
+### The wait for publishes
+
+Step 6 ends when one of these occurs. The collector looks each 20 ms.
+
+- For one moment, nobody holds the store lock. The collector takes the exclusive lock without a wait and releases it at once.
+- Each build that had a lease on a key at the start of step 6 has ended. New builds do not count. So the wait ends also when builds hold the store lock all the time.
+
+A build that hangs during its publish stops the collection at this step. Other builds do not notice it.
+
+### Moments
+
+Steps 8 and 9 need the exclusive store lock, because a test runner finds a clone and leases it in one hold of the store lock, and a wrapper opens a manifest and writes its line in one hold.
+
+- The collector takes the lock only when nobody holds it. It never waits in the lock, so no build waits for a build.
+- The collector starts no new work 10 ms after it took the lock. Then it releases the lock for at least 20 ms.
+- In one moment, the collector reads the leases of the live sessions, renames exec directories to `staging/`, and replaces manifests. It deletes the renamed directories without the lock.
+- A manifest that got a line since step 2 stays as it is until the next collection.
+- When no moment comes for 10 s, the rest of the work stays for the next collection.
+
+So a build waits for one moment at most each time it takes the store lock. The length of a moment depends on the number of live sessions and not on the size of the store.
+
+### Two versions of chugun on one store
+
+A collector of chugun 0.4.5 or older holds the store lock exclusive for its whole run, and builds wait for it. It does not know `aside/` and `collect.lock`. Both collectors can run at the same time. Each one deletes only what no record names, and the later one deletes less.
+
+A wrapper of chugun 0.4.5 or older has the same leases and takes the same interest lock and store lock, so its publish loses no blob. It does not look in `aside/`. If it needs a blob that is aside, it compiles.
 
 ## Trace log
 
@@ -105,14 +154,20 @@ With `CHUGUN_TRACE=<file>`, a collection writes these lines.
 
 | Event | Meaning |
 |---|---|
-| `lock` | The exclusive lock is held. |
+| `lock` | The collection starts. |
 | `rec <K1> <blob>...` | A record key and the blobs that its records name. |
 | `exec <digest>` | An exec directory exists. |
-| `scan1 <leased>... \| <rooted>... \| <digest>...` | The leased keys, the held keys, and the exec directories that a lease holds. |
+| `scan1 <leased>... \| <rooted>...` | The leased keys and the held keys. |
 | `delrec <K1>` | The last record of the key is deleted. |
 | `evict <K1>` | The last record of the key is deleted, and the run evicted at least one record of the key. |
 | `sweep` | The blob phase starts. |
+| `aside <blob>` | A blob that no record names is aside. |
+| `settled` | Each publish that began before has ended. |
+| `added <K1> <blob>...` | A record that is new, or was used, since the scan. |
+| `rescan` | The collector knows each new record. |
+| `back <blob>` | A new record names the blob. |
 | `delblob <blob>` | A blob is deleted. |
+| `moment <digest>...` | The store lock is held. The exec directories that a lease holds. |
 | `delexec <digest>` | An exec directory is deleted. |
 | `unlock` | The collection ends. |
 
@@ -124,6 +179,9 @@ With `CHUGUN_TRACE=<file>`, a collection writes these lines.
 - A process that dies between a publish and its manifest line leaves a record that nothing holds. The record stays for `keep_days`.
 - A key is the unit of the model. Two records of one key are one record there.
 - The model does not contain files that are not records. Rule 4 for them has an example test.
+- A hit tells its use of a record by the time of the file. If that call fails, or if two uses and the scan between them fall into one tick of the clock of the file system, the collector can delete a record that a target directory holds. This costs a later compile.
+- A wrapper of chugun 0.4.5 or older that publishes a record which is there already does not change its time. The same result is possible.
+- The test cache has no records that the collector knows (`docs/TEST_CACHE.md`), so the collector can delete its blobs as before.
 
 ## Target directories
 

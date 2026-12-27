@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::digest::{ActionKind, Digest, EnvDigest, EnvHasher, EnvName, K1, K2, KeyHasher};
 use crate::error::{Context, Error, Result};
+use crate::files::present;
 use crate::roots::{RootName, Roots, TokenPath};
 use crate::snapshot::{Answer, DigestCache};
 
@@ -229,25 +230,41 @@ impl ActionCache {
     }
 
     /// Every record file with its stamp, the files that are not a record of this format, and
-    /// the number of files whose bytes cannot be read.
+    /// the number of files and directories that cannot be read.
     #[must_use]
     pub fn scan(&self) -> Scan {
-        let dirs = |dir: PathBuf| fs::read_dir(dir).into_iter().flatten().flatten();
+        self.scan_since(&Scan::default())
+    }
+
+    /// The same for the files that are new or have another stamp than in `before`.
+    #[must_use]
+    pub fn scan_since(&self, before: &Scan) -> Scan {
+        let opaque: BTreeMap<&Path, SystemTime> = before
+            .opaque
+            .iter()
+            .map(|o| (o.path.as_path(), o.modified))
+            .collect();
+        let known = |path: &Path, modified: SystemTime| {
+            let name = path.file_stem().and_then(OsStr::to_str);
+            let k2 = name.and_then(Digest::from_hex).map(K2);
+            let stamp = k2.and_then(|k2| before.stamps.get(&k2));
+            stamp.or_else(|| opaque.get(path)) == Some(&modified)
+        };
         let mut scan = Scan::default();
-        let files = dirs(self.dir.clone())
-            .flat_map(|shard| dirs(shard.path()))
-            .flat_map(|k1| dirs(k1.path()))
-            .filter(|e| e.path().extension() == Some(OsStr::new("json")));
-        for file in files {
-            let path = file.path();
-            let modified = file.metadata().and_then(|m| m.modified());
-            let (Ok(bytes), Ok(modified)) = (fs::read(&path), modified) else {
-                scan.unreadable += 1;
+        for path in self.files(&mut scan.unreadable) {
+            let modified = fs::metadata(&path).and_then(|meta| meta.modified());
+            let Some(modified) = readable(modified, &mut scan.unreadable) else {
                 continue;
             };
-            let record = serde_json::from_slice::<Record>(&bytes).ok().filter(|r| {
-                r.v == FORMAT_VERSION && self.k1_dir(&r.k1).join(format!("{}.json", r.k2)) == path
-            });
+            if known(&path, modified) {
+                continue;
+            }
+            let Some(bytes) = readable(fs::read(&path), &mut scan.unreadable) else {
+                continue;
+            };
+            let record = serde_json::from_slice::<Record>(&bytes)
+                .ok()
+                .filter(|r| r.v == FORMAT_VERSION && self.path(&r.k1, &r.k2) == path);
             match record {
                 Some(record) => {
                     scan.stamps.insert(record.k2, modified);
@@ -264,24 +281,43 @@ impl ActionCache {
         scan
     }
 
+    /// The record files. `unreadable` gets the number of directories that cannot be listed.
+    fn files(&self, unreadable: &mut usize) -> Vec<PathBuf> {
+        let mut level = vec![self.dir.clone()];
+        for _ in 0..3 {
+            let mut next = Vec::new();
+            for dir in level {
+                let listed = present(fs::read_dir(&dir)).and_then(|entries| {
+                    let entries = entries.into_iter().flatten();
+                    entries
+                        .map(|e| e.map(|e| e.path()))
+                        .collect::<io::Result<Vec<_>>>()
+                });
+                match listed {
+                    Ok(paths) => next.extend(paths),
+                    // A plain file beside the directories holds no record.
+                    Err(e) if e.kind() == io::ErrorKind::NotADirectory => {}
+                    Err(_) => *unreadable += 1,
+                }
+            }
+            level = next;
+        }
+        level.retain(|path| path.extension() == Some(OsStr::new("json")));
+        level
+    }
+
     /// Marks a record as used now. A failure leaves the old stamp, which only makes the record
     /// an earlier candidate for eviction.
     pub(crate) fn touch(&self, record: &Record) {
-        let target = self.k1_dir(&record.k1).join(format!("{}.json", record.k2));
+        let target = self.path(&record.k1, &record.k2);
         // Best effort: a failed call leaves the old time, so the record only looks less recent.
         let _ = chugun_store::os::touch(&target);
     }
 
-    /// Removes a file that `scan` found opaque.
-    ///
-    /// # Errors
-    /// Returns an error when the file exists and cannot be removed.
-    pub fn remove_opaque(&self, opaque: &Opaque) -> Result<()> {
-        match fs::remove_file(&opaque.path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e).context(opaque.path.display()),
-        }
+    /// The file of a record.
+    #[must_use]
+    pub fn path(&self, k1: &K1, k2: &K2) -> PathBuf {
+        self.k1_dir(k1).join(format!("{k2}.json"))
     }
 
     /// Removes one record. Its blobs stay until a sweep finds them unreferenced.
@@ -289,12 +325,9 @@ impl ActionCache {
     /// # Errors
     /// Returns an error when the file exists and cannot be removed.
     pub fn remove(&self, k1: &K1, k2: &K2) -> Result<()> {
-        let target = self.k1_dir(k1).join(format!("{k2}.json"));
-        match fs::remove_file(&target) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e).context(target.display()),
-        }
+        let target = self.path(k1, k2);
+        present(fs::remove_file(&target)).context(target.display())?;
+        Ok(())
     }
 
     /// The first record for a given `K2` stays. A later one is dropped.
@@ -320,6 +353,15 @@ impl ActionCache {
             Err(e) => Err(e).context(target.display()),
         }
     }
+}
+
+/// `None` also for a file that went between two looks at it. It then holds nothing.
+fn readable<T>(answer: io::Result<T>, unreadable: &mut usize) -> Option<T> {
+    let found = present(answer);
+    if found.is_err() {
+        *unreadable += 1;
+    }
+    found.ok().flatten()
 }
 
 fn key_of_dir(file: &Path) -> Option<K1> {

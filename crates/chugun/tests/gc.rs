@@ -1,7 +1,8 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chugun_action::coord::Coord;
 use chugun_action::digest::{ActionKind, Digest, K1, K2};
@@ -144,6 +145,18 @@ impl Fixture {
     fn has_record(&self, name: &str) -> bool {
         self.actions.scan().records.iter().any(|r| r.label == name)
     }
+}
+
+/// Waits for the end of the process. False when it still runs after `limit`.
+fn ends(process: &mut Child, limit: Duration) -> bool {
+    let start = Instant::now();
+    while process.try_wait().unwrap().is_none() {
+        if start.elapsed() > limit {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    true
 }
 
 fn trace_log(name: &str) -> Option<PathBuf> {
@@ -365,4 +378,96 @@ fn a_file_that_is_not_a_record_holds_the_blobs_it_names() {
     set_age(&file, Duration::from_hours(15 * 24));
     f.gc(&["--delete", "--yes"], None);
     assert!(!file.exists() && !f.store.contains(&named));
+}
+
+/// The collector reads the leases before the manifests, and a manifest that is a pipe holds it
+/// there. So all that happens until the pipe closes comes after its scan.
+#[cfg(unix)]
+#[test]
+fn what_a_build_uses_after_the_scan_stays() {
+    let f = Fixture::new();
+    let created = now_ns() - 10 * DAY_NS;
+    let blobs = ["cold", "hit", "busy"].map(|name| {
+        let blob = f.blob(name);
+        f.record(name, None, created, &[blob]);
+        age(&f, name, 10);
+        blob
+    });
+    let (found, orphan) = (f.blob("found"), f.blob("orphan"));
+    let pipe = f.root().join("targets/pipe");
+    fs::create_dir_all(pipe.parent().unwrap()).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let mut collector = f.command(&["--delete", "--yes"]);
+    if let Some(log) = trace_log("what_a_build_uses_after_the_scan_stays") {
+        collector.env("CHUGUN_TRACE", log);
+    }
+    let mut collector = collector.spawn().unwrap();
+    // The open waits for the collector.
+    let hold = File::options().write(true).open(&pipe).unwrap();
+
+    assert_eq!(f.blob("found"), found);
+    f.record("new", None, now_ns(), &[found]);
+    age(&f, "hit", 0);
+    let coord = Coord::open(&f.root()).unwrap();
+    let busy = coord.interest(&k1("busy")).unwrap();
+    drop(hold);
+    assert!(ends(&mut collector, Duration::from_secs(60)));
+
+    assert!(f.has_record("hit") && f.has_record("busy") && f.has_record("new"));
+    assert!(!f.has_record("cold"));
+    assert_eq!(blobs.map(|b| f.store.contains(&b)), [false, true, true]);
+    assert!(f.store.contains(&found) && !f.store.contains(&orphan));
+    assert_eq!(f.store.keys_aside().unwrap(), []);
+    drop(busy);
+}
+
+#[test]
+fn a_collection_ends_while_builds_hold_the_store_lock_all_the_time() {
+    let f = Fixture::new();
+    let orphan = f.blob("orphan");
+    let coord = Coord::open(&f.root()).unwrap();
+    let build = |name: &str| {
+        let mut lease = coord.lease().unwrap();
+        lease.hold(&k1(name)).unwrap();
+        lease
+    };
+    let mut earlier = build("earlier");
+    let _publishes = coord.gc_shared().unwrap();
+    let mut collector = f.command(&["--delete", "--yes"]).spawn().unwrap();
+    while f.store.keys_aside().unwrap().is_empty() {
+        assert!(!ends(&mut collector, Duration::from_millis(1)));
+    }
+    assert!(!ends(&mut collector, Duration::from_millis(200)));
+    assert!(
+        f.store.contains(&orphan),
+        "the earlier build can have found the blob"
+    );
+    // Some build lives at each instant, and none of them lives until the end.
+    let ended = (0..6_000).any(|_| {
+        earlier = build("later");
+        ends(&mut collector, Duration::from_millis(10))
+    });
+    drop(earlier);
+    collector.kill().unwrap();
+    assert!(ended);
+    assert!(!f.store.contains(&orphan));
+}
+
+#[test]
+fn a_collection_undoes_what_a_killed_one_left() {
+    let f = Fixture::new();
+    let (named, orphan) = (f.blob("named"), f.blob("orphan"));
+    f.record("app", None, now_ns(), &[named]);
+    f.store.set_aside(&named).unwrap();
+    f.store.set_aside(&orphan).unwrap();
+    f.gc(&["--delete", "--yes"], None);
+    assert_eq!(f.store.keys().unwrap(), [named]);
+    assert_eq!(f.store.keys_aside().unwrap(), []);
 }

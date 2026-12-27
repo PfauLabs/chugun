@@ -30,7 +30,7 @@ A file that came from the store becomes a clone of the object, and waits while t
 2. chugun compares all bytes of the copy with the file. A copy with one other byte is not used.
 3. The copy gets the mode and the modification time of the file, and goes to the disk before it takes a name.
 4. The rename happens under the lock of the profile that Cargo holds for a whole build, and only when the file has the same fingerprint (device, inode, size, mtime, ctime) as before the copy. A profile in use, or a path with a lease, is left alone. The listing of the profile also holds the lock. Rules 1 to 3 run without it, so a build does not wait for them.
-5. An object of the store is replaced under the shared store lock, so the collector cannot delete it in between, and a deleted object does not come back.
+5. An object of the store is replaced under the lock of the collector, so the collector cannot delete it in between, and a deleted object does not come back. The shared store lock does the same against a collector of chugun 0.4.5 or older. No build waits for one of the two.
 6. The rename exchanges the two files. It fails when the file is gone, so a deleted file does not come back.
 7. A file that cannot be read or replaced stays, and the run goes on with the next one. An error in one profile does not stop the others.
 8. A killed run leaves a directory `staging/compact-<pid>-<n>` in the store. The collector removes it after one hour.
@@ -70,7 +70,7 @@ ext4 and XFS cannot compress a file that programs then read as before. There, th
 - Elsewhere, as on ext4, each object is a copy of its own. chugun packs each object of at least 16 KiB with LZ4. A hit unpacks it.
 - A packed object is at `<store>/packed/sha256/<2 hex>/<62 hex>`. It holds the length of the plain bytes, an LZ4 frame with a checksum, and a fixed end. So chugun finds a file that is cut or damaged. The compile then runs plain.
 - chugun unpacks the new file and compares the digest with the key before the file gets its name. Only then the plain object goes. A killed run leaves an object with one file or with both, and each reader looks for the plain one first.
-- The work on one object holds the shared store lock, so the collector cannot delete the object in between.
+- The work on one object holds the lock of the collector, so the collector cannot delete the object in between.
 - An older chugun does not find a packed object. For it, the record is a miss.
 
 ## A volume on ext4

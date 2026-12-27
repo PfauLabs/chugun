@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chugun_action::coord::Coord;
 use chugun_action::digest::{ActionKind, Digest, K1, K2, KeyHasher};
 use chugun_action::files::write_atomic;
 use chugun_action::record::{BlobKey, Exposure, FORMAT_VERSION, Form, Output, Read, Record, Role};
@@ -192,6 +193,7 @@ pub struct Ingest {
 /// Returns an error when the store cannot be written.
 pub fn ingest(services: &Services, ws: &Workspace) -> Result<Ingest> {
     let mut report = Ingest::default();
+    let coord = Coord::open(&services.root)?;
     let mut units = ws.units();
     let roots = ws.roots();
     let Ok(listing) = fs::read_dir(ws.out_dir()) else {
@@ -241,6 +243,12 @@ pub fn ingest(services: &Services, ws: &Workspace) -> Result<Ingest> {
         }
         let name = label(&facts);
         let (k1, k2) = keys(&facts, &name, &reads)?;
+        // The collector waits for the sessions that hold a key before it deletes a blob that they can
+        // have found in the store.
+        let store_lock = coord.gc_shared()?;
+        let mut lease = coord.lease()?;
+        lease.hold(&k1)?;
+        let _interest = coord.interest(&k1)?;
         let blob = services.publish_bytes(&bytes)?;
         let record = Record {
             v: FORMAT_VERSION,
@@ -266,6 +274,7 @@ pub fn ingest(services: &Services, ws: &Workspace) -> Result<Ingest> {
             group: Some(format!("rx:{}:{name}", ws.key)),
         };
         services.publish_record(&record)?;
+        drop(store_lock);
         units.insert(name, UnitRef { k1, k2 });
         report.published += 1;
     }

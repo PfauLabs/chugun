@@ -23,6 +23,8 @@ pub struct Lease {
 pub struct LeaseScan {
     pub live: usize,
     pub reaped: usize,
+    /// The files of the live sessions that hold a key. Each session has a name of its own.
+    pub builds: BTreeSet<PathBuf>,
     pub keys: BTreeSet<String>,
     /// Paths that live sessions hold: the exec clone of a test run, for example.
     pub paths: BTreeSet<PathBuf>,
@@ -86,10 +88,12 @@ impl Coord {
             };
             let complete = body.rsplit_once('\n').map_or("", |(lines, _)| lines);
             for line in complete.lines() {
-                match line.strip_prefix("path ") {
-                    Some(path) => scan.paths.insert(PathBuf::from(path)),
-                    None => scan.keys.insert(line.to_owned()),
-                };
+                if let Some(held) = line.strip_prefix("path ") {
+                    scan.paths.insert(PathBuf::from(held));
+                } else {
+                    scan.builds.insert(path.clone());
+                    scan.keys.insert(line.to_owned());
+                }
             }
         }
         Ok(scan)

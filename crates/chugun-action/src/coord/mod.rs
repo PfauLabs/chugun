@@ -11,7 +11,7 @@ pub mod stats;
 pub mod status;
 pub mod trace;
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 
 use chugun_store::os;
@@ -75,6 +75,15 @@ fn exclusive(path: &Path) -> std::io::Result<Option<File>> {
         fs::create_dir_all(parent)?;
     }
     os::try_exclusive(path)
+}
+
+/// Takes the exclusive lock of the file when nobody holds a lock on it.
+fn free(file: &File) -> std::io::Result<bool> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
 }
 
 fn open_lock_file(path: &Path) -> Result<File> {

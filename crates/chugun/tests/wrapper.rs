@@ -916,6 +916,42 @@ fn a_collection_keeps_the_units_that_a_target_directory_has() {
     assert_eq!(build("five", 2), "miss-published", "each worktree is gone");
 }
 
+/// A record that is a pipe holds the collector in its scan.
+#[cfg(unix)]
+#[test]
+fn a_build_does_not_wait_for_the_scan_of_a_collection() {
+    let lab = stable_lab();
+    lab.write("p/src/lib.rs", "pub fn f() -> u32 { 1 }\n");
+    let pipe = lab.store().join("actions/00/00/pipe.json");
+    fs::create_dir_all(pipe.parent().unwrap()).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut collector = Command::new(env!("CARGO_BIN_EXE_chugun"))
+        .args(["gc", "--delete", "--yes"])
+        .env("CHUGUN_STORE", lab.store())
+        .env("CHUGUN_STORE_FLOOR_GB", "0")
+        .env("CHUGUN_CONFIG", lab.work().join("config.toml"))
+        .spawn()
+        .unwrap();
+    // The open waits for the collector.
+    let hold = fs::File::options().write(true).open(&pipe).unwrap();
+    let (ended, end) = std::sync::mpsc::channel();
+    let events = std::thread::scope(|threads| {
+        threads.spawn(|| ended.send([(); 2].map(|()| lab.unit("p").run().event)));
+        let events = end.recv_timeout(std::time::Duration::from_secs(60));
+        assert!(collector.try_wait().unwrap().is_none());
+        drop(hold);
+        events
+    });
+    assert_eq!(events.unwrap(), ["miss-published", "hit"]);
+    assert!(collector.wait().unwrap().success());
+}
+
 #[test]
 fn explain_names_the_inputs_that_changed() {
     let lab = stable_lab();

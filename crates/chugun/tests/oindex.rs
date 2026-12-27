@@ -8,7 +8,10 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chugun_action::coord::Coord;
+use chugun_facts::codec::encode;
 use chugun_facts::index::IndexView;
+use chugun_facts::model::{Facts, Header, UnitKind};
 use chugun_facts::query::{Context, Query, Status};
 use chugun_facts::session::{self, Workspace};
 use chugun_store::os;
@@ -383,4 +386,36 @@ fn known_answers_and_the_edit_then_query_case() {
     fs::write(&main, format!("{edited}\nfn broken( {{\n")).unwrap();
     let (_, broken, _) = chugun(&root, &store, &["--json", "def", &shifted]);
     assert_ne!(broken["status"], "Exact");
+}
+
+/// The collector takes the store lock for a moment to see that no publish runs. Without the lock, it
+/// can delete a blob that the publish found in the store.
+#[test]
+fn a_publish_of_facts_waits_for_a_moment_of_the_collector() {
+    let dir = TempDir::new().unwrap();
+    let services = session::services_at(&dir.path().join("store")).unwrap();
+    let ws = Workspace::at(dir.path().to_path_buf(), &services);
+    fs::create_dir_all(ws.out_dir()).unwrap();
+    let facts = Facts::new(Header {
+        toolchain: "t".into(),
+        producer: "p".into(),
+        crate_name: "c".into(),
+        unit: UnitKind::Lib,
+        sections: 1,
+        cwd: "/".into(),
+        argv: Vec::new(),
+    });
+    fs::write(ws.out_dir().join("c.krx"), encode(&facts).unwrap()).unwrap();
+    let coord = Coord::open(&services.root).unwrap();
+    let moment = coord.quiet_moment().unwrap().unwrap();
+    let (ended, end) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(|| ended.send(session::ingest(&services, &ws).unwrap().published));
+        let early = end.recv_timeout(std::time::Duration::from_millis(300));
+        assert!(early.is_err() && services.actions.scan().records.is_empty());
+        drop(moment);
+        assert_eq!(end.recv().unwrap(), 1);
+    });
+    let records = services.actions.scan().records;
+    assert!(records.len() == 1 && records.iter().all(|r| services.holds_blobs(r)));
 }

@@ -95,24 +95,33 @@ row m-try-claim "$(derive m-try-claim live-fast PROPERTY EventualTerminal BlockC
 
 # The store collector. Each mutant removes one guard of the code.
 module=StoreGc
+# usage: gc_mutant <name> <base> <property> <switch>
 gc_mutant() {
-  local name=$1 prop=$2
-  shift 2
-  row "$name" "$(derive "$name" gc-fast INVARIANT "$prop" "$@")" "$(violated "$prop")"
+  row "$1" "$(derive "$1" "$2" INVARIANT "$3" "$4=FALSE")" "$(violated "$3")"
 }
+GC_ALL=$(sed -n 's/^INVARIANT //p' "$here/cfg/gc-fast.cfg" | tr '\n' ' ')
 if [ "$tier" = full ]; then
-  row gc-safety-full "$here/cfg/gc-full.cfg" "$PASS"
-else
-  row gc-safety "$here/cfg/gc-fast.cfg" "$PASS"
+  row gc-safety-full "$(derive gc-safety-full gc-fast INVARIANT "$GC_ALL" MaxRuns=1 Old=TRUE 'Sess={"s1", "s2"}')" "$PASS"
 fi
-gc_mutant m-gc-leased-record  NoLeasedDelete GuardLease=FALSE
-gc_mutant m-gc-rooted-record  NoRootedDelete GuardRoot=FALSE
-gc_mutant m-gc-evict-leased   NoLeasedDelete GuardEvictLease=FALSE
-gc_mutant m-gc-referenced-blob RecordHasBlobs GuardRef=FALSE
-gc_mutant m-gc-no-publish-lock RecordHasBlobs PubLock=FALSE
-gc_mutant m-gc-no-lease-lock  NoLeasedDelete LeaseLock=FALSE
-gc_mutant m-gc-leased-exec    NoLeasedExecDelete GuardExec=FALSE
-gc_mutant m-gc-rooted-exec    NoRootedExecDelete GuardExecRoot=FALSE
+row gc-safety "$here/cfg/gc-fast.cfg" "$PASS"
+row gc-exec "$here/cfg/gc-exec.cfg" "$PASS"
+# Two versions of chugun on one store.
+row gc-old "$(derive gc-old gc-fast INVARIANT "$GC_ALL" MaxRuns=1 Old=TRUE)" "$PASS"
+row gc-liveness "$here/cfg/gc-live.cfg" "$PASS"
+gc_mutant m-gc-leased-record  gc-fast NoRootedDelete     GuardLease
+gc_mutant m-gc-evict-leased   gc-fast NoLeasedEvict      GuardEvictLease
+gc_mutant m-gc-rooted-record  gc-fast NoRootedDelete     GuardRoot
+gc_mutant m-gc-no-interest    gc-fast HeldHasBlobs       GuardInterest
+gc_mutant m-gc-no-stamp       gc-fast NoRootedDelete     GuardStamp
+gc_mutant m-gc-no-wait        gc-fast RecordHasBlobs     Settle
+gc_mutant m-gc-named-blob     gc-fast RecordHasBlobs     GuardNamed
+gc_mutant m-gc-no-publish-lock gc-fast RecordHasBlobs    PubLock
+gc_mutant m-gc-leased-exec    gc-exec NoLeasedExecDelete GuardExec
+gc_mutant m-gc-rooted-exec    gc-exec NoRootedExecDelete GuardExecRoot
+gc_mutant m-gc-no-moment      gc-exec NoLeasedExecDelete Moment
+gc_mutant m-gc-lost-line      gc-exec NoLostLine         GuardLine
+row m-gc-starved "$(derive m-gc-starved gc-live PROPERTY WaitEnds BySessions=FALSE)" \
+  "Error: Temporal property WaitEnds was violated."
 
 failed=0
 for i in "${!pids[@]}"; do

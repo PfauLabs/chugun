@@ -28,6 +28,32 @@ pub struct Store {
     verify: Verify,
 }
 
+/// The two forms of an object, each with its directory.
+#[derive(Clone, Copy)]
+enum Form {
+    Plain,
+    Packed,
+}
+
+impl Form {
+    const ALL: [Self; 2] = [Self::Plain, Self::Packed];
+
+    fn tree(self) -> &'static str {
+        match self {
+            Self::Plain => "objects",
+            Self::Packed => "packed",
+        }
+    }
+
+    /// Where the collector keeps the objects that it can delete.
+    fn aside(self) -> &'static str {
+        match self {
+            Self::Plain => "aside/objects",
+            Self::Packed => "aside/packed",
+        }
+    }
+}
+
 /// The bytes on the disk that an object took before and takes now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Packed {
@@ -58,11 +84,11 @@ impl Store {
     /// The plain file of an object. An object that `pack` compressed has none.
     #[must_use]
     pub fn object_path(&self, key: &ContentKey) -> PathBuf {
-        self.path_in("objects", key)
+        self.path_in(Form::Plain.tree(), key)
     }
 
     fn packed_path(&self, key: &ContentKey) -> PathBuf {
-        self.path_in("packed", key)
+        self.path_in(Form::Packed.tree(), key)
     }
 
     fn path_in(&self, tree: &str, key: &ContentKey) -> PathBuf {
@@ -74,14 +100,31 @@ impl Store {
             .join(name)
     }
 
+    /// Each file that can hold an object. The object gets its packed file before it loses the plain
+    /// one, and the collector moves it aside and sometimes back, so a look in this order always
+    /// finds it.
+    fn places(&self, key: &ContentKey) -> [(Form, PathBuf); 6] {
+        let [plain, packed] = Form::ALL.map(|form| (form, self.path_in(form.tree(), key)));
+        let [plain_aside, packed_aside] =
+            Form::ALL.map(|form| (form, self.path_in(form.aside(), key)));
+        let (again, packed_again) = (plain.clone(), packed.clone());
+        [
+            plain,
+            packed,
+            plain_aside,
+            packed_aside,
+            again,
+            packed_again,
+        ]
+    }
+
     /// What the file system says about the file of an object, plain or packed. `None` when the
-    /// object is not there. An object gets its packed file before it loses the plain one, so a look
-    /// in this order always finds it.
+    /// object is not there.
     #[must_use]
     pub fn metadata(&self, key: &ContentKey) -> Option<(PathBuf, fs::Metadata)> {
-        [self.object_path(key), self.packed_path(key)]
+        self.places(key)
             .into_iter()
-            .find_map(|path| fs::symlink_metadata(&path).ok().map(|meta| (path, meta)))
+            .find_map(|(_, path)| fs::symlink_metadata(&path).ok().map(|meta| (path, meta)))
     }
 
     #[must_use]
@@ -111,18 +154,31 @@ impl Store {
         Ok(Staged { key, file })
     }
 
-    /// The key of every object in the store. A file whose name is not a digest is skipped.
+    /// The key of every object in the store that is not aside. A file whose name is not a digest is
+    /// skipped.
     ///
     /// # Errors
     /// Returns an error when the object directory cannot be read.
     pub fn keys(&self) -> Result<Vec<ContentKey>, StoreError> {
+        self.keys_in(Form::ALL.map(Form::tree))
+    }
+
+    /// The key of every object that is aside.
+    ///
+    /// # Errors
+    /// Returns an error when a directory cannot be read.
+    pub fn keys_aside(&self) -> Result<Vec<ContentKey>, StoreError> {
+        self.keys_in(Form::ALL.map(Form::aside))
+    }
+
+    fn keys_in(&self, trees: [&str; 2]) -> Result<Vec<ContentKey>, StoreError> {
         let mut keys = BTreeSet::new();
         let read = |dir: &Path| match fs::read_dir(dir) {
             Ok(entries) => Ok(entries.flatten().collect::<Vec<_>>()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(StoreError::io("read", dir, e)),
         };
-        for tree in ["objects", "packed"] {
+        for tree in trees {
             for shard in read(&self.root.join(tree).join(Algorithm::Sha256.name()))? {
                 let prefix = shard.file_name().to_string_lossy().into_owned();
                 for object in read(&shard.path())? {
@@ -138,13 +194,44 @@ impl Store {
         Ok(keys.into_iter().collect())
     }
 
-    /// Removes an object. A missing object is not an error. Clones that `materialize` made
-    /// keep their bytes.
+    /// Hides an object from `commit`, which then stores the same bytes again. A reader still finds
+    /// the object. So after each publish of now has ended, only a record that is already there can
+    /// need it. A missing object is not an error.
+    ///
+    /// # Errors
+    /// Returns an error when the object exists and cannot be moved.
+    pub fn set_aside(&self, key: &ContentKey) -> Result<(), StoreError> {
+        for form in Form::ALL {
+            move_file(
+                &self.path_in(form.tree(), key),
+                &self.path_in(form.aside(), key),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Undoes `set_aside`.
+    ///
+    /// # Errors
+    /// Returns an error when the object is aside and cannot be moved.
+    pub fn take_back(&self, key: &ContentKey) -> Result<(), StoreError> {
+        for form in Form::ALL {
+            move_file(
+                &self.path_in(form.aside(), key),
+                &self.path_in(form.tree(), key),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Removes an object that is aside. A missing object is not an error, and one that `commit`
+    /// stored meanwhile stays. Clones that `materialize` made keep their bytes.
     ///
     /// # Errors
     /// Returns an error when the object exists and cannot be removed.
-    pub fn remove(&self, key: &ContentKey) -> Result<(), StoreError> {
-        for path in [self.object_path(key), self.packed_path(key)] {
+    pub fn remove_aside(&self, key: &ContentKey) -> Result<(), StoreError> {
+        for form in Form::ALL {
+            let path = self.path_in(form.aside(), key);
             match os::remove(&path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -226,24 +313,39 @@ impl Store {
     /// # Errors
     /// Returns an error when the object is missing, unreadable, or has different content.
     pub fn read(&self, key: &ContentKey) -> Result<Vec<u8>, StoreError> {
-        let path = self.object_path(key);
-        let bytes = match fs::read(&path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        let bytes = self.first_place(key, "read", |form, path| match form {
+            Form::Plain => fs::read(path),
+            Form::Packed => {
                 let mut bytes = Vec::new();
-                Plain::open(&self.packed_path(key))
-                    .and_then(|mut plain| plain.read_to_end(&mut bytes))
-                    .map(|_| bytes)
+                Plain::open(path)?.read_to_end(&mut bytes)?;
+                Ok(bytes)
             }
-            read => read,
-        };
-        let bytes = bytes.map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => StoreError::NotFound(*key),
-            _ => StoreError::io("read", &path, e),
         })?;
         let mut hasher = Sha256::new();
         hasher.update(&bytes);
         expect_key(ContentKey::from_sha256(hasher), key)?;
         Ok(bytes)
+    }
+
+    /// The answer of `take` for the first file that holds the object.
+    fn first_place<T>(
+        &self,
+        key: &ContentKey,
+        what: &'static str,
+        take: impl Fn(Form, &Path) -> io::Result<T>,
+    ) -> Result<T, StoreError> {
+        for (form, path) in self.places(key) {
+            match take(form, &path) {
+                Ok(taken) => return Ok(taken),
+                // The object is not in this place, or it left a moment ago and can be back.
+                Err(e) if e.kind() == io::ErrorKind::NotFound || !path.exists() => {}
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                    return Err(StoreError::CloneUnsupported);
+                }
+                Err(e) => return Err(StoreError::io(what, path, e)),
+            }
+        }
+        Err(StoreError::NotFound(*key))
     }
 
     /// Clones the object to `dest` and makes the clone writable.
@@ -282,16 +384,9 @@ impl Store {
     /// Returns an error when the object is missing, cloning fails or is unsupported,
     /// or verification finds different content. A failed verification removes `dest`.
     pub fn clone_into(&self, key: &ContentKey, dest: &Path) -> Result<(), StoreError> {
-        let src = self.object_path(key);
-        let packed = self.packed_path(key);
-        let done = match clone_file(&src, dest) {
-            Err(_) if !src.exists() => pack::unpack(&packed, dest),
-            done => done,
-        };
-        done.map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound if !packed.exists() => StoreError::NotFound(*key),
-            io::ErrorKind::Unsupported => StoreError::CloneUnsupported,
-            _ => StoreError::io("clone", dest, e),
+        self.first_place(key, "clone", |form, path| match form {
+            Form::Plain => clone_file(path, dest),
+            Form::Packed => pack::unpack(path, dest),
         })?;
         make_writable(dest)?;
         if self.verify == Verify::Full
@@ -301,6 +396,19 @@ impl Store {
             return Err(e);
         }
         Ok(())
+    }
+}
+
+/// Moves the file of an object, also over a file with the same bytes. A missing file is not an error.
+fn move_file(from: &Path, to: &Path) -> Result<(), StoreError> {
+    if !from.exists() {
+        return Ok(());
+    }
+    let shard = to.parent().unwrap_or(to);
+    fs::create_dir_all(shard).map_err(|e| StoreError::io("create", shard, e))?;
+    match os::replace(from, to) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(StoreError::io("rename", to, e)),
+        _ => Ok(()),
     }
 }
 
