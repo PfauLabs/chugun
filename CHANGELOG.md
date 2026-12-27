@@ -8,6 +8,7 @@ All notable changes to `chugun` are documented here. The format follows
 
 ### Fixed
 
+- `chugun init` now keeps a stable symlink from `PATH` or `argv[0]` instead of the resolved target path, and writes `"chugun"` when run directly from `/nix/store` without a profile link. On Nix and Linuxbrew, builds no longer break after an upgrade and garbage collection.
 - A crate that uses `#[wasm_bindgen]` of wasm-bindgen 0.2.123 to 0.2.131 is shared between worktrees. Such a crate, and each crate that depends on it, compiled again in every new worktree. A crate still does when it imports a local JS module, or any JS module and has a `package.json`.
 
 ## [0.4.5] - 2026-12-27
