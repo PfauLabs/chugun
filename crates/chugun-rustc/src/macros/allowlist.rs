@@ -1,9 +1,10 @@
-use std::collections::BTreeSet;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use serde::Deserialize;
 
+use super::package::Package;
 use super::{Refused, scan};
 use crate::depinfo::DepInfo;
 use crate::lineage::{Lineage, unit_stem};
@@ -17,15 +18,21 @@ const GLOBAL: &str = include_str!("../../allowlist/registry.toml");
 struct GlobalFile {
     #[serde(default, rename = "macro")]
     entries: Vec<Entry>,
-    /// Reviewed library versions that the source check of a macro skips.
     #[serde(default)]
-    base: Vec<BaseEntry>,
+    known: Vec<KnownEntry>,
+    /// Packages of macros whose expansion can be code of another macro.
+    #[serde(default)]
+    emitters: BTreeSet<String>,
 }
 
+/// Expressions of a package that a review covers in each version of it.
 #[derive(Deserialize)]
-struct BaseEntry {
+struct KnownEntry {
     name: String,
-    version: String,
+    uses: Vec<String>,
+    /// The variables that the expressions read.
+    #[serde(default)]
+    env: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -82,8 +89,8 @@ struct ProjectEntry {
 
 pub struct Allowlist {
     registry: Vec<Entry>,
-    /// Reviewed library versions, as `name-version`.
-    base: BTreeSet<String>,
+    known: BTreeMap<String, scan::Known>,
+    emitters: BTreeSet<String>,
     workspace: Vec<String>,
     project_root: Option<PathBuf>,
     cargo_home: Option<PathBuf>,
@@ -102,6 +109,17 @@ pub struct Macro<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Attested {
     pub reader: Option<String>,
+    /// The variables that the source check found.
+    pub env: BTreeSet<String>,
+}
+
+impl Attested {
+    fn reviewed(reader: Option<String>) -> Self {
+        Self {
+            reader,
+            env: BTreeSet::new(),
+        }
+    }
 }
 
 impl Allowlist {
@@ -117,11 +135,13 @@ impl Allowlist {
         };
         let parsed = toml::from_str::<GlobalFile>(&global).context("parse global allowlist")?;
         let registry = parsed.entries;
-        let base = parsed
-            .base
+        let known = parsed
+            .known
             .into_iter()
-            .map(|b| format!("{}-{}", b.name, b.version))
-            .collect();
+            .map(|k| Ok((k.name, scan::Known::new(&k.uses, k.env)?)))
+            .collect::<std::result::Result<_, Refused>>()
+            .map_err(io::Error::other)
+            .context("parse the reviewed expressions")?;
         let project = cwd
             .ancestors()
             .map(|d| d.join("chugun.toml"))
@@ -144,7 +164,8 @@ impl Allowlist {
         };
         Ok(Self {
             registry,
-            base,
+            known,
+            emitters: parsed.emitters,
             workspace,
             project_root,
             cargo_home,
@@ -174,7 +195,7 @@ impl Allowlist {
             .and_then(|info| root_source(info.files()).cloned())
             .ok_or_else(|| Refused::new(format!("no dep-info for macro {name}")))?;
         let root = absolute(m.cwd, &root);
-        if let Some(pkg) = scan::registry_package(&root, self.cargo_home.as_deref()) {
+        if let Some(pkg) = Package::of_root(&root, self.cargo_home.as_deref()) {
             return self.attest_registry(&pkg, name, m);
         }
         let in_project = self
@@ -182,7 +203,7 @@ impl Allowlist {
             .as_ref()
             .is_some_and(|p| root.starts_with(p));
         if in_project && self.workspace.contains(&normalize(name)) {
-            return Ok(Attested { reader: None });
+            return Ok(Attested::reviewed(None));
         }
         self.scan(m)
             .map_err(|why| Refused::new(format!("macro {name} is not on the allowlist, and {why}")))
@@ -236,14 +257,15 @@ impl Allowlist {
             Some(kept) => kept.map_err(Refused::new),
             None => self.scan_sources(m),
         };
-        answer.map(|()| Attested { reader: None })
+        answer.map(|env| Attested { reader: None, env })
     }
 
-    fn scan_sources(&self, m: &Macro<'_>) -> std::result::Result<(), Refused> {
+    fn scan_sources(&self, m: &Macro<'_>) -> std::result::Result<BTreeSet<String>, Refused> {
         let inputs = scan::Inputs {
             lineage: m.lineage,
             cargo_home: self.cargo_home.as_deref(),
-            base: &self.base,
+            known: &self.known,
+            emitters: &self.emitters,
         };
         let answer = scan::pure(&m.digest, &inputs);
         if answer.as_ref().err().is_none_or(Refused::is_final) {
@@ -256,22 +278,20 @@ impl Allowlist {
 
     fn attest_registry(
         &self,
-        pkg: &str,
+        package: &Package,
         name: &str,
         m: &Macro<'_>,
     ) -> std::result::Result<Attested, Refused> {
-        let (pkg_name, version) =
-            split_package_dir(pkg).ok_or_else(|| Refused::new("registry package dir name"))?;
-        if normalize(pkg_name) != normalize(name) {
+        let pkg = package.id();
+        if normalize(&package.name) != normalize(name) {
             return Err(Refused::new(format!(
-                "macro {name} sources belong to {pkg_name}"
+                "macro {name} sources belong to {}",
+                package.name
             )));
         }
-        let Some(entry) = self
-            .registry
-            .iter()
-            .find(|e| normalize(&e.name) == normalize(pkg_name) && e.version == version)
-        else {
+        let Some(entry) = self.registry.iter().find(|e| {
+            normalize(&e.name) == normalize(&package.name) && e.version == package.version
+        }) else {
             return self.scan(m).map_err(|why| {
                 Refused::new(format!("macro {pkg} is not on the allowlist, and {why}"))
             });
@@ -295,9 +315,8 @@ impl Allowlist {
             )));
         }
         if entry.class == Class::Package {
-            return Ok(Attested {
-                reader: Some(super::manifest::PACKAGE.to_owned()),
-            });
+            let reader = super::manifest::PACKAGE.to_owned();
+            return Ok(Attested::reviewed(Some(reader)));
         }
         let reader = (entry.class == Class::Manifest)
             .then(|| entry.reader.clone())
@@ -307,7 +326,7 @@ impl Allowlist {
                 "macro {pkg} has no manifest reader spec"
             )));
         }
-        Ok(Attested { reader })
+        Ok(Attested::reviewed(reader))
     }
 }
 
@@ -317,20 +336,6 @@ fn holds(haystack: &[u8], needle: &[u8]) -> bool {
 
 fn normalize(name: &str) -> String {
     name.replace('-', "_")
-}
-
-/// Splits `name-1.2.3` at the first dash that is followed by a semantic version.
-fn split_package_dir(dir: &str) -> Option<(&str, &str)> {
-    dir.match_indices('-').find_map(|(at, dash)| {
-        let (name, rest) = dir.split_at_checked(at)?;
-        let version = rest.strip_prefix(dash)?;
-        let core = version.split(['-', '+']).next()?;
-        let numeric = core.split('.').count() == 3
-            && core
-                .split('.')
-                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-        numeric.then_some((name, version))
-    })
 }
 
 /// The crate root among the dep-info files. rustc lists the source files from the crate root

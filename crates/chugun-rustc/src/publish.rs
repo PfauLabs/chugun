@@ -267,7 +267,7 @@ fn build_record(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Gate<Record> {
         return Err(Unpublished::Edited.into());
     }
     let linked = link_reads(s, m, &reads)?;
-    let mut readers = macro_readers(s, m, dep_info, &read_digests)?;
+    let MacroReads { mut readers, env } = macro_reads(s, m, dep_info, &read_digests)?;
     let manifests = manifest_macros(s, m);
     let observed = observed_reads(s, m, &manifests)?;
     let sources = Reads {
@@ -282,7 +282,7 @@ fn build_record(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Gate<Record> {
     readers.extend(manifests.into_values());
     reads.extend(twin_absence(s, dep_info));
     reads.extend(absence_facts(s, dep_info));
-    reads.extend(env_facts(s, dep_info));
+    reads.extend(env_facts(s, dep_info, &env));
     reads.extend(clippy_reads(s, m, dep_info)?);
     reads.extend(sidecar_reads(s, dep_info)?);
     reads.extend(rendering_read(s, stderr));
@@ -789,18 +789,27 @@ fn names_own_files(s: &Session<'_>, m: &Miss<'_>) -> bool {
     })
 }
 
+/// What the macros of a unit read without a watch.
+#[derive(Default)]
+struct MacroReads {
+    /// The projections of the manifest.
+    readers: BTreeSet<String>,
+    /// The variables that the sources of the macros name.
+    env: BTreeSet<String>,
+}
+
 /// With the dep-info proof, the loaded dynamic libraries are the proc macros that ran. On
 /// stable, each dynamic library that rustc could load counts as one. Each must pass the
 /// allowlist, or the result stays out of the store.
 /// A dep-info with no library file at all shows that `-Zbinary-dep-depinfo` had no effect.
 /// An `--extern` file that rustc never loaded is not listed. It stays a key input.
-fn macro_readers(
+fn macro_reads(
     s: &Session<'_>,
     m: &Miss<'_>,
     info: &DepInfo,
     read_digests: &HashMap<PathBuf, Digest>,
-) -> Gate<BTreeSet<String>> {
-    let mut readers = BTreeSet::new();
+) -> Gate<MacroReads> {
+    let mut found = MacroReads::default();
     let mut listed: BTreeSet<PathBuf> = info.files().iter().map(|f| absolute(s.cwd, f)).collect();
     let mut digests: Cow<'_, HashMap<PathBuf, Digest>> = Cow::Borrowed(read_digests);
     if s.toolchain.channel == Channel::Stable {
@@ -841,7 +850,7 @@ fn macro_readers(
                         .is_some_and(|p| absolute(s.cwd, p) == *dylib)
                 });
                 if direct {
-                    readers.insert(manifest::PACKAGE.to_owned());
+                    found.readers.insert(manifest::PACKAGE.to_owned());
                 } else {
                     let digest = |p: &Path| digests.get(p).copied();
                     reach::unreachable(
@@ -855,7 +864,10 @@ fn macro_readers(
                     .map_err(Unpublished::PackageMacroNamed)?;
                 }
             }
-            Ok(attested) => readers.extend(attested.reader),
+            Ok(attested) => {
+                found.readers.extend(attested.reader);
+                found.env.extend(attested.env);
+            }
             Err(why) => {
                 return Err(Unpublished::MacroNotAllowlisted {
                     dylib: dylib.clone(),
@@ -865,7 +877,7 @@ fn macro_readers(
             }
         }
     }
-    Ok(readers)
+    Ok(found)
 }
 
 /// Rustc fails when two files of one crate match in two search directories. A copy of a
@@ -921,8 +933,10 @@ fn module_complement(path: &Path) -> Option<PathBuf> {
     Some(path.with_extension("").join("mod.rs"))
 }
 
-fn env_facts(s: &Session<'_>, info: &DepInfo) -> Vec<Read> {
-    let names: BTreeSet<&str> = info.env_names().collect();
+/// The variables that rustc names, and the ones in `by_macros`.
+fn env_facts(s: &Session<'_>, info: &DepInfo, by_macros: &BTreeSet<String>) -> Vec<Read> {
+    let mut names: BTreeSet<&str> = info.env_names().collect();
+    names.extend(by_macros.iter().map(String::as_str));
     names
         .into_iter()
         .map(|name| {

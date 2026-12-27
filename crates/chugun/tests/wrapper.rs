@@ -972,9 +972,12 @@ fn macro_source(answer: u32) -> String {
     )
 }
 
-/// A macro that reads the environment, so only a list entry can attest it.
+/// A macro that reads a variable by a name that no literal gives, so only a list entry can attest it.
 fn impure_macro_source(answer: u32) -> String {
-    macro_source(answer).replace("{ \"", "{ let _ = std::env::var_os(\"PM\"); \"")
+    macro_source(answer).replace(
+        "{ \"",
+        "{ let name = \"PM\"; let _ = std::env::var_os(name); \"",
+    )
 }
 
 fn macro_chain(lab: &Lab) {
@@ -1008,6 +1011,19 @@ fn a_pure_macro_is_cached_on_stable_and_an_impure_one_is_not() {
     let denied = app_unit(&lab).run();
     assert_eq!(denied.event, "miss-unpublished");
     assert!(denied.detail.contains("names `env`"), "{}", denied.detail);
+}
+
+#[test]
+fn a_variable_that_a_macro_names_is_a_read_of_the_record_without_a_watch() {
+    let lab = stable_lab().unwatched();
+    let source = macro_source(45).replace("{ \"45\"", "{ std::env::var(\"PM\").unwrap()");
+    chain(&lab, &source);
+    let app = |value: &str| app_unit(&lab).env("PM", value).run();
+    let first = app("1");
+    assert_eq!(first.event, "miss-published", "{}", first.detail);
+    assert_eq!(app("1").event, "hit");
+    assert_eq!(app("2").event, "miss-published");
+    assert_eq!(app("1").event, "hit");
 }
 
 #[test]

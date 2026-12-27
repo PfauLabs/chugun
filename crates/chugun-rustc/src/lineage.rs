@@ -83,10 +83,14 @@ impl Lineage {
         self.write(&self.file(library, "sources"), found)
     }
 
-    /// The answer of an earlier source check of a macro: why it is refused, if it is. `lists` names the lists that the
-    /// answer rests on.
+    /// The answer of an earlier source check of a macro: the variables that it reads, or why it is
+    /// refused. `lists` names the lists that the answer rests on.
     #[must_use]
-    pub fn verdict(&self, dylib: &Digest, lists: &Digest) -> Option<Result<(), String>> {
+    pub fn verdict(
+        &self,
+        dylib: &Digest,
+        lists: &Digest,
+    ) -> Option<Result<BTreeSet<String>, String>> {
         read(&self.file(dylib, &verdict_part(lists)))
     }
 
@@ -96,7 +100,7 @@ impl Lineage {
         &self,
         dylib: &Digest,
         lists: &Digest,
-        verdict: &Result<(), String>,
+        verdict: &Result<BTreeSet<String>, String>,
     ) -> io::Result<()> {
         self.write(&self.file(dylib, &verdict_part(lists)), verdict)
     }
