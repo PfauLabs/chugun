@@ -433,19 +433,28 @@ fn a_collection_ends_while_builds_hold_the_store_lock_all_the_time() {
     let f = Fixture::new();
     let orphan = f.blob("orphan");
     let coord = Coord::open(&f.root()).unwrap();
-    let mut earlier = coord.lease().unwrap();
-    earlier.hold(&k1("earlier")).unwrap();
+    let build = |name: &str| {
+        let mut lease = coord.lease().unwrap();
+        lease.hold(&k1(name)).unwrap();
+        lease
+    };
+    let mut earlier = build("earlier");
     let _publishes = coord.gc_shared().unwrap();
     let mut collector = f.command(&["--delete", "--yes"]).spawn().unwrap();
-    assert!(!ends(&mut collector, Duration::from_millis(500)));
+    while f.store.keys_aside().unwrap().is_empty() {
+        assert!(!ends(&mut collector, Duration::from_millis(1)));
+    }
+    assert!(!ends(&mut collector, Duration::from_millis(200)));
     assert!(
         f.store.contains(&orphan),
         "the earlier build can have found the blob"
     );
-    let mut later = coord.lease().unwrap();
-    later.hold(&k1("later")).unwrap();
+    // Some build lives at each instant, and none of them lives until the end.
+    let ended = (0..6_000).any(|_| {
+        earlier = build("later");
+        ends(&mut collector, Duration::from_millis(10))
+    });
     drop(earlier);
-    let ended = ends(&mut collector, Duration::from_secs(60));
     collector.kill().unwrap();
     assert!(ended);
     assert!(!f.store.contains(&orphan));

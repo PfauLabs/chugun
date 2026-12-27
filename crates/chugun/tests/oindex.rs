@@ -11,7 +11,7 @@ use std::process::Command;
 use chugun_action::coord::Coord;
 use chugun_facts::codec::encode;
 use chugun_facts::index::IndexView;
-use chugun_facts::model::{AllocFacts, AllocatorKind, Facts, Header, UnitKind};
+use chugun_facts::model::{Facts, Header, UnitKind};
 use chugun_facts::query::{Context, Query, Status};
 use chugun_facts::session::{self, Workspace};
 use chugun_store::os;
@@ -396,35 +396,15 @@ fn a_publish_of_facts_waits_for_a_moment_of_the_collector() {
     let services = session::services_at(&dir.path().join("store")).unwrap();
     let ws = Workspace::at(dir.path().to_path_buf(), &services);
     fs::create_dir_all(ws.out_dir()).unwrap();
-    let facts = Facts {
-        header: Header {
-            toolchain: "t".into(),
-            producer: "p".into(),
-            crate_name: "c".into(),
-            unit: UnitKind::Lib,
-            sections: 1,
-            cwd: "/".into(),
-            argv: Vec::new(),
-        },
-        files: Vec::new(),
-        inputs: Vec::new(),
-        names: Vec::new(),
-        defs: Vec::new(),
-        uses: Vec::new(),
-        types: Vec::new(),
-        impls: Vec::new(),
-        macros: Vec::new(),
-        iface: Vec::new(),
-        instances: Vec::new(),
-        layouts: Vec::new(),
-        exported: Vec::new(),
-        alloc: AllocFacts {
-            has_global_allocator: false,
-            has_alloc_error_handler: false,
-            kind: AllocatorKind::None,
-            items: Vec::new(),
-        },
-    };
+    let facts = Facts::new(Header {
+        toolchain: "t".into(),
+        producer: "p".into(),
+        crate_name: "c".into(),
+        unit: UnitKind::Lib,
+        sections: 1,
+        cwd: "/".into(),
+        argv: Vec::new(),
+    });
     fs::write(ws.out_dir().join("c.krx"), encode(&facts).unwrap()).unwrap();
     let coord = Coord::open(&services.root).unwrap();
     let moment = coord.quiet_moment().unwrap().unwrap();

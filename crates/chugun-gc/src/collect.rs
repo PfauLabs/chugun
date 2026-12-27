@@ -171,9 +171,13 @@ impl Run {
             clean_stale(self.store.root(), now, &mut self.report)?;
             let shorter = manifests
                 .iter()
-                .filter_map(|m| m.compacted(now, options.keep));
-            self.report.postponed +=
-                in_moments(coord, shorter, || Ok(()), |(), manifest| manifest.place())?;
+                .filter_map(|m| Some((m, m.compacted(now, options.keep)?)));
+            self.report.postponed += in_moments(
+                coord,
+                shorter,
+                || Ok(()),
+                |(), (manifest, text)| manifest.place(&text),
+            )?;
             self.prune_facts(&kept, now)?;
         }
         Ok(())
@@ -230,29 +234,26 @@ impl Run {
     }
 
     /// Deletes a doomed file, unless a build has its key now or used the record since the scan.
-    /// Returns the reason when the file is gone.
+    /// Returns whether the file is gone.
     fn delete_entry(
         &mut self,
         coord: &Coord,
         (k1, file, stamp): (&K1, &Path, SystemTime),
-        reason: Option<&Reason>,
-    ) -> Result<Option<Reason>> {
-        let Some(reason) = reason else {
-            return Ok(None);
-        };
+        reason: Reason,
+    ) -> Result<bool> {
         if self.report.apply {
             // A build waits for this guard only when it wants the same key.
             let Some(_sole) = coord.sole_interest(k1)? else {
-                return Ok(None);
+                return Ok(false);
             };
             let now = present(fs::metadata(file).and_then(|meta| meta.modified()));
             if now.context(file.display())?.is_some_and(|now| now != stamp) {
-                return Ok(None);
+                return Ok(false);
             }
             present(fs::remove_file(file)).context(file.display())?;
         }
-        self.report.records.entry(*reason).or_default().count += 1;
-        Ok(Some(*reason))
+        self.report.records.entry(reason).or_default().count += 1;
+        Ok(true)
     }
 
     /// Deletes the doomed records and opaque files, and returns what stays.
@@ -269,25 +270,21 @@ impl Run {
         for record in &scan.records {
             let file = self.actions.path(&record.k1, &record.k2);
             let stamp = scan.stamps.get(&record.k2).copied().unwrap_or(UNIX_EPOCH);
-            let reason = doomed.get(&Entry::Record(record.k2));
-            if let Some(reason) = self.delete_entry(coord, (&record.k1, &file, stamp), reason)? {
-                *lost.entry(record.k1).or_default() |= reason == Reason::Evicted;
+            if let Some(reason) = doomed.get(&Entry::Record(record.k2))
+                && self.delete_entry(coord, (&record.k1, &file, stamp), *reason)?
+            {
+                *lost.entry(record.k1).or_default() |= *reason == Reason::Evicted;
             } else {
                 remaining.insert(record.k1);
                 kept.records.push(record);
             }
         }
         for file in &scan.opaque {
-            let deleted = match &file.k1 {
-                Some(k1) => {
-                    let reason = doomed.get(&Entry::Opaque(&file.path));
-                    self.delete_entry(coord, (k1, &file.path, file.modified), reason)?
-                        .map(|reason| (*k1, reason))
-                }
-                None => None,
-            };
-            if let Some((k1, reason)) = deleted {
-                *lost.entry(k1).or_default() |= reason == Reason::Evicted;
+            if let Some(k1) = file.k1
+                && let Some(reason) = doomed.get(&Entry::Opaque(&file.path))
+                && self.delete_entry(coord, (&k1, &file.path, file.modified), *reason)?
+            {
+                *lost.entry(k1).or_default() |= *reason == Reason::Evicted;
             } else {
                 remaining.extend(file.k1);
                 kept.opaque_blobs.extend(&file.blobs);
@@ -424,7 +421,7 @@ impl Run {
             self.say(format_args!("settled"));
             self.named_since(scan)
         } else {
-            Named::Only(BTreeSet::new())
+            Some(BTreeSet::new())
         };
         let mut kinds: BTreeMap<ContentKey, Kind> = BTreeMap::new();
         let gone = |r: &&Record| doomed.contains_key(&Entry::Record(r.k2));
@@ -437,7 +434,7 @@ impl Run {
             }
         }
         for key in garbage {
-            if named.holds(key) {
+            if named.as_ref().is_none_or(|named| named.contains(key)) {
                 self.store.take_back(key)?;
                 self.say(format_args!("back {}", key.to_hex()));
                 continue;
@@ -456,8 +453,9 @@ impl Run {
         Ok(())
     }
 
-    /// The blobs that the files of the record directory name which are new since the scan.
-    fn named_since(&self, scan: &Scan) -> Named {
+    /// The blobs that the files of the record directory name which are new since the scan. `None` when
+    /// one of them cannot be read, so it can name each blob.
+    fn named_since(&self, scan: &Scan) -> Option<BTreeSet<ContentKey>> {
         let added = self.actions.scan_since(scan);
         for (k1, blobs) in blobs_by_key(&added) {
             let names: Vec<String> = blobs.iter().map(ContentKey::to_hex).collect();
@@ -465,10 +463,10 @@ impl Run {
         }
         self.say(format_args!("rescan"));
         if added.unreadable > 0 {
-            return Named::Unknown;
+            return None;
         }
         let opaque = added.opaque.iter().flat_map(|o| o.blobs.iter().copied());
-        Named::Only(
+        Some(
             added
                 .records
                 .iter()
@@ -476,22 +474,6 @@ impl Run {
                 .chain(opaque)
                 .collect(),
         )
-    }
-}
-
-/// What the new records name.
-enum Named {
-    Only(BTreeSet<ContentKey>),
-    /// A record cannot be read, so it can name each blob.
-    Unknown,
-}
-
-impl Named {
-    fn holds(&self, key: &ContentKey) -> bool {
-        match self {
-            Self::Only(keys) => keys.contains(key),
-            Self::Unknown => true,
-        }
     }
 }
 

@@ -468,6 +468,32 @@ impl Names {
 }
 
 impl Facts {
+    /// Facts with no row in any section.
+    #[must_use]
+    pub fn new(header: Header) -> Self {
+        Self {
+            header,
+            files: Vec::new(),
+            inputs: Vec::new(),
+            names: Vec::new(),
+            defs: Vec::new(),
+            uses: Vec::new(),
+            types: Vec::new(),
+            impls: Vec::new(),
+            macros: Vec::new(),
+            iface: Vec::new(),
+            instances: Vec::new(),
+            layouts: Vec::new(),
+            exported: Vec::new(),
+            alloc: AllocFacts {
+                has_global_allocator: false,
+                has_alloc_error_handler: false,
+                kind: AllocatorKind::None,
+                items: Vec::new(),
+            },
+        }
+    }
+
     #[must_use]
     pub fn name(&self, id: u32) -> &str {
         self.names.get(id as usize).map_or("", String::as_str)

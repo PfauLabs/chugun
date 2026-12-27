@@ -131,35 +131,16 @@ impl Rx {
         let cwd = env::current_dir()?;
         let mut names = Names::default();
         let mut files = files::Files::new(tcx.sess.source_map());
-        let mut facts = Facts {
-            header: Header {
-                toolchain: tcx.sess.cfg_version.to_owned(),
-                producer: PRODUCER.to_owned(),
-                unit: unit_kind(&self.args, &crate_name),
-                crate_name,
-                sections: self.sections,
-                cwd: cwd.display().to_string(),
-                argv: self.args.clone(),
-            },
-            files: Vec::new(),
-            inputs: collect_inputs(tcx),
-            names: Vec::new(),
-            defs: Vec::new(),
-            uses: Vec::new(),
-            types: Vec::new(),
-            impls: Vec::new(),
-            macros: Vec::new(),
-            iface: Vec::new(),
-            instances: Vec::new(),
-            layouts: Vec::new(),
-            exported: Vec::new(),
-            alloc: chugun_facts::model::AllocFacts {
-                has_global_allocator: false,
-                has_alloc_error_handler: false,
-                kind: chugun_facts::model::AllocatorKind::None,
-                items: Vec::new(),
-            },
-        };
+        let mut facts = Facts::new(Header {
+            toolchain: tcx.sess.cfg_version.to_owned(),
+            producer: PRODUCER.to_owned(),
+            unit: unit_kind(&self.args, &crate_name),
+            crate_name,
+            sections: self.sections,
+            cwd: cwd.display().to_string(),
+            argv: self.args.clone(),
+        });
+        facts.inputs = collect_inputs(tcx);
         if self.sections & sections::IDE != 0 {
             let mut ide = ide::Ide::new(tcx, &mut files, &mut names);
             ide.run();

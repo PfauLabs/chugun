@@ -152,9 +152,10 @@ impl Manifest {
             .extend(current.filter_map(|(_, record)| record));
     }
 
-    /// The manifest without the lines that hold nothing any more. `None` when it needs each line.
+    /// The text of the manifest without the lines that hold nothing any more. It is empty when no
+    /// line is left. `None` when the manifest needs each line.
     #[must_use]
-    pub fn compacted(&self, now: SystemTime, keep: Duration) -> Option<Compacted> {
+    pub fn compacted(&self, now: SystemTime, keep: Duration) -> Option<String> {
         let uses = self.needed(now, keep);
         if !uses.is_empty() && uses.len() == self.uses.len() {
             return None;
@@ -164,11 +165,23 @@ impl Manifest {
             text = header(&self.target);
             text.extend(uses.into_iter().map(line));
         }
-        Some(Compacted {
-            file: self.file.clone(),
-            state: self.state,
-            text,
-        })
+        Some(text)
+    }
+
+    /// Gives the file the text, or removes it when the text is empty. The caller holds the exclusive
+    /// store lock. A file that got a line since it was read stays for the next collection.
+    ///
+    /// # Errors
+    /// Returns an error when the file cannot be examined, replaced or removed.
+    pub fn place(&self, text: &str) -> Result<()> {
+        let now = present(state_of(&self.file)).context(self.file.display())?;
+        if now != Some(self.state) {
+            return Ok(());
+        }
+        if text.is_empty() {
+            return fs::remove_file(&self.file).context(self.file.display());
+        }
+        replace_file(&self.file, text.as_bytes())
     }
 
     /// The first line of each run of equal lines of a unit, from the last version that `keep`
@@ -192,31 +205,6 @@ impl Manifest {
         }
         lines.sort_by_key(|(i, _)| *i);
         lines.into_iter().map(|(_, used)| used).collect()
-    }
-}
-
-/// The shorter text of a manifest. It is empty when no line is left.
-pub struct Compacted {
-    file: PathBuf,
-    state: (u64, SystemTime),
-    text: String,
-}
-
-impl Compacted {
-    /// Gives the file the text, or removes it. The caller holds the exclusive store lock. A file that
-    /// got a line since it was read stays for the next collection.
-    ///
-    /// # Errors
-    /// Returns an error when the file cannot be examined, replaced or removed.
-    pub fn place(&self) -> Result<()> {
-        let now = present(state_of(&self.file)).context(self.file.display())?;
-        if now != Some(self.state) {
-            return Ok(());
-        }
-        if self.text.is_empty() {
-            return fs::remove_file(&self.file).context(self.file.display());
-        }
-        replace_file(&self.file, self.text.as_bytes())
     }
 }
 
@@ -390,23 +378,25 @@ mod tests {
         let use_now = |name: &str| manifests.record(&dep_info, Some(&k2(name))).unwrap();
         let shorter = || {
             let found = manifests.read_all().pop().unwrap();
-            found.compacted(SystemTime::now(), Duration::ZERO)
+            let text = found.compacted(SystemTime::now(), Duration::ZERO)?;
+            Some((found, text))
         };
         use_now("1");
         assert!(shorter().is_none());
         use_now("2");
-        let late = shorter().unwrap();
+        let (late, text) = shorter().unwrap();
         use_now("3");
-        late.place().unwrap();
+        late.place(&text).unwrap();
         let uses = |count| assert_eq!(manifests.read_all().pop().unwrap().uses.len(), count);
         uses(3);
-        shorter().unwrap().place().unwrap();
+        let (current, text) = shorter().unwrap();
+        current.place(&text).unwrap();
         uses(1);
         fs::remove_file(&dep_info).unwrap();
-        let gone = shorter().unwrap();
-        gone.place().unwrap();
+        let (gone, text) = shorter().unwrap();
+        gone.place(&text).unwrap();
         assert!(manifests.read_all().is_empty());
-        gone.place().unwrap();
+        gone.place(&text).unwrap();
     }
 
     #[test]

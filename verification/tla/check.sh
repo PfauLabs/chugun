@@ -99,12 +99,14 @@ module=StoreGc
 gc_mutant() {
   row "$1" "$(derive "$1" "$2" INVARIANT "$3" "$4=FALSE")" "$(violated "$3")"
 }
+GC_ALL=$(sed -n 's/^INVARIANT //p' "$here/cfg/gc-fast.cfg" | tr '\n' ' ')
 if [ "$tier" = full ]; then
-  row gc-safety-full "$here/cfg/gc-full.cfg" "$PASS"
+  row gc-safety-full "$(derive gc-safety-full gc-fast INVARIANT "$GC_ALL" MaxRuns=1 Old=TRUE 'Sess={"s1", "s2"}')" "$PASS"
 fi
 row gc-safety "$here/cfg/gc-fast.cfg" "$PASS"
 row gc-exec "$here/cfg/gc-exec.cfg" "$PASS"
-row gc-old "$here/cfg/gc-old.cfg" "$PASS"
+# Two versions of chugun on one store.
+row gc-old "$(derive gc-old gc-fast INVARIANT "$GC_ALL" MaxRuns=1 Old=TRUE)" "$PASS"
 row gc-liveness "$here/cfg/gc-live.cfg" "$PASS"
 gc_mutant m-gc-leased-record  gc-fast NoRootedDelete     GuardLease
 gc_mutant m-gc-evict-leased   gc-fast NoLeasedEvict      GuardEvictLease

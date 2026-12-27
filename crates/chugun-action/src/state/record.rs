@@ -252,24 +252,15 @@ impl ActionCache {
         };
         let mut scan = Scan::default();
         for path in self.files(&mut scan.unreadable) {
-            // The file can go between two looks at it. It then holds nothing.
-            let modified = present(fs::metadata(&path).and_then(|m| m.modified()));
-            let modified = match modified {
-                Ok(Some(modified)) if known(&path, modified) => continue,
-                Ok(Some(modified)) => modified,
-                Ok(None) => continue,
-                Err(_) => {
-                    scan.unreadable += 1;
-                    continue;
-                }
+            let modified = fs::metadata(&path).and_then(|meta| meta.modified());
+            let Some(modified) = readable(modified, &mut scan.unreadable) else {
+                continue;
             };
-            let bytes = match present(fs::read(&path)) {
-                Ok(Some(bytes)) => bytes,
-                Ok(None) => continue,
-                Err(_) => {
-                    scan.unreadable += 1;
-                    continue;
-                }
+            if known(&path, modified) {
+                continue;
+            }
+            let Some(bytes) = readable(fs::read(&path), &mut scan.unreadable) else {
+                continue;
             };
             let record = serde_json::from_slice::<Record>(&bytes)
                 .ok()
@@ -362,6 +353,15 @@ impl ActionCache {
             Err(e) => Err(e).context(target.display()),
         }
     }
+}
+
+/// `None` also for a file that went between two looks at it. It then holds nothing.
+fn readable<T>(answer: io::Result<T>, unreadable: &mut usize) -> Option<T> {
+    let found = present(answer);
+    if found.is_err() {
+        *unreadable += 1;
+    }
+    found.ok().flatten()
 }
 
 fn key_of_dir(file: &Path) -> Option<K1> {
