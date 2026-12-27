@@ -6,6 +6,8 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-27
+
 ### Added
 
 - On Windows, chugun now watches what a macro reads, as on macOS and Linux. It caches crates that use macros which read files, variables or `Cargo.toml`, such as the ones of alloy, borsh, `include_dir`, `paste` and sqlx. `cargo clippy` profits too.
@@ -153,7 +155,8 @@ All notable changes to `chugun` are documented here. The format follows
 - A `Cargo.toml` that chugun cannot read stops the publish of a unit that loads a package-class macro through a dependency.
 - `chugun test` reports a contradicted result that it cannot delete.
 
-[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.3...HEAD
+[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/PfauLabs/chugun/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/PfauLabs/chugun/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/PfauLabs/chugun/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/PfauLabs/chugun/compare/v0.4.0...v0.4.1
