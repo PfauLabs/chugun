@@ -1,7 +1,7 @@
 //! Reads of files that can be absent, and writes that no reader sees half done.
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,4 +40,20 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temp = dir.join(format!(".tmp-{}-{number}", process::id()));
     fs::write(&temp, bytes)?;
     fs::rename(&temp, path)
+}
+
+/// Adds `lines` at the end of the file with one write, so the lines of two processes do not mix.
+/// Makes the file and its directory when they are absent. After a crash the last line can be cut.
+///
+/// # Errors
+/// Returns an error when the directory or the file cannot be written.
+pub fn append(path: &Path, lines: &[u8]) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)?;
+    file.write_all(lines)
 }

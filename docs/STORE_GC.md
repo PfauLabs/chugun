@@ -63,7 +63,7 @@ Physical bytes of a blob count in full, also when a worktree file clones it. So 
 
 ## Facts about files
 
-`<store>/lineage/` and `<store>/statcache/` hold facts about files outside the store. A collection removes an entry 30 days after chugun wrote it, but not the lineage of a library that a record delivers. A lost entry costs a new read of the file, or a key that shares less.
+`<store>/answers/`, `<store>/lineage/` and `<store>/statcache/` hold facts about files outside the store. A collection removes an entry 30 days after chugun wrote it, but not the lineage of a library that a record delivers. A lost entry costs a new read of the file, or a key that shares less.
 
 ## Files that are not records
 

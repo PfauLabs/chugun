@@ -35,12 +35,11 @@ pub struct Packed {
     pub after: u64,
 }
 
-/// A blob written to a private staging directory but not yet visible to readers.
-/// Dropping it leaves the staging directory in place, as a crash would.
+/// A blob written to a private staging file but not yet visible to readers.
+/// Dropping it leaves the file in place, as a crash would.
 #[derive(Debug)]
 pub struct Staged {
     key: ContentKey,
-    dir: PathBuf,
     file: PathBuf,
 }
 
@@ -95,23 +94,21 @@ impl Store {
         self.metadata(key).is_some_and(|(_, meta)| meta.is_file())
     }
 
-    /// Clones the source into a private staging directory, or copies it where the file
+    /// Clones the source to a private staging file, or copies it where the file
     /// system cannot clone, and hashes the staged bytes. The key therefore names the staged
     /// bytes even when the source changes later.
     ///
     /// # Errors
     /// Returns an error when the source cannot be read or the staging file cannot be written.
     pub fn stage(&self, src: &Path) -> Result<Staged, StoreError> {
-        let dir = self.root.join("staging").join(attempt_name());
-        fs::create_dir(&dir).map_err(|e| StoreError::io("create", &dir, e))?;
-        let file = dir.join("blob");
+        let file = self.root.join("staging").join(attempt_name());
         if clone_file(src, &file).is_err() {
             copy_new(src, &file)?;
         }
         os::protect(&file).map_err(|e| StoreError::io("chmod", &file, e))?;
         let key = hash_file(&file)?;
         sync_path(&file)?;
-        Ok(Staged { key, dir, file })
+        Ok(Staged { key, file })
     }
 
     /// The key of every object in the store. A file whose name is not a digest is skipped.
@@ -314,9 +311,9 @@ fn make_writable(file: &Path) -> Result<(), StoreError> {
 
 impl Staged {
     /// # Errors
-    /// Returns an error when the staging directory cannot be removed.
+    /// Returns an error when the staging file cannot be removed.
     pub(crate) fn discard(self) -> Result<(), StoreError> {
-        fs::remove_dir_all(&self.dir).map_err(|e| StoreError::io("remove", &self.dir, e))
+        os::remove(&self.file).map_err(|e| StoreError::io("remove", &self.file, e))
     }
 }
 

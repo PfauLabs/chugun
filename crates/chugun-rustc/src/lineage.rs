@@ -9,14 +9,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use chugun_action::digest::{Digest, KeyHasher};
+use chugun_action::error::{Context, Result};
+use chugun_action::files::{self, present};
 use chugun_action::hit;
 use chugun_action::roots::absolute;
 use chugun_action::services::Services;
-use chugun_action::snapshot::Answer;
+use chugun_action::snapshot::{Answer, Batch};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::args::Unit;
+use crate::args::{LinkDir, Unit};
 use crate::key::{PRODUCER, PRODUCER_TAG};
 
 /// A library that Cargo passed to a compile with `--extern`.
@@ -90,7 +92,7 @@ impl Lineage {
         &self,
         dylib: &Digest,
         lists: &Digest,
-    ) -> Option<Result<BTreeSet<String>, String>> {
+    ) -> Option<std::result::Result<BTreeSet<String>, String>> {
         read(&self.file(dylib, &verdict_part(lists)))
     }
 
@@ -100,7 +102,7 @@ impl Lineage {
         &self,
         dylib: &Digest,
         lists: &Digest,
-        verdict: &Result<BTreeSet<String>, String>,
+        verdict: &std::result::Result<BTreeSet<String>, String>,
     ) -> io::Result<()> {
         self.write(&self.file(dylib, &verdict_part(lists)), verdict)
     }
@@ -153,6 +155,95 @@ pub fn dependencies(unit: &Unit, cwd: &Path, known: &[(PathBuf, Digest)]) -> Vec
         .collect()
 }
 
+/// A directory of `-L` and the paths in it, sorted.
+pub struct Listed<'a> {
+    pub dir: &'a LinkDir,
+    pub files: Vec<PathBuf>,
+}
+
+/// What the units of one target directory ask about the libraries in it. All of them ask for the
+/// same libraries, so the answers are in two files that each call reads once and appends to.
+pub struct Libraries<'a> {
+    digests: Batch<'a>,
+    lineage: Lineage,
+    file: PathBuf,
+    lines: usize,
+    /// The stems of the `--extern` libraries by the digest of the library. Like the entries of
+    /// [`Lineage`], they never go stale.
+    stems: HashMap<Digest, Vec<String>>,
+    new: Vec<Digest>,
+}
+
+/// The file of the stems is written again without the libraries that are gone when it has more
+/// lines than this beyond two for each file.
+const SPARE_LINES: usize = 1000;
+
+impl<'a> Libraries<'a> {
+    /// # Errors
+    /// Returns an error when a file of earlier answers exists and cannot be read.
+    pub fn open(services: &'a Services, target: &Path) -> Result<Self> {
+        let name = target.to_string_lossy();
+        let lineage = Lineage::new(services);
+        let mut h = KeyHasher::new("library-stems/v1");
+        h.str("target", &name);
+        let file = lineage.dir.join(format!("{}.stems", h.finish().to_hex()));
+        let bytes = present(fs::read(&file))
+            .context(file.display())?
+            .unwrap_or_default();
+        let lines = || bytes.split(|b| *b == b'\n');
+        Ok(Self {
+            digests: services.digests.shared_batch(&name)?,
+            lineage,
+            file,
+            lines: lines().count(),
+            // A line that a crash cut is no JSON, also when the next line follows the cut directly.
+            stems: lines()
+                .filter_map(|line| serde_json::from_slice(line).ok())
+                .collect(),
+            new: Vec::new(),
+        })
+    }
+
+    /// What a library or another input of a compile holds.
+    pub fn answer(&mut self, file: &Path) -> Answer {
+        self.digests.answer(file)
+    }
+
+    fn dependencies(&mut self, library: &Digest) -> Option<&[String]> {
+        if !self.stems.contains_key(library) {
+            let found = self.lineage.dependencies(library)?;
+            let stems = found
+                .iter()
+                .map(|d| stem(Path::new(&d.file)))
+                .collect::<Option<_>>()?;
+            self.stems.insert(*library, stems);
+            self.new.push(*library);
+        }
+        self.stems.get(library).map(Vec::as_slice)
+    }
+
+    /// Writes the new answers. Without them the next call asks for each library again.
+    pub fn save(self) {
+        let present: BTreeSet<Digest> = self.digests.digests().collect();
+        let line = |library: &Digest| {
+            let stems = self.stems.get(library)?;
+            let line = serde_json::to_string(&(library, stems)).ok()?;
+            Some(line + "\n")
+        };
+        // Best effort: the entries of the lineage stay.
+        let _ = if self.lines > 2 * present.len() + SPARE_LINES {
+            let lines: String = present.iter().filter_map(line).collect();
+            files::write_atomic(&self.file, lines.as_bytes())
+        } else if self.new.is_empty() {
+            Ok(())
+        } else {
+            let lines: String = self.new.iter().filter_map(line).collect();
+            files::append(&self.file, lines.as_bytes())
+        };
+        self.digests.save();
+    }
+}
+
 /// The stems of the libraries that rustc can load for `unit` from its `-L dependency`
 /// directories: each `--extern` file, and each crate that the metadata of a loaded crate
 /// names. That metadata names only crates that its own compile got with `--extern`.
@@ -160,7 +251,11 @@ pub fn dependencies(unit: &Unit, cwd: &Path, known: &[(PathBuf, Digest)]) -> Vec
 /// `None` when a library has no entry, or when a `-L crate` directory lets a source name a
 /// crate that no `--extern` names. Any file in a search directory can then be loaded.
 #[must_use]
-pub fn closure(unit: &Unit, cwd: &Path, services: &Services) -> Option<BTreeSet<String>> {
+pub fn closure(
+    unit: &Unit,
+    listed: &[Listed<'_>],
+    libraries: &mut Libraries<'_>,
+) -> Option<BTreeSet<String>> {
     if unit
         .link_dirs
         .iter()
@@ -168,8 +263,7 @@ pub fn closure(unit: &Unit, cwd: &Path, services: &Services) -> Option<BTreeSet<
     {
         return None;
     }
-    let lineage = Lineage::new(services);
-    let on_disk = libraries(unit, cwd);
+    let on_disk = by_stem(listed);
     let mut pending: Vec<String> = unit
         .externs
         .iter()
@@ -185,12 +279,10 @@ pub fn closure(unit: &Unit, cwd: &Path, services: &Services) -> Option<BTreeSet<
             if is_dylib(file) {
                 continue;
             }
-            let Answer::Have(digest) = services.digests.answer(file) else {
+            let Answer::Have(digest) = libraries.answer(file) else {
                 return None;
             };
-            for dependency in lineage.dependencies(&digest)? {
-                pending.push(self::stem(Path::new(&dependency.file))?);
-            }
+            pending.extend_from_slice(libraries.dependencies(&digest)?);
         }
     }
     Some(seen)
@@ -217,22 +309,17 @@ pub fn compiled_with(direct: &[Dependency], lineage: &Lineage) -> HashMap<String
 
 /// The library files in the `-L dependency` directories by stem. An `.rmeta` stands for its
 /// `.rlib`, which another process may still write.
-fn libraries(unit: &Unit, cwd: &Path) -> BTreeMap<String, Vec<PathBuf>> {
-    let mut found: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-    for dir in unit.link_dirs.iter().filter(|d| d.is_rust_search_dir()) {
-        let mut here: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-        for entry in fs::read_dir(absolute(cwd, &dir.path))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let path = entry.path();
-            if let (true, Some(stem)) = (is_library(&path), stem(&path)) {
+fn by_stem<'a>(listed: &'a [Listed<'_>]) -> BTreeMap<String, Vec<&'a Path>> {
+    let mut found: BTreeMap<String, Vec<&Path>> = BTreeMap::new();
+    for Listed { files, .. } in listed.iter().filter(|l| l.dir.is_rust_search_dir()) {
+        let mut here: BTreeMap<String, Vec<&Path>> = BTreeMap::new();
+        for path in files.iter().filter(|p| is_library(p)) {
+            if let Some(stem) = stem(path) {
                 here.entry(stem).or_default().push(path);
             }
         }
         for (stem, mut files) in here {
-            let is_meta = |p: &PathBuf| p.extension() == Some(OsStr::new("rmeta"));
+            let is_meta = |p: &&Path| p.extension() == Some(OsStr::new("rmeta"));
             if files.iter().any(is_meta) {
                 files.retain(is_meta);
             }

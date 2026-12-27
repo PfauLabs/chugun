@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use chugun_store::os::Stat;
 
 use crate::digest::{Digest, hash_file};
 use crate::error::{Context, Error, Result};
-use crate::files::read_if_present;
+use crate::files::{append, present, write_atomic};
 
 /// Why a file cannot be answered for. The file may exist, so this never means absence.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -289,6 +289,9 @@ pub struct DigestCache {
 
 const RACY_MARGIN_NS: i128 = 2_000_000_000;
 
+/// From this size on, a wait for the digest of another process is cheaper than a second read.
+const LARGE: u64 = 1 << 20;
+
 impl DigestCache {
     #[must_use]
     pub fn new(dir: PathBuf) -> Self {
@@ -320,6 +323,13 @@ impl DigestCache {
         if let Some(digest) = Self::lookup(&entry, before) {
             return Ok(digest);
         }
+        let is_kept = before.settled_before(Nanos::now());
+        let turn = (is_kept && before.size >= LARGE).then(|| self.wait_for_turn(&entry));
+        if let Some(Ok(_)) = &turn
+            && let Some(digest) = Self::lookup(&entry, before)
+        {
+            return Ok(digest);
+        }
         let recorded = Nanos::now().0;
         let digest = (self.hash)(path)?;
         let stable = Fingerprint::of(path).is_ok_and(|after| after == before);
@@ -327,6 +337,16 @@ impl DigestCache {
             self.store(&entry, before, recorded, digest);
         }
         Ok(digest)
+    }
+
+    /// Waits while another process hashes the file of `entry`. The processes that start with a
+    /// build all need the same programs and libraries of the toolchain. A caller that gets no
+    /// lock hashes the file too.
+    fn wait_for_turn(&self, entry: &Path) -> io::Result<fs::File> {
+        fs::create_dir_all(&self.dir)?;
+        let lock = fs::File::create(entry.with_extension("lock"))?;
+        lock.lock()?;
+        Ok(lock)
     }
 
     fn lookup(entry: &Path, fp: Fingerprint) -> Option<Digest> {
@@ -353,6 +373,53 @@ impl DigestCache {
     }
 }
 
+/// A digest with the fingerprint of its file, and the time when the file was read.
+#[derive(Clone, Copy)]
+struct Entry {
+    fp: Fingerprint,
+    recorded: i128,
+    digest: Digest,
+}
+
+impl Entry {
+    fn answers(&self, now: Fingerprint) -> bool {
+        self.fp == now && self.recorded - now.newest_ns() >= RACY_MARGIN_NS
+    }
+
+    fn to_line(self, path: &str) -> String {
+        let (fp, recorded, digest) = (self.fp.to_text(), self.recorded, self.digest);
+        format!("{fp}\t{recorded}\t{digest}\t{path}\n")
+    }
+
+    /// `None` for a line that a crash cut, also when the next line follows the cut directly: the
+    /// digest then has the wrong length, or the path holds a tab.
+    fn from_line(line: &str) -> Option<(String, Self)> {
+        let mut parts = line.splitn(4, '\t');
+        let fp = Fingerprint::from_text(parts.next()?)?;
+        let recorded = parts.next()?.parse().ok()?;
+        let digest = Digest::from_hex(parts.next()?)?;
+        let path = parts.next()?.to_owned();
+        Some((
+            path,
+            Self {
+                fp,
+                recorded,
+                digest,
+            },
+        ))
+    }
+}
+
+/// What a batch file holds after a call saves its batch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keeps {
+    /// The entries that the last call used. One caller asks for the same files each time.
+    LastCall,
+    /// The entries of all calls. The calls append at the same time, and each one asks for
+    /// other files.
+    EachCall { lines: usize },
+}
+
 /// The stat cache entries of one caller in one file, so that a caller that asks for many
 /// files reads one entry file instead of one per path. An entry follows the trust rule of
 /// [`DigestCache`]: an equal fingerprint, taken when the file was older than the racy margin.
@@ -360,9 +427,14 @@ impl DigestCache {
 pub struct Batch<'a> {
     cache: &'a DigestCache,
     file: PathBuf,
-    old: HashMap<String, (Fingerprint, i128, Digest)>,
-    new: Vec<(String, Fingerprint, i128, Digest)>,
+    keeps: Keeps,
+    old: HashMap<String, Entry>,
+    new: Vec<(String, Entry)>,
 }
+
+/// A shared batch file is written again without its replaced entries when it has more lines than
+/// this beyond two for each path.
+const SPARE_LINES: usize = 1000;
 
 impl DigestCache {
     /// The batch of the caller `name`. The first run of a caller has no batch file yet.
@@ -370,32 +442,31 @@ impl DigestCache {
     /// # Errors
     /// Returns an error when the batch file exists and cannot be read.
     pub fn batch(&self, name: &str) -> Result<Batch<'_>> {
+        self.open_batch(name, |_| Keeps::LastCall)
+    }
+
+    /// The batch `name` of many callers that run at the same time, such as the units of one
+    /// target directory.
+    ///
+    /// # Errors
+    /// Returns an error when the batch file exists and cannot be read.
+    pub fn shared_batch(&self, name: &str) -> Result<Batch<'_>> {
+        self.open_batch(name, |lines| Keeps::EachCall { lines })
+    }
+
+    fn open_batch(&self, name: &str, keeps: impl FnOnce(usize) -> Keeps) -> Result<Batch<'_>> {
         let file = self
             .dir
             .join("batch")
             .join(Digest::of(name.as_bytes()).to_hex());
-        let mut old = HashMap::new();
-        let text = read_if_present(&file).context(file.display())?;
-        for line in text.unwrap_or_default().lines() {
-            let mut parts = line.splitn(4, '\t');
-            let (Some(fp), Some(recorded), Some(digest), Some(path)) =
-                (parts.next(), parts.next(), parts.next(), parts.next())
-            else {
-                continue;
-            };
-            let (Some(fp), Ok(recorded), Some(digest)) = (
-                Fingerprint::from_text(fp),
-                recorded.parse(),
-                Digest::from_hex(digest),
-            ) else {
-                continue;
-            };
-            old.insert(path.to_owned(), (fp, recorded, digest));
-        }
+        let bytes = present(fs::read(&file)).context(file.display())?;
+        let text = bytes.unwrap_or_default();
+        let text = String::from_utf8_lossy(&text);
         Ok(Batch {
             cache: self,
             file,
-            old,
+            keeps: keeps(text.lines().count()),
+            old: text.lines().filter_map(Entry::from_line).collect(),
             new: Vec::new(),
         })
     }
@@ -412,15 +483,14 @@ impl Batch<'_> {
                 Err(e) => return (Answer::of_error(&e, path), None),
             },
         };
-        let Some(text) = path.to_str().filter(|t| !t.contains(['\t', '\n'])) else {
+        let Some(text) = path.to_str().filter(|t| !t.contains(['\t', '\n', '\r'])) else {
             return (self.cache.answer(path), Some(before));
         };
-        if let Some((stored, recorded, digest)) = self.old.get(text)
-            && *stored == before
-            && recorded - before.newest_ns() >= RACY_MARGIN_NS
-        {
-            self.new.push((text.to_owned(), before, *recorded, *digest));
-            return (Answer::Have(*digest), Some(before));
+        if let Some(entry) = self.old.get(text).filter(|entry| entry.answers(before)) {
+            if self.keeps == Keeps::LastCall {
+                self.new.push((text.to_owned(), *entry));
+            }
+            return (Answer::Have(entry.digest), Some(before));
         }
         let recorded = Nanos::now().0;
         let answer = self.cache.answer(path);
@@ -428,28 +498,43 @@ impl Batch<'_> {
             && Fingerprint::of(path).is_ok_and(|after| after == before)
             && recorded - before.newest_ns() >= RACY_MARGIN_NS
         {
-            self.new.push((text.to_owned(), before, recorded, digest));
+            let entry = Entry {
+                fp: before,
+                recorded,
+                digest,
+            };
+            self.new.push((text.to_owned(), entry));
+            if self.keeps != Keeps::LastCall {
+                self.old.insert(text.to_owned(), entry);
+            }
         }
         (answer, Some(before))
     }
 
-    /// Writes the entries of this run. A failure keeps the old file, which stays correct.
+    pub fn answer(&mut self, path: &Path) -> Answer {
+        let (answer, _) = self.answer_with_fingerprint(path);
+        answer
+    }
+
+    /// The digests of the files that a shared batch knows.
+    pub fn digests(&self) -> impl Iterator<Item = Digest> {
+        self.old.values().map(|entry| entry.digest)
+    }
+
+    /// Writes the entries of this run. A failure keeps the old file, which stays correct. A call
+    /// that appends while another one writes the shared file again can lose its entries, and the
+    /// next call then asks the [`DigestCache`].
     pub fn save(self) {
-        let mut body = String::new();
-        for (path, fp, recorded, digest) in &self.new {
-            let fp = fp.to_text();
-            let _ = writeln!(body, "{fp}\t{recorded}\t{digest}\t{path}");
-        }
-        let tmp = self.file.with_extension(format!("t{}", std::process::id()));
-        let written = self
-            .file
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&tmp, body))
-            .and_then(|()| fs::rename(&tmp, &self.file));
-        if written.is_err() {
-            // Best effort: the old file stays correct, and a leftover temp file is harmless.
-            let _ = fs::remove_file(&tmp);
-        }
+        let new = || self.new.iter().map(|(path, entry)| entry.to_line(path));
+        // Best effort: the entries are optional, and a leftover temp file is harmless.
+        let _ = match self.keeps {
+            Keeps::LastCall => write_atomic(&self.file, new().collect::<String>().as_bytes()),
+            Keeps::EachCall { .. } if self.new.is_empty() => Ok(()),
+            Keeps::EachCall { lines } if lines > 2 * self.old.len() + SPARE_LINES => {
+                let all = self.old.iter().map(|(path, entry)| entry.to_line(path));
+                write_atomic(&self.file, all.collect::<String>().as_bytes())
+            }
+            Keeps::EachCall { .. } => append(&self.file, new().collect::<String>().as_bytes()),
+        };
     }
 }

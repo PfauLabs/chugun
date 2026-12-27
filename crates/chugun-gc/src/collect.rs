@@ -304,6 +304,7 @@ impl Run {
             .map(|blob| blob.to_hex())
             .collect();
         for dir in [
+            "answers",
             "lineage",
             "statcache",
             "statcache/batch",

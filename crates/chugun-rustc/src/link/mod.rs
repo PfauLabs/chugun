@@ -4,6 +4,7 @@
 pub mod gnu;
 mod ld64;
 pub mod msvc;
+mod xcode;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -15,8 +16,10 @@ use crate::policy::{RustcPolicy, Unsupported};
 use crate::toolchain::Toolchain;
 use chugun_action::digest::{Digest, KeyHasher};
 use chugun_action::roots::absolute;
+use chugun_action::services::Services;
 use chugun_action::snapshot::DigestCache;
 use chugun_store::os;
+use xcode::Answers;
 
 const UNBOUNDED_ENV: &[&str] = &["COMPILER_PATH", "GCC_EXEC_PREFIX"];
 
@@ -69,7 +72,7 @@ pub fn identify(
     toolchain: &Toolchain,
     cwd: &Path,
     has_target_root: bool,
-    cache: &DigestCache,
+    services: &Services,
 ) -> Result<LinkInput, RustcPolicy> {
     let linkers = check_target(unit, toolchain)?;
     if !has_target_root {
@@ -81,7 +84,14 @@ pub fn identify(
     unit.opts.iter().try_for_each(check_flavor)?;
     let mut h = KeyHasher::new("link-identity/v1");
     library_path(&mut h)?;
-    let find = Finder { cwd, cache };
+    let find = Finder {
+        cwd,
+        cache: &services.digests,
+        answers: match linkers {
+            Linkers::Ld64 => Answers::open(services),
+            Linkers::Gnu | Linkers::Msvc => Answers::default(),
+        },
+    };
     let (program, search) = match linkers {
         Linkers::Ld64 => {
             ld64::identify(&mut h, unit, toolchain, &find)?;
@@ -207,6 +217,7 @@ fn check_flavor(opt: &Opt) -> Result<(), RustcPolicy> {
 struct Finder<'a> {
     cwd: &'a Path,
     cache: &'a DigestCache,
+    answers: Answers,
 }
 
 /// The program that rustc starts to link, such as `cc`.
@@ -217,12 +228,26 @@ struct Driver {
 }
 
 impl Driver {
-    fn text(&self, args: &[&str]) -> Option<String> {
-        run_text(&self.program, args).map(|text| text.trim_end().to_owned())
+    fn text(&self, find: &Finder<'_>, args: &[&str]) -> Option<String> {
+        let text = find.ask(&self.program, args)?;
+        Some(text.trim_end().to_owned())
+    }
+
+    /// clang names the configuration files that it read.
+    fn configuration(&self) -> impl Iterator<Item = &Path> {
+        let lines = self.version.lines();
+        lines
+            .filter_map(|line| line.strip_prefix("Configuration file: "))
+            .map(Path::new)
     }
 }
 
 impl Finder<'_> {
+    /// The standard output of a program that succeeds.
+    fn ask(&self, program: &Path, args: &[&str]) -> Option<String> {
+        self.answers.keep(program, args, || run_text(program, args))
+    }
+
     fn digest(&self, h: &mut KeyHasher, tag: &str, file: &Path) -> Result<(), RustcPolicy> {
         let digest = self.cache.answer(file).have(file);
         h.digest(tag, &digest.map_err(|e| unbounded(e.to_string()))?);
@@ -240,7 +265,8 @@ impl Finder<'_> {
             .program(name.as_deref().unwrap_or(OsStr::new("cc")))
             .ok_or_else(|| unbounded("the linker is not found"))?;
         self.digest(h, "linker", &program)?;
-        let version = run_text(&program, &["--version"])
+        let version = self
+            .ask(&program, &["--version"])
             .ok_or_else(|| unbounded("the linker does not print its version"))?;
         h.str("linker-version", &version);
         Ok(Driver { program, version })
@@ -284,8 +310,10 @@ fn strip_identity(
         .join("lib/rustlib")
         .join(&toolchain.host)
         .join("bin/rust-objcopy");
-    let real_strip =
-        run_text(Path::new("xcrun"), &["-f", "strip"]).map(|p| PathBuf::from(p.trim()));
+    let real_strip = find
+        .program(OsStr::new("xcrun"))
+        .and_then(|xcrun| find.ask(&xcrun, &["-f", "strip"]))
+        .map(|p| PathBuf::from(p.trim()));
     let tools = [Some(objcopy), Some("/usr/bin/strip".into()), real_strip];
     for tool in tools.into_iter().flatten().filter(|p| p.is_file()) {
         find.digest(h, "strip-tool", &tool)?;
