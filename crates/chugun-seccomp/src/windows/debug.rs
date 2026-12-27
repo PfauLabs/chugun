@@ -124,7 +124,7 @@ impl Call<'_> {
     /// Returns an error when the name cannot be read.
     pub fn function_name(&self, n: u64) -> io::Result<Option<String>> {
         let start = self.argument(n)?;
-        if start <= u64::from(u16::MAX) {
+        if u16::try_from(start).is_ok() {
             return Ok(None);
         }
         let bytes = self.process.until_zero::<1>(start)?.concat();
