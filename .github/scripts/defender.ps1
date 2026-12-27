@@ -80,7 +80,7 @@ pub static SOURCES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MAN
     $log = Get-Content "$work\store\chugun.log"
     $log | ForEach-Object { ($_ -split ' ')[2] } | Group-Object | Format-Table Count, Name
     $refused = $log | Select-String 'miss-unpublished'
-    if ($refused) { $refused; throw 'chugun did not cache a crate, so the watch did not run' }
+    if ($refused) { $refused | ForEach-Object { Write-Host $_.Line }; throw 'chugun did not cache a crate, so the watch did not run' }
 }
 
 function Get-Answer {

@@ -13,6 +13,7 @@ use chugun_seccomp::windows::debug::{Call, FOLLOW, Observer, follow};
 use chugun_store::os;
 
 use crate::imports::WINDOWS;
+use crate::pe::can_hold_macros;
 use crate::{Access, Event};
 
 /// What the compiler itself calls to start a program. A lint of clippy reads what one answers.
@@ -123,13 +124,15 @@ impl Calls<'_> {
 
 impl Observer for Calls<'_> {
     fn functions(&mut self, library: &Path) -> &'static [&'static str] {
-        let library = folded(&os::plain(library.to_path_buf()));
+        let file = os::plain(library.to_path_buf());
+        let library = folded(&file);
         let name = library.file_name().unwrap_or_default().to_string_lossy();
         let is_driver = name.starts_with("rustc_driver-");
         self.holds_the_compiler |= is_driver;
         if is_driver || name.starts_with("std-") {
             COMPILER
-        } else if self.system.iter().any(|dir| library.starts_with(dir)) {
+        } else if self.system.iter().any(|dir| library.starts_with(dir)) || !can_hold_macros(&file)
+        {
             &[]
         } else {
             WINDOWS.watched

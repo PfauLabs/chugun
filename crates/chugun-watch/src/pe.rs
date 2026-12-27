@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::elf::{short, word};
 
 const PE64: u16 = 0x20b;
+const EXPORTS: usize = 0;
 const IMPORTS: usize = 1;
 const LATE_IMPORTS: usize = 13;
 const EXECUTABLE: u32 = 0x2000_0000;
@@ -56,6 +57,18 @@ pub fn needed(file: &Path) -> Option<Vec<String>> {
     let bytes = fs::read(file).ok()?;
     let libraries = Pe::of(&bytes)?.libraries()?;
     Some(libraries.into_iter().map(|library| library.name).collect())
+}
+
+/// The start of the name that rustc gives to the list of the macros in a library.
+const MACROS: &[u8] = b"__rustc_proc_macro_decls_";
+
+/// False for a library that rustc loads for another reason, such as the one of Visual Studio that
+/// finds the linker. A file that cannot be read counts as a macro.
+#[must_use]
+pub fn can_hold_macros(file: &Path) -> bool {
+    let exports = |bytes: &[u8]| Pe::of(bytes)?.exports(MACROS);
+    let answer = fs::read(file).ok().and_then(|bytes| exports(&bytes));
+    answer.unwrap_or(true)
 }
 
 /// A function that a library takes from another one.
@@ -126,6 +139,24 @@ impl<'a> Pe<'a> {
     /// The address in memory of a table, or 0 when the file has none.
     fn table(&self, number: usize) -> Option<u32> {
         word(self.bytes, self.header.checked_add(112 + number * 8)?)
+    }
+
+    /// True when the file gives a name with this start to others.
+    fn exports(&self, start: &[u8]) -> Option<bool> {
+        let table = match self.table(EXPORTS)? {
+            0 => return Some(false),
+            address => self.place(address)?,
+        };
+        let field = |at: usize| word(self.bytes, table.checked_add(at)?);
+        let count = usize::try_from(field(24)?).ok()?;
+        let names = self.bytes.get(self.place(field(32)?)?..)?;
+        for name in names.as_chunks::<4>().0.iter().take(count) {
+            let name = self.place(u32::from_le_bytes(*name))?;
+            if self.bytes.get(name..)?.starts_with(start) {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     fn libraries(&self) -> Option<Vec<Library>> {

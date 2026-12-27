@@ -869,9 +869,12 @@ fn macro_reads(
                 found.env.extend(attested.env);
             }
             Err(why) => {
+                let watched = m.watched.as_ref();
+                let import = watched.and_then(|_| chugun_watch::unknown_import(dylib));
+                let import = import.map(|name| format!(". The watch cannot follow it: {name}"));
                 return Err(Unpublished::MacroNotAllowlisted {
                     dylib: dylib.clone(),
-                    why: why.to_string(),
+                    why: format!("{why}{}", import.unwrap_or_default()),
                 }
                 .into());
             }
