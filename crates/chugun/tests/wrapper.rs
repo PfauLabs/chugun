@@ -1294,7 +1294,7 @@ fn a_file_below_the_manifest_directory_is_read_in_each_worktree() {
         assert_eq!(build("one").0, "miss-published");
         let (event, dep_info) = build("two");
         assert_eq!(event, "hit", "an equal file");
-        let own = lab.work().join("two").join("abi.json");
+        let own = lab.path("two/abi.json");
         assert!(dep_info.contains(own.to_str().unwrap()), "{dep_info}");
         let other = ["", "one", ""].join(std::path::MAIN_SEPARATOR_STR);
         assert!(!dep_info.contains(&other), "{dep_info}");
@@ -1772,7 +1772,7 @@ fn the_workspace_that_cargo_finds_for_a_macro_is_a_read_of_the_record() {
     for lab in watched_labs() {
         let list = asks_cargo(&lab);
         let build = |tree: &str| {
-            let root = lab.work().join(tree);
+            let root = lab.path(tree);
             let ran = lab
                 .unit("app")
                 .externs("pm", "pm", DLL_EXTENSION)
@@ -1782,7 +1782,7 @@ fn the_workspace_that_cargo_finds_for_a_macro_is_a_read_of_the_record() {
                 .env("CARGO", env!("CARGO"))
                 .env(
                     "CARGO_MANIFEST_DIR",
-                    root.join("crates/app").to_str().unwrap(),
+                    lab.path(&format!("{tree}/crates/app")).to_str().unwrap(),
                 )
                 .env("CHUGUN_ALLOWLIST", list.to_str().unwrap())
                 .run();
@@ -1798,21 +1798,7 @@ fn the_workspace_that_cargo_finds_for_a_macro_is_a_read_of_the_record() {
             );
         }
         assert_eq!(build("a/one"), "miss-published");
-        let second = build("b/two");
-        if second != "hit" {
-            let mut dirs = vec![lab.store().join("actions")];
-            while let Some(dir) = dirs.pop() {
-                for entry in fs::read_dir(dir).unwrap() {
-                    let path = entry.unwrap().path();
-                    if path.is_dir() {
-                        dirs.push(path);
-                    } else {
-                        eprintln!("TEMPORARY {}", fs::read_to_string(path).unwrap());
-                    }
-                }
-            }
-        }
-        assert_eq!(second, "hit", "equal manifests");
+        assert_eq!(build("b/two"), "hit", "equal manifests");
 
         lab.write("b/two/Cargo.toml", &format!("{ROOT}# other\n"));
         assert_eq!(build("b/two"), "miss-published", "another workspace");

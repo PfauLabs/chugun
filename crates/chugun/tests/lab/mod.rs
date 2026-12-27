@@ -74,6 +74,11 @@ impl Lab {
         os::canonical(self.dir.path().join("work")).unwrap()
     }
 
+    /// A path in the working directory with the separator of the system, as Cargo writes it.
+    pub fn path(&self, rel: &str) -> PathBuf {
+        rel.split('/').fold(self.work(), |dir, step| dir.join(step))
+    }
+
     pub fn home(&self) -> PathBuf {
         os::canonical(self.dir.path()).unwrap()
     }
