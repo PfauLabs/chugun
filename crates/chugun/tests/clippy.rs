@@ -446,7 +446,6 @@ fn a_cargo_lint_in_a_spelling_that_no_scan_reads_is_never_cached() {
 
 /// The macros of sqlx start `cargo metadata`, as this macro starts `echo`. The fork guard would
 /// kill the driver for it, so the watch tells the programs of the macro from the ones of clippy.
-#[cfg(unix)]
 #[test]
 fn a_macro_that_may_start_a_program_does_not_stop_the_cache_of_clippy() {
     let (_dir, base, store) = fixture();
@@ -457,13 +456,17 @@ fn a_macro_that_may_start_a_program_does_not_stop_the_cache_of_clippy() {
         "Cargo.toml",
         "[package]\nname = \"pm\"\nversion = \"1.0.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n",
     );
-    write(
-        &pm,
-        "src/lib.rs",
-        "#[proc_macro]\npub fn query(_: proc_macro::TokenStream) -> proc_macro::TokenStream {\n\
-         let echo = std::process::Command::new(\"echo\").arg(\"7\").output().unwrap();\n\
-         String::from_utf8(echo.stdout).unwrap().trim().parse().unwrap() }\n",
+    let (program, args) = if cfg!(windows) {
+        (std::env::var("ComSpec").unwrap(), r#"["/C", "echo 7"]"#)
+    } else {
+        ("echo".to_owned(), r#"["7"]"#)
+    };
+    let source = format!(
+        "#[proc_macro]\npub fn query(_: proc_macro::TokenStream) -> proc_macro::TokenStream {{\n\
+         let echo = std::process::Command::new({program:?}).args({args}).output().unwrap();\n\
+         String::from_utf8(echo.stdout).unwrap().trim().parse().unwrap() }}\n"
     );
+    write(&pm, "src/lib.rs", &source);
     let list = base.join("allow.toml");
     let effects = r#"["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]"#;
     let entry = format!(

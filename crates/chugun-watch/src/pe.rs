@@ -7,6 +7,8 @@ use crate::elf::{short, word};
 
 const PE64: u16 = 0x20b;
 const IMPORTS: usize = 1;
+const LATE_IMPORTS: usize = 13;
+const EXECUTABLE: u32 = 0x2000_0000;
 const SECTION: usize = 40;
 const DESCRIPTOR: usize = 20;
 
@@ -52,22 +54,24 @@ pub fn is_base_library(name: &str) -> bool {
 #[must_use]
 pub fn needed(file: &Path) -> Option<Vec<String>> {
     let bytes = fs::read(file).ok()?;
-    let pe = Pe::of(&bytes)?;
-    let table = match pe.imports()? {
-        0 => return Some(Vec::new()),
-        address => pe.place(address)?,
-    };
-    let mut names = Vec::new();
-    for entry in bytes.get(table..)?.as_chunks::<DESCRIPTOR>().0 {
-        match word(entry, 12)? {
-            0 => return Some(names),
-            name => names.push(pe.text(name)?),
-        }
-    }
-    None
+    let libraries = Pe::of(&bytes)?.libraries()?;
+    Some(libraries.into_iter().map(|library| library.name).collect())
 }
 
-struct Pe<'a> {
+/// A function that a library takes from another one.
+pub(crate) struct Function {
+    pub library: String,
+    /// `None` for an import by number.
+    pub name: Option<String>,
+}
+
+struct Library {
+    name: String,
+    /// The address in memory of the table of its functions.
+    functions: u32,
+}
+
+pub(crate) struct Pe<'a> {
     bytes: &'a [u8],
     /// The optional header.
     header: usize,
@@ -78,10 +82,13 @@ struct Section {
     address: u32,
     length: u32,
     offset: u32,
+    /// The length in memory. The rest of the section in the file is empty.
+    used: u32,
+    holds_code: bool,
 }
 
 impl<'a> Pe<'a> {
-    fn of(bytes: &'a [u8]) -> Option<Self> {
+    pub(crate) fn of(bytes: &'a [u8]) -> Option<Self> {
         let start = usize::try_from(word(bytes, 0x3c)?).ok()?;
         if !bytes.starts_with(b"MZ") || !bytes.get(start..)?.starts_with(b"PE\0\0") {
             return None;
@@ -104,6 +111,8 @@ impl<'a> Pe<'a> {
                     length: word(entry, 16)?,
                     address: word(entry, 12)?,
                     offset: word(entry, 20)?,
+                    used: word(entry, 8)?,
+                    holds_code: word(entry, 36)? & EXECUTABLE != 0,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -114,9 +123,62 @@ impl<'a> Pe<'a> {
         })
     }
 
-    /// The address of the import table in memory, or 0 when the file has none.
-    fn imports(&self) -> Option<u32> {
-        word(self.bytes, self.header.checked_add(112 + IMPORTS * 8)?)
+    /// The address in memory of a table, or 0 when the file has none.
+    fn table(&self, number: usize) -> Option<u32> {
+        word(self.bytes, self.header.checked_add(112 + number * 8)?)
+    }
+
+    fn libraries(&self) -> Option<Vec<Library>> {
+        let table = match self.table(IMPORTS)? {
+            0 => return Some(Vec::new()),
+            address => self.place(address)?,
+        };
+        let mut found = Vec::new();
+        for entry in self.bytes.get(table..)?.as_chunks::<DESCRIPTOR>().0 {
+            match word(entry, 12)? {
+                0 => return Some(found),
+                name => found.push(Library {
+                    name: self.text(name)?,
+                    functions: word(entry, 0)?,
+                }),
+            }
+        }
+        None
+    }
+
+    /// Each function of another library that the code can call. `None` when a table cannot be read,
+    /// or when the loader binds some functions later.
+    pub(crate) fn functions(&self) -> Option<Vec<Function>> {
+        if self.table(LATE_IMPORTS)? != 0 {
+            return None;
+        }
+        let mut found = Vec::new();
+        for library in self.libraries()? {
+            let names = self.bytes.get(self.place(library.functions)?..)?;
+            for name in names.as_chunks::<8>().0 {
+                let name = u64::from_le_bytes(*name);
+                if name == 0 {
+                    break;
+                }
+                let is_number = name >> 63 != 0;
+                let name =
+                    (!is_number).then(|| self.text(u32::try_from(name).ok()?.checked_add(2)?));
+                found.push(Function {
+                    library: library.name.clone(),
+                    name: name.map_or(Some(None), |name| name.map(Some))?,
+                });
+            }
+        }
+        Some(found)
+    }
+
+    /// The bytes of each section that holds code.
+    pub(crate) fn code(&self) -> Option<impl Iterator<Item = &'a [u8]>> {
+        let parts = self.sections.iter().filter(|s| s.holds_code).map(|s| {
+            let bytes = self.bytes.get(usize::try_from(s.offset).ok()?..)?;
+            bytes.get(..usize::try_from(s.length.min(s.used)).ok()?)
+        });
+        Some(parts.collect::<Option<Vec<_>>>()?.into_iter())
     }
 
     /// The place in the file of an address in memory.

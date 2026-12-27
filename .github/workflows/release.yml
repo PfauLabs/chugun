@@ -11,6 +11,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -26,6 +27,11 @@ jobs:
     uses: ./.github/workflows/archives.yml
     with:
       version: ${{ inputs.version }}
+
+  # Runs beside the job for macOS, which waits for it before it publishes.
+  defender:
+    needs: archives
+    uses: ./.github/workflows/defender.yml
 
   release:
     name: Build, tag and publish
@@ -89,6 +95,22 @@ jobs:
           cd dist
           shasum -a 256 chugun-*.tar.gz chugun-*.zip | tee SHA256SUMS.txt
           test "$(wc -l < SHA256SUMS.txt)" -eq 4
+
+      - name: Wait for Defender
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 120); do
+            answer="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name | endswith("Defender")) | .conclusion // "none yet"')"
+            case "$answer" in
+              success) exit 0 ;;
+              "" | "none yet") sleep 10 ;;
+              *) echo "The job Defender ended with $answer." >&2; exit 1 ;;
+            esac
+          done
+          echo "The job Defender gave no answer." >&2
+          exit 1
 
       - name: Commit and tag
         run: |

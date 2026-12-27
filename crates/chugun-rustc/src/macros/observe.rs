@@ -105,7 +105,12 @@ pub fn reads(events: &[Event], scene: &Scene<'_>) -> Result<Vec<Read>, Fault> {
 
 /// The standard library opens the null device as the input of a child process.
 pub(super) fn is_input_of_child(image: &Path, path: &Path, scene: &Scene<'_>) -> bool {
-    path == Path::new("/dev/null") && (scene.covers)(image, "").is_some()
+    let null = if cfg!(windows) {
+        r"\\.\NUL"
+    } else {
+        "/dev/null"
+    };
+    path == Path::new(null) && (scene.covers)(image, "").is_some()
 }
 
 /// True when `path` stays in `dir` in each step.

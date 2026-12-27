@@ -1052,11 +1052,7 @@ fn reading_macro(body: &str) -> String {
     )
 }
 
-/// None on Windows, where chugun has no library to put into rustc.
 fn watched_labs() -> Vec<Lab> {
-    if cfg!(windows) {
-        return Vec::new();
-    }
     let nightly = rustc(NIGHTLY).map(Lab::new);
     [Some(stable_lab()), nightly]
         .into_iter()
@@ -1151,7 +1147,9 @@ fn stable_part(file: &Path) -> Vec<u8> {
     bytes
 }
 
-/// The proxy of rustup and a wrapper script start rustc in their place.
+/// The proxy of rustup and a wrapper script start rustc in their place. On Windows, Cargo starts the
+/// rustc of the toolchain itself, and chugun does not follow the child of a proxy.
+#[cfg(unix)]
 #[test]
 fn a_macro_is_watched_when_another_program_starts_rustc() {
     for lab in watched_labs() {

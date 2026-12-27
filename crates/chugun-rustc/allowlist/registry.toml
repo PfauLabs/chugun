@@ -410,3 +410,31 @@ uses = ["Left(io::stdin())"]
 name = "clap_derive"
 uses = ["let mut lit = match env::var(env_var)"]
 env = ["CARGO_PKG_AUTHORS", "CARGO_PKG_DESCRIPTION", "CARGO_PKG_VERSION"]
+
+# The module `core` of these crates gives the names of `std` to the crate itself. The traits of
+# `std::os` and the types of `std::net` turn a value into bytes.
+[[known]]
+name = "serde"
+uses = [
+    "pub use core::*",
+    "pub use std::*",
+    "pub use std::net",
+    "include!(concat!(env!(\"OUT_DIR\"), \"/private.rs\"))",
+    "use std::os::unix::ffi::OsStringExt",
+    "use std::os::windows::ffi::OsStringExt",
+    "use std::os::unix::ffi::OsStrExt",
+    "use std::os::windows::ffi::OsStrExt",
+]
+
+[[known]]
+name = "serde_core"
+uses = [
+    "pub use core::*",
+    "pub use std::*",
+    "pub use std::net",
+    "include!(concat!(env!(\"OUT_DIR\"), \"/private.rs\"))",
+    "use std::os::unix::ffi::OsStringExt",
+    "use std::os::windows::ffi::OsStringExt",
+    "use std::os::unix::ffi::OsStrExt",
+    "use std::os::windows::ffi::OsStrExt",
+]

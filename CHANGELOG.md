@@ -6,10 +6,14 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, chugun now watches what a macro reads, as on macOS and Linux. It caches crates that use macros which read files, variables or `Cargo.toml`, such as the ones of alloy, borsh, `include_dir`, `paste` and sqlx. `cargo clippy` profits too.
+
 ### Fixed
 
 - On Windows, and on Linux without glibc, chugun did not cache a crate that uses a macro when the macro was built with a version of `proc-macro2`, `quote`, `syn` or `unicode-ident` that this chugun did not know. This was the case for most macros after each release of these libraries. The version does not count any more.
-- On these systems, chugun now also caches crates that use macros such as the ones of `clap`, `strum`, `prost`, `schemars`, `darling`, `utoipa` and `derive_more`.
+- On Linux without glibc, and on Windows without a watch, chugun now also caches crates that use macros such as the ones of `clap`, `strum`, `prost`, `schemars`, `darling`, `utoipa` and `derive_more`.
 
 ## [0.4.3] - 2026-12-26
 

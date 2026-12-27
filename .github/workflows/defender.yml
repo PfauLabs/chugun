@@ -1,0 +1,69 @@
+name: Defender
+
+# Builds a project with chugun while Microsoft Defender is on. chugun follows rustc as a debugger, and
+# a virus scanner can take that for an attack. The release runs this on its archive and waits for the
+# answer. The other runs look at the last release, which new signatures can hit, or at a change of the
+# code that a scanner looks at.
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
+  pull_request:
+    paths:
+      - .github/workflows/defender.yml
+      - .github/scripts/defender.ps1
+      - crates/chugun-seccomp/src/windows/debug.rs
+
+permissions:
+  contents: read
+
+jobs:
+  defender:
+    name: Defender
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: never
+      RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Turn on Defender
+        run: .github/scripts/defender.ps1 -Step on
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup default (Select-String '^channel = "(.*)"' rust-toolchain.toml).Matches[0].Groups[1].Value
+
+      # A release calls this workflow, so the event is the one of the release.
+      - name: Take the archive of this release
+        if: github.workflow == 'Release'
+        uses: actions/download-artifact@v8
+        with:
+          name: chugun-x86_64-windows
+          path: archive
+
+      - name: Take the archive of the last release
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --pattern '*-windows-msvc.zip' --dir archive
+
+      - name: Build this commit
+        if: github.workflow != 'Release' && github.event_name != 'schedule'
+        run: |
+          cargo build --release --locked -p chugun
+          New-Item -ItemType Directory archive | Out-Null
+          Compress-Archive target/release/chugun.exe archive/chugun.zip
+
+      - name: Build a project with chugun
+        run: .github/scripts/defender.ps1 -Step build -Archive (Get-Item archive/*.zip).FullName
+
+      - name: Ask Defender
+        if: always()
+        run: .github/scripts/defender.ps1 -Step ask

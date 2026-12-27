@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 
 use crate::coord::SlotHandover;
@@ -14,10 +14,22 @@ pub struct Run {
     pub stderr: Option<Vec<u8>>,
 }
 
+/// Stays with a tool while it runs.
+pub trait Attend {
+    /// Changes how the tool starts.
+    fn prepare(&self, command: &mut Command);
+    /// Runs on the thread that started the tool, and ends when the tool does.
+    ///
+    /// # Errors
+    /// Returns an error when the tool can still run.
+    fn follow(&self, child: &mut Child) -> io::Result<()>;
+}
+
 /// Runs a tool and copies its output to ours while it runs, so the caller sees progress
 /// messages at the same time as with the plain tool. The tool reads `stdin` as its standard input.
 /// The tool inherits `handover` and keeps the slot behind it. The copy closes after the spawn.
 /// The tool gets the variables of `env` in addition to ours. `before_line` sees each complete line of standard error before the caller does.
+/// `attendant` stays with the tool.
 ///
 /// # Errors
 /// Returns an error when the tool cannot be started.
@@ -28,9 +40,14 @@ pub fn tee(
     stdin: Stdio,
     handover: SlotHandover,
     before_line: &(dyn Fn(&[u8]) + Sync),
+    attendant: Option<&dyn Attend>,
 ) -> io::Result<Run> {
-    let command = tool(program, args, env);
-    run(command, stdin, handover, Forward::Live(before_line))
+    let mut command = tool(program, args, env);
+    if let Some(attendant) = attendant {
+        attendant.prepare(&mut command);
+    }
+    let forwarding = Forward::Live(before_line);
+    run(command, stdin, handover, forwarding, attendant)
 }
 
 /// Runs a tool like `tee` but forwards nothing. The caller decides what reaches the output.
@@ -48,7 +65,7 @@ pub fn capture(
 ) -> io::Result<Run> {
     let mut command = tool(program, args, env);
     prepare(&mut command);
-    run(command, stdin, handover, Forward::Held)
+    run(command, stdin, handover, Forward::Held, None)
 }
 
 fn tool(program: &OsString, args: &[OsString], env: &Env) -> Command {
@@ -71,6 +88,7 @@ fn run(
     stdin: Stdio,
     handover: SlotHandover,
     forwarding: Forward<'_>,
+    attendant: Option<&dyn Attend>,
 ) -> io::Result<Run> {
     let mut child = command
         .stdin(stdin)
@@ -88,6 +106,9 @@ fn run(
         };
         let out = out.map(|s| scope.spawn(move || forward(s, live.then(io::stdout), silent)));
         let err = err.map(|s| scope.spawn(move || forward(s, live.then(io::stderr), before_line)));
+        if let Some(attendant) = attendant {
+            attendant.follow(&mut child)?;
+        }
         let status = child.wait()?;
         let collect = |h: Option<thread::ScopedJoinHandle<'_, Option<Vec<u8>>>>| h?.join().ok()?;
         Ok(Run {
