@@ -20,20 +20,27 @@ function Enable-Defender {
         if ((Get-Service WinDefend).Status -eq 'Running') { break }
         Start-Sleep 5
     }
-    foreach ($path in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $path }
-    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false `
-        -DisableIOAVProtection $false -DisableScriptScanning $false -DisableBlockAtFirstSeen $false `
-        -MAPSReporting 2 -SubmitSamplesConsent 1 -PUAProtection 1
     foreach ($try in 1..3) {
         & $scanner -SignatureUpdate
         if (-not $LASTEXITCODE) { break }
         Start-Sleep 10
     }
-    $status = Get-MpComputerStatus
-    $status | Format-List AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled, AntivirusSignatureVersion
-    if (-not ($status.RealTimeProtectionEnabled -and $status.BehaviorMonitorEnabled)) {
-        throw 'Defender is not on'
+    # The service can drop the settings while it starts, so each turn sets them again.
+    foreach ($try in 1..20) {
+        foreach ($path in (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionPath) {
+            Remove-MpPreference -ExclusionPath $path -ErrorAction SilentlyContinue
+        }
+        Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false `
+            -DisableIOAVProtection $false -DisableScriptScanning $false -DisableBlockAtFirstSeen $false `
+            -MAPSReporting 2 -SubmitSamplesConsent 1 -PUAProtection 1 -ErrorAction SilentlyContinue
+        Start-Sleep 5
+        $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
+        $is_on = $status.RealTimeProtectionEnabled -and $status.BehaviorMonitorEnabled
+        if ($is_on -and -not (Get-MpPreference).ExclusionPath) { break }
+        Start-Sleep 5
     }
+    $status | Format-List AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled, AntivirusSignatureVersion
+    if (-not $is_on) { throw 'Defender is not on' }
 
     # Each scanner takes this harmless file. The text is in two parts, so that no scanner takes this script.
     $text = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR' + '-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
