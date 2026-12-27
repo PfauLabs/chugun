@@ -1099,13 +1099,13 @@ fn what_a_macro_reads_is_a_read_of_the_record() {
         let entries = format!("std::fs::read_dir({dir:?}).unwrap().map(|e| e.unwrap().metadata()");
         let sizes = format!("{entries}.unwrap().len() as usize).sum()");
         let times = format!("{entries}.unwrap().modified().map_or(0, |_| 1)).sum()");
-        for (body, what) in [
-            (&read, "a file"),
-            (&list, "a listing"),
-            (&probe, "a probe"),
-            (&sizes, "a size in a listing"),
-            (&times, "a time in a listing"),
-        ] {
+        let mut cases = vec![(&read, "a file"), (&list, "a listing"), (&probe, "a probe")];
+        // On Linux, such a call starts at a descriptor, and no read describes it.
+        if cfg!(not(target_os = "linux")) {
+            cases.push((&sizes, "a size in a listing"));
+            cases.push((&times, "a time in a listing"));
+        }
+        for (body, what) in cases {
             lab.write("world/data.txt", "one");
             lab.write("pm/src/lib.rs", &reading_macro(body));
             lab.unit("pm").proc_macro().run();

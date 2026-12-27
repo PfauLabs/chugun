@@ -164,6 +164,9 @@ impl<'a> Pe<'a> {
         };
         let field = |at: usize| word(self.bytes, table.checked_add(at)?);
         let count = usize::try_from(field(24)?).ok()?;
+        if count == 0 {
+            return Some(false);
+        }
         let names = self.bytes.get(self.place(field(32)?)?..)?;
         for name in names.as_chunks::<4>().0.iter().take(count) {
             let name = self.place(u32::from_le_bytes(*name))?;
