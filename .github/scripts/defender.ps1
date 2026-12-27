@@ -25,8 +25,9 @@ function Enable-Defender {
         if (-not $LASTEXITCODE) { break }
         Start-Sleep 10
     }
-    # The service can drop the settings while it starts, so each turn sets them again.
+    # New signatures can stop the service, and it can drop the settings while it starts.
     foreach ($try in 1..20) {
+        if ((Get-Service WinDefend).Status -ne 'Running') { sc.exe start WinDefend | Out-Null }
         foreach ($path in (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionPath) {
             Remove-MpPreference -ExclusionPath $path -ErrorAction SilentlyContinue
         }
