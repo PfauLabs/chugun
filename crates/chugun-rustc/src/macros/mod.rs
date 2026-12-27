@@ -1,6 +1,7 @@
 pub mod allowlist;
 pub mod manifest;
 pub mod observe;
+pub mod package;
 pub mod reach;
 pub mod scan;
 pub mod workspace;

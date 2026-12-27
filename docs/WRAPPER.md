@@ -368,7 +368,7 @@ name = "my_macros"
 
 A project `chugun.toml` cannot allow a registry macro.
 
-A macro that neither list names passes when a source check accepts it. The check reads the files that rustc compiled for each crate that the macro links, except the base libraries of the global list, and refuses a crate whose sources name a construct that reads the world. `docs/ZERO_CONFIG.md` describes the check and its limit.
+A macro that neither list names passes when a source check accepts it. The check reads the files that rustc compiled for each crate that the macro links, and refuses a crate whose sources name a construct that reads the world. An expression that the global list names as reviewed is accepted. A variable that the sources read by a literal name becomes an `env` read of the record. `docs/ZERO_CONFIG.md` describes the check and its limit.
 
 A hit does not look at the allowlist again. K1 therefore holds the digest of the allowlist texts. A change of a list, such as the removal of a macro, gives new keys, and old records cannot hit.
 

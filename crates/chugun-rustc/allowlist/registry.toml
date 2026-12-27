@@ -1,6 +1,18 @@
 # Registry proc macros that chugun may cache through. Source: proc-macro census, tiers 1 and 3.
 # bevy_reflect_derive carries forbid_literals: see its entry.
 
+# Macros whose expansion can be code of another macro. The review: each name in the expansion is in
+# their sources, or in the code that calls them. They build no name of a function from parts.
+emitters = [
+    "darling_macro",
+    "enum-ordinalize-derive",
+    "proc-macro-error-attr",
+    "proc-macro-error-attr2",
+    "proc-macro-error-attr3",
+    "serde_derive",
+    "thiserror-impl",
+]
+
 [[macro]]
 name = "asn1-rs-derive"
 version = "0.6.0"
@@ -341,110 +353,60 @@ class = "watched"
 effects = ["dlsym", "environ", "fork", "posix_spawnp", "waitid", "waitpid"]
 finds_workspace = ["proc-macro-crate-3.3.0", "proc-macro-crate-3.4.0", "proc-macro-crate-3.5.0"]
 
-# Base libraries. The source check of a macro skips these reviewed versions. Their only
-# APIs that name a file (`Span::file`, `Span::local_file`, `Span::source_file`) need a call
-# by name, and the check of the caller rejects that name.
+# Expressions that the source check of a macro accepts, in each version of a package. The check
+# refuses each other use of a name that reads the world, so a new version cannot bring one in.
 
-[[base]]
+# The span methods that name a source file. A macro that uses one names it. A backtrace goes into
+# the text of a panic only.
+[[known]]
 name = "proc-macro2"
-version = "1.0.26"
+uses = [
+    "self.inner.file()",
+    "self.inner.local_file()",
+    "proc_macro_span_file::file(s)",
+    "proc_macro_span_file::local_file(s)",
+    "s.file()",
+    "s.local_file()",
+    "this.file()",
+    "this.local_file()",
+    "SourceFile::_new(self.inner.source_file())",
+    "SourceFile::nightly(s.source_file())",
+    "SourceFile::Fallback(s.source_file())",
+    "let backtrace = std::backtrace::Backtrace::force_capture()",
+]
 
-[[base]]
-name = "proc-macro2"
-version = "1.0.95"
+# The check reads `await.rs` as a source of its own. This crate and `quote` make the macros for
+# templates.
+[[known]]
+name = "syn"
+uses = ["include!(\"await.rs\")", "macro_rules! parse_quote"]
 
-[[base]]
-name = "proc-macro2"
-version = "1.0.106"
-
-[[base]]
-name = "proc-macro2"
-version = "1.0.107"
-
-[[base]]
+[[known]]
 name = "quote"
-version = "1.0.9"
+uses = ["macro_rules! quote", "macro_rules! quote_spanned"]
 
-[[base]]
-name = "quote"
-version = "1.0.40"
+# Only the `Debug` text of an error holds the backtrace.
+[[known]]
+name = "anyhow"
+uses = [
+    "pub(crate) use std::backtrace::Backtrace",
+    "use std::backtrace::Backtrace",
+    "use crate::backtrace::Backtrace",
+    "use std::backtrace::BacktraceStatus",
+    "pub(crate) use std::backtrace::{Backtrace, BacktraceStatus}",
+    "use crate::backtrace::BacktraceStatus",
+    "Some(crate::backtrace::Backtrace::capture())",
+    "Some(std::backtrace::Backtrace::capture())",
+]
+env = ["RUST_BACKTRACE", "RUST_LIB_BACKTRACE"]
 
-[[base]]
-name = "quote"
-version = "1.0.44"
+# A test.
+[[known]]
+name = "either"
+uses = ["Left(io::stdin())"]
 
-[[base]]
-name = "quote"
-version = "1.0.45"
-
-[[base]]
-name = "quote"
-version = "1.0.47"
-
-[[base]]
-name = "syn"
-version = "2.0.101"
-
-[[base]]
-name = "syn"
-version = "2.0.115"
-
-[[base]]
-name = "syn"
-version = "2.0.117"
-
-[[base]]
-name = "syn"
-version = "2.0.118"
-
-[[base]]
-name = "syn"
-version = "2.0.119"
-
-[[base]]
-name = "syn"
-version = "3.0.3"
-
-[[base]]
-name = "syn"
-version = "3.0.4"
-
-[[base]]
-name = "syn"
-version = "3.0.5"
-
-[[base]]
-name = "syn"
-version = "3.0.6"
-
-[[base]]
-name = "syn"
-version = "3.0.9"
-
-[[base]]
-name = "syn"
-version = "3.0.10"
-
-[[base]]
-name = "unicode-ident"
-version = "1.0.12"
-
-[[base]]
-name = "unicode-ident"
-version = "1.0.13"
-
-[[base]]
-name = "unicode-ident"
-version = "1.0.22"
-
-[[base]]
-name = "unicode-ident"
-version = "1.0.24"
-
-[[base]]
-name = "unicode-ident"
-version = "1.0.26"
-
-[[base]]
-name = "unicode-ident"
-version = "1.0.27"
+# The callers of this function pass the three names below. The expansion names them to rustc too.
+[[known]]
+name = "clap_derive"
+uses = ["let mut lit = match env::var(env_var)"]
+env = ["CARGO_PKG_AUTHORS", "CARGO_PKG_DESCRIPTION", "CARGO_PKG_VERSION"]
