@@ -72,13 +72,15 @@ pub static SOURCES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MAN
 '@
     cargo check
     if ($LASTEXITCODE) { throw 'the build failed' }
-    Copy-Item -Recurse "$work\one" "$work\two" -Exclude target
+    New-Item -ItemType Directory "$work\two" | Out-Null
+    Copy-Item -Recurse "$work\one\src", "$work\one\Cargo.*" "$work\two"
     Set-Location "$work\two"
     cargo check
     if ($LASTEXITCODE) { throw 'the second build failed' }
 
     $log = Get-Content "$work\store\chugun.log"
     $log | ForEach-Object { ($_ -split ' ')[2] } | Group-Object | Format-Table Count, Name
+    if (-not ($log | Select-String ' hit label=app ')) { throw 'the second build did not use the cache' }
     $refused = $log | Select-String 'miss-unpublished'
     if ($refused) { $refused | ForEach-Object { Write-Host $_.Line }; throw 'chugun did not cache a crate, so the watch did not run' }
 }

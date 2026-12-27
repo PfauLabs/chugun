@@ -1658,7 +1658,7 @@ fn a_reviewed_client_of_a_database_is_cached_while_it_reads_files() {
     let echo = if cfg!(windows) {
         format!(
             "Command::new({:?}).args([\"/C\", \"echo.\"])",
-            env::var("ComSpec").unwrap()
+            std::env::var("ComSpec").unwrap()
         )
     } else {
         "Command::new(\"echo\")".to_owned()
