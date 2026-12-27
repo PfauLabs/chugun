@@ -8,7 +8,9 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
+#include <grp.h>
 #include <link.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -41,6 +43,7 @@ static int starting = 1;
 // one version.
 #define NEXT_SINCE(name, version)                                        \
   FIND(name, dlvsym(RTLD_NEXT, #name, version) ?: dlsym(RTLD_NEXT, #name))
+#define PID() NEXT(getpid)()
 #define FIND(name, search)                                               \
   ({                                                                     \
     static _Atomic(void *) next;                                         \
@@ -146,6 +149,7 @@ __attribute__((constructor)) static void begin(void) {
   NEXT(dl_iterate_phdr)(&add, &failed);
   if (failed) return;
   starting = 0;
+  watched = PID();
   log_fd = fd;
   line('S', "watch", "1");
 }
@@ -323,6 +327,75 @@ int unlink(const char *path) {
 int rename(const char *from, const char *to) {
   EFFECT("rename");
   return NEXT(rename)(from, to);
+}
+
+int chdir(const char *path) {
+  EFFECT_BEFORE_FORK("chdir");
+  return NEXT(chdir)(path);
+}
+
+int chroot(const char *path) {
+  EFFECT_BEFORE_FORK("chroot");
+  return NEXT(chroot)(path);
+}
+
+int dup2(int from, int to) {
+  EFFECT_BEFORE_FORK("dup2");
+  return NEXT(dup2)(from, to);
+}
+
+int execvp(const char *file, char *const argv[]) {
+  EFFECT_BEFORE_FORK("execvp");
+  return NEXT(execvp)(file, argv);
+}
+
+int setgid(gid_t group) {
+  EFFECT_BEFORE_FORK("setgid");
+  return NEXT(setgid)(group);
+}
+
+int setgroups(size_t count, const gid_t *groups) {
+  EFFECT_BEFORE_FORK("setgroups");
+  return NEXT(setgroups)(count, groups);
+}
+
+int setpgid(pid_t pid, pid_t group) {
+  EFFECT_BEFORE_FORK("setpgid");
+  return NEXT(setpgid)(pid, group);
+}
+
+pid_t setsid(void) {
+  EFFECT_BEFORE_FORK("setsid");
+  return NEXT(setsid)();
+}
+
+int setuid(uid_t user) {
+  EFFECT_BEFORE_FORK("setuid");
+  return NEXT(setuid)(user);
+}
+
+sighandler_t signal(int number, sighandler_t handler) {
+  EFFECT_BEFORE_FORK("signal");
+  return NEXT(signal)(number, handler);
+}
+
+pid_t getpid(void) {
+  EFFECT_BEFORE_FORK("getpid");
+  return NEXT(getpid)();
+}
+
+int kill(pid_t pid, int number) {
+  EFFECT("kill");
+  return NEXT(kill)(pid, number);
+}
+
+int ioctl(int fd, unsigned long request, ...) {
+  va_list list;
+  va_start(list, request);
+  void *argument = va_arg(list, void *);
+  va_end(list);
+  if (!is_plain_request(request)) EFFECT("ioctl");
+  return NEXT(ioctl)(fd, request, argument);
 }
 
 // The standard library makes some calls by number. A lock and a seed of a hash map tell a macro

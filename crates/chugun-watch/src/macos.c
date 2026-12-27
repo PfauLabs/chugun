@@ -13,6 +13,7 @@
 #include <mach-o/loader.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -28,6 +29,8 @@
 #include <unistd.h>
 
 #include "line.h"
+
+#define PID() getpid()
 
 extern char ***_NSGetEnviron(void);
 
@@ -122,6 +125,7 @@ __attribute__((constructor)) static void begin(void) {
   char own[PATH_MAX];
   if (!dladdr((const void *)&begin, &self) || !realpath(self.dli_fname, own)) return;
   log_fd = fd;
+  watched = PID();
   _dyld_register_func_for_add_image(&added);
   // This library is not in the sysroot, so the callback took it for a macro.
   int count = atomic_load(&image_count);
@@ -310,3 +314,79 @@ static int my_posix_spawnp(pid_t *restrict pid, const char *restrict file,
   return posix_spawnp(pid, file, actions, attributes, argv, envp);
 }
 INTERPOSE(my_posix_spawnp, posix_spawnp);
+
+static int my_chdir(const char *path) {
+  EFFECT_BEFORE_FORK("chdir");
+  return chdir(path);
+}
+INTERPOSE(my_chdir, chdir);
+
+static int my_chroot(const char *path) {
+  EFFECT_BEFORE_FORK("chroot");
+  return chroot(path);
+}
+INTERPOSE(my_chroot, chroot);
+
+static int my_dup2(int from, int to) {
+  EFFECT_BEFORE_FORK("dup2");
+  return dup2(from, to);
+}
+INTERPOSE(my_dup2, dup2);
+
+static int my_execvp(const char *file, char *const argv[]) {
+  EFFECT_BEFORE_FORK("execvp");
+  return execvp(file, argv);
+}
+INTERPOSE(my_execvp, execvp);
+
+static int my_setgid(gid_t group) {
+  EFFECT_BEFORE_FORK("setgid");
+  return setgid(group);
+}
+INTERPOSE(my_setgid, setgid);
+
+static int my_setgroups(int count, const gid_t *groups) {
+  EFFECT_BEFORE_FORK("setgroups");
+  return setgroups(count, groups);
+}
+INTERPOSE(my_setgroups, setgroups);
+
+static int my_setpgid(pid_t pid, pid_t group) {
+  EFFECT_BEFORE_FORK("setpgid");
+  return setpgid(pid, group);
+}
+INTERPOSE(my_setpgid, setpgid);
+
+static pid_t my_setsid(void) {
+  EFFECT_BEFORE_FORK("setsid");
+  return setsid();
+}
+INTERPOSE(my_setsid, setsid);
+
+static int my_setuid(uid_t user) {
+  EFFECT_BEFORE_FORK("setuid");
+  return setuid(user);
+}
+INTERPOSE(my_setuid, setuid);
+
+static sig_t my_signal(int number, sig_t handler) {
+  EFFECT_BEFORE_FORK("signal");
+  return signal(number, handler);
+}
+INTERPOSE(my_signal, signal);
+
+static int my_kill(pid_t pid, int number) {
+  EFFECT("kill");
+  return kill(pid, number);
+}
+INTERPOSE(my_kill, kill);
+
+static int my_ioctl(int fd, unsigned long request, ...) {
+  va_list list;
+  va_start(list, request);
+  void *argument = va_arg(list, void *);
+  va_end(list);
+  if (!is_plain_request(request)) EFFECT("ioctl");
+  return ioctl(fd, request, argument);
+}
+INTERPOSE(my_ioctl, ioctl);

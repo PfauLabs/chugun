@@ -20,12 +20,23 @@ pub(crate) struct Functions {
 const MACOS: Functions = Functions {
     watched: MACOS_WATCHED,
     harmless: MACOS_HARMLESS,
-    harmless_prefixes: &["__Unwind_", "_pthread_"],
+    harmless_prefixes: &[
+        "__Unwind_",
+        "_posix_spawn_file_actions_",
+        "_posix_spawnattr_",
+        "_pthread_",
+    ],
 };
 pub(crate) const LINUX: Functions = Functions {
     watched: LINUX_WATCHED,
     harmless: LINUX_HARMLESS,
-    harmless_prefixes: &["_Unwind_", "pthread_", "_ITM_"],
+    harmless_prefixes: &[
+        "_ITM_",
+        "_Unwind_",
+        "posix_spawn_file_actions_",
+        "posix_spawnattr_",
+        "pthread_",
+    ],
 };
 
 pub(crate) const WINDOWS: Functions = Functions {
@@ -39,16 +50,22 @@ const MACOS_WATCHED: &[&str] = &[
     "__NSGetEnviron",
     "__dyld_get_image_name",
     "_access",
+    "_chdir",
+    "_chroot",
     "_clock_gettime",
     "_clock_gettime_nsec_np",
     "_connect",
     "_dlsym",
+    "_dup2",
+    "_execvp",
     "_fork",
     "_fstatat",
     "_getcwd",
     "_getenv",
     "_gettimeofday",
+    "_ioctl",
     "_isatty",
+    "_kill",
     "_lstat",
     "_mach_absolute_time",
     "_mkdir",
@@ -59,6 +76,12 @@ const MACOS_WATCHED: &[&str] = &[
     "_readlink",
     "_realpath$DARWIN_EXTSN",
     "_rename",
+    "_setgid",
+    "_setgroups",
+    "_setpgid",
+    "_setsid",
+    "_setuid",
+    "_signal",
     "_stat",
     "_sysctlbyname",
     "_unlink",
@@ -103,6 +126,8 @@ const MACOS_HARMLESS: &[&str] = &[
     "_mmap",
     "_mprotect",
     "_munmap",
+    "_pipe",
+    "_poll",
     "_posix_memalign",
     "_pow",
     "_pread",
@@ -111,7 +136,9 @@ const MACOS_HARMLESS: &[&str] = &[
     "_readdir_r",
     "_realloc",
     "_sched_yield",
+    "_sigaddset",
     "_sigaltstack",
+    "_sigemptyset",
     "_strerror_r",
     "_strlen",
     "_sysconf",
@@ -123,15 +150,22 @@ const MACOS_HARMLESS: &[&str] = &[
 /// The names in `linux.c`. Keep the two lists equal.
 const LINUX_WATCHED: &[&str] = &[
     "access",
+    "chdir",
+    "chroot",
     "clock_gettime",
     "connect",
     "dl_iterate_phdr",
+    "dup2",
+    "execvp",
     "fork",
     "fstatat",
     "fstatat64",
     "getcwd",
     "getenv",
+    "getpid",
+    "ioctl",
     "isatty",
+    "kill",
     "lstat",
     "lstat64",
     "mkdir",
@@ -145,6 +179,12 @@ const LINUX_WATCHED: &[&str] = &[
     "realpath",
     "rename",
     "secure_getenv",
+    "setgid",
+    "setgroups",
+    "setpgid",
+    "setsid",
+    "setuid",
+    "signal",
     "stat",
     "stat64",
     "statx",
@@ -154,6 +194,7 @@ const LINUX_WATCHED: &[&str] = &[
     "waitpid",
 ];
 
+/// The standard library calls `pidfd_spawnp` only after `pidfd_open`, which is an effect.
 const LINUX_HARMLESS: &[&str] = &[
     "__cxa_finalize",
     "__cxa_thread_atexit_impl",
@@ -180,6 +221,7 @@ const LINUX_HARMLESS: &[&str] = &[
     "getauxval",
     "getrandom",
     "gettid",
+    "gnu_get_libc_version",
     "log",
     "log10",
     "log2",
@@ -196,6 +238,9 @@ const LINUX_HARMLESS: &[&str] = &[
     "mmap64",
     "mprotect",
     "munmap",
+    "pidfd_getpid",
+    "pidfd_spawnp",
+    "pipe2",
     "poll",
     "posix_memalign",
     "pow",
@@ -206,8 +251,14 @@ const LINUX_HARMLESS: &[&str] = &[
     "readdir64",
     "readdir64_r",
     "realloc",
+    "recv",
+    "recvmsg",
     "sched_yield",
+    "sendmsg",
+    "sigaddset",
     "sigaltstack",
+    "sigemptyset",
+    "socketpair",
     "strlen",
     "sysconf",
     "write",
@@ -409,6 +460,10 @@ const WINDOWS_HARMLESS: &[&str] = &[
     "wcslen",
 ];
 
+/// The list of all variables on Linux. A macro reads it without a call, and a macro that starts a
+/// program passes it on.
+const VARIABLES: &[&str] = &["__environ", "_environ", "environ"];
+
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const LC_SYMTAB: u32 = 0x2;
 const HEADER: usize = 32;
@@ -419,9 +474,10 @@ const N_TYPE: u8 = 0x0e;
 const SYSTEM_CALL: [u8; 4] = 0xd400_1001_u32.to_le_bytes();
 
 /// The first import of `dylib` that is not known, or why the file cannot be judged. `None`
-/// means that the lines of a watch hold each read of the dylib.
+/// means that the lines of a watch hold each read of the dylib. `lists_variables` tells whether the
+/// macro itself can read the list of all variables.
 #[must_use]
-pub fn unknown_import(dylib: &Path) -> Option<String> {
+pub fn unknown_import(dylib: &Path, lists_variables: impl FnOnce() -> bool) -> Option<String> {
     let Ok(bytes) = fs::read(dylib) else {
         return Some("the file cannot be read".to_owned());
     };
@@ -433,7 +489,13 @@ pub fn unknown_import(dylib: &Path) -> Option<String> {
         mach_o_imports(&bytes).map(|imports| (MACOS, imports))
     };
     match judged {
-        Ok((functions, imports)) => imports.into_iter().find(|name| !functions.know(name)),
+        Ok((functions, imports)) => {
+            let (variables, others): (Vec<_>, Vec<_>) = imports
+                .into_iter()
+                .partition(|name| VARIABLES.contains(&name.as_str()));
+            let unknown = others.into_iter().find(|name| !functions.know(name));
+            unknown.or_else(|| variables.into_iter().next().filter(|_| lists_variables()))
+        }
         Err(why) => Some(why.to_owned()),
     }
 }
@@ -646,7 +708,7 @@ mod tests {
             assert!(cc.arg(&so).arg(&c).status().unwrap().success());
             let bytes = std::fs::read(&so).unwrap();
             assert!(bytes.windows(7).any(|w| w == b"socket\0"));
-            unknown_import(&so)
+            unknown_import(&so, || true)
         };
         assert_eq!(first("int one(void) { return 1; }"), None);
         let socket = Some("socket".to_owned());
@@ -656,8 +718,8 @@ mod tests {
 
     #[test]
     fn a_file_that_is_no_dylib_is_not_judged() {
-        assert!(unknown_import(Path::new("/nonexistent")).is_some());
-        assert!(unknown_import(Path::new(file!())).is_some());
+        assert!(unknown_import(Path::new("/nonexistent"), || false).is_some());
+        assert!(unknown_import(Path::new(file!()), || false).is_some());
     }
 
     #[cfg(target_arch = "x86_64")]

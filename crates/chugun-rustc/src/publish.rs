@@ -611,8 +611,13 @@ fn was_scratch(dir: &Path) -> bool {
 /// True when a watch sees each read of the macro.
 fn observable(lineage: &Lineage, dylib: &Path, digest: &Digest) -> bool {
     lineage.remember(digest, "imports", || {
-        chugun_watch::unknown_import(dylib).is_none()
+        unknown_import(lineage, dylib, digest).is_none()
     })
+}
+
+/// What the watch cannot follow in the macro.
+fn unknown_import(lineage: &Lineage, dylib: &Path, digest: &Digest) -> Option<String> {
+    chugun_watch::unknown_import(dylib, || scan::lists_variables(digest, lineage))
 }
 
 /// The macros of class `manifest` that read `CARGO_MANIFEST_DIR` in this run, each with its
@@ -871,7 +876,7 @@ fn macro_reads(
             }
             Err(why) => {
                 let watched = m.watched.as_ref();
-                let import = watched.and_then(|_| chugun_watch::unknown_import(dylib));
+                let import = watched.and_then(|_| unknown_import(&lineage, dylib, &digest));
                 let import = import.map(|name| format!(". The watch cannot follow it: {name}"));
                 return Err(Unpublished::MacroNotAllowlisted {
                     dylib: dylib.clone(),

@@ -1122,6 +1122,53 @@ fn what_a_macro_reads_is_a_read_of_the_record() {
     }
 }
 
+/// The macros of salsa start `rustfmt` only when a variable asks for it.
+#[test]
+fn a_macro_that_can_start_a_program_is_cached_until_it_does() {
+    let (program, args) = if cfg!(windows) {
+        (std::env::var("ComSpec").unwrap(), r#"["/C", "echo 7"]"#)
+    } else {
+        ("echo".to_owned(), r#"["7"]"#)
+    };
+    let unless_asked = |otherwise: &str| {
+        format!("if std::env::var_os(\"ASK\").is_none() {{ 1 }} else {{ {otherwise} }}")
+    };
+    let start = format!(
+        "use std::process::{{Command, Stdio}};\n\
+         let child = Command::new({program:?}).args({args}).env(\"A\", \"b\")\n\
+         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();\n\
+         child.wait_with_output().unwrap().stdout.len()"
+    );
+    let both = |app: &str| (app.to_owned(), "hit".to_owned());
+    for lab in watched_labs() {
+        lab.write("pm/src/lib.rs", &reading_macro(&unless_asked(&start)));
+        lab.unit("pm").proc_macro().run();
+        let (app, idle) = run_reader(&lab, &[]);
+        let log = fs::read_to_string(lab.log_path()).unwrap();
+        assert_eq!(
+            (&*app, &*idle),
+            ("miss-published", "miss-published"),
+            "{log}"
+        );
+        assert_eq!(run_reader(&lab, &[]), both("hit"));
+        assert_eq!(run_reader(&lab, &[("ASK", "1")]), both("miss-unpublished"));
+        assert_eq!(run_reader(&lab, &[]), both("hit"));
+
+        let list = unless_asked("std::env::vars().count()");
+        lab.write("pm/src/lib.rs", &reading_macro(&list));
+        lab.unit("pm").proc_macro().run();
+        // On Linux, no call shows that a macro reads the list.
+        let expected = if cfg!(target_os = "linux") {
+            "miss-unpublished"
+        } else {
+            "miss-published"
+        };
+        assert_eq!(run_reader(&lab, &[]).0, expected);
+        let (listed, _) = run_reader(&lab, &[("ASK", "1")]);
+        assert_eq!(listed, "miss-unpublished");
+    }
+}
+
 /// The bytes of a file that two equal compiles share. An object file for MSVC holds the name that it
 /// had during the compile, in which rustc puts random characters. The checksum of that section
 /// differs too.
