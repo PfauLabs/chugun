@@ -1100,8 +1100,8 @@ fn what_a_macro_reads_is_a_read_of_the_record() {
         let sizes = format!("{entries}.unwrap().len() as usize).sum()");
         let times = format!("{entries}.unwrap().modified().map_or(0, |_| 1)).sum()");
         let mut cases = vec![(&read, "a file"), (&list, "a listing"), (&probe, "a probe")];
-        // On Linux, such a call starts at a descriptor, and no read describes it.
-        if cfg!(not(target_os = "linux")) {
+        // Elsewhere, such a call starts at a descriptor, and no read describes it.
+        if cfg!(windows) {
             cases.push((&sizes, "a size in a listing"));
             cases.push((&times, "a time in a listing"));
         }
