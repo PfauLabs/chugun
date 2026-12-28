@@ -1,5 +1,6 @@
 //! Which dynamic libraries can make the loader read its fallback search path.
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -28,6 +29,25 @@ pub const SEARCH_PATH: &str = if cfg!(target_os = "macos") {
 } else {
     "LD_LIBRARY_PATH"
 };
+
+/// Lists that name nothing when they are empty. Other variables of dyld act also with an empty
+/// value: `DYLD_PRINT_LIBRARIES` prints into the diagnostics of rustc.
+const LISTS: [&str; 4] = [
+    "LD_PRELOAD",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+];
+
+/// True when the variable can change which code the loader puts into rustc, or what the loader
+/// prints. The key does not hold such a change.
+#[must_use]
+pub fn is_override(name: &OsStr, value: &OsStr) -> bool {
+    let dyld = cfg!(target_os = "macos")
+        && name != SEARCH_PATH
+        && name.as_encoded_bytes().starts_with(b"DYLD_");
+    (dyld || name == "LD_PRELOAD") && !(value.is_empty() && LISTS.iter().any(|list| name == *list))
+}
 
 /// True unless the loader finds each dependency of the file without `SEARCH_PATH`: a 64-bit
 /// Mach-O whose dependencies all have a path in the dyld shared cache, or an ELF or PE file that
@@ -137,6 +157,25 @@ mod tests {
     fn a_file_that_is_not_a_mach_o_reaches_the_fallback_path() {
         assert!(reaches_search_path(Path::new("/nonexistent/lib.dylib")));
         assert!(reaches_search_path(Path::new(file!())));
+    }
+
+    #[test]
+    fn an_empty_list_of_the_loader_overrides_nothing() {
+        let on_macos = cfg!(target_os = "macos");
+        for (name, value, expected) in [
+            ("LD_PRELOAD", "", false),
+            ("LD_PRELOAD", "/x.so", true),
+            ("DYLD_INSERT_LIBRARIES", "", false),
+            ("DYLD_INSERT_LIBRARIES", "/x.dylib", on_macos),
+            ("DYLD_LIBRARY_PATH", "", false),
+            ("DYLD_LIBRARY_PATH", "/x", on_macos),
+            ("DYLD_PRINT_LIBRARIES", "", on_macos),
+            (SEARCH_PATH, "/x", false),
+            ("HOME", "/x", false),
+        ] {
+            let overrides = is_override(OsStr::new(name), OsStr::new(value));
+            assert_eq!(overrides, expected, "{name}={value}");
+        }
     }
 
     #[cfg(target_os = "linux")]

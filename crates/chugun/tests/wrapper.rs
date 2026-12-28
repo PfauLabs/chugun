@@ -1743,6 +1743,25 @@ fn a_loader_path_that_no_macro_dependency_reaches_stays_out_of_the_key() {
     assert_eq!(moved.event, "hit", "{}", moved.detail);
 }
 
+#[test]
+fn empty_lists_of_the_loader_do_not_stop_the_cache() {
+    let lab = stable_lab();
+    module_fixture(&lab);
+    let first = lab.unit("lib").run();
+    assert_eq!(first.event, "miss-published", "{}", first.detail);
+    let empty = lab
+        .unit("lib")
+        .env("LD_PRELOAD", "")
+        .env("DYLD_INSERT_LIBRARIES", "")
+        .env("DYLD_LIBRARY_PATH", "")
+        .run();
+    assert_eq!(empty.event, "hit", "{}", empty.detail);
+    if cfg!(target_os = "macos") {
+        let printing = lab.unit("lib").env("DYLD_PRINT_LIBRARIES", "").run();
+        assert_eq!(printing.event, "passthrough", "{}", printing.detail);
+    }
+}
+
 fn registry_chain(lab: &Lab) {
     let pm = lab.registry_package("pm", "1.0.0");
     fs::create_dir_all(pm.join("src")).unwrap();
