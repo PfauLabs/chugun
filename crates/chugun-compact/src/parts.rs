@@ -413,14 +413,21 @@ mod tests {
         let files: Vec<PathBuf> = (0..8)
             .map(|n| case.write(&n.to_string(), &[1, 2, 10 + n, 3, 4]))
             .collect();
-        let sum = |sizes: &Sizes| -> u64 {
-            let size = |path: &PathBuf| sizes.of(path, &fs::metadata(path).unwrap());
-            files.iter().map(size).sum()
-        };
-        let before = sum(&Sizes::default());
+        let found = |path: &PathBuf| extents(&File::open(path).unwrap()).unwrap();
+        let new: Vec<Vec<Extent>> = files.iter().map(found).collect();
+        // A shared part has the size that its holder had. No file takes more than the largest one.
+        let largest = |n: usize| new.iter().map(|file| file[n].stored).max().unwrap();
+        let limit: u64 = (0..new[0].len()).map(largest).sum();
         assert_ne!(case.run(&files.iter().collect::<Vec<_>>()), 0);
-        let after = sum(&Sizes::of_store(case.dir.path()).unwrap());
-        assert!(after <= before, "{before} now {after}");
+        let sizes = Sizes::of_store(case.dir.path()).unwrap();
+        let sum = |size: &dyn Fn(&PathBuf, &fs::Metadata) -> u64| -> u64 {
+            let sizes = files.iter().map(|f| size(f, &fs::metadata(f).unwrap()));
+            sizes.sum()
+        };
+        let known = sum(&|path, meta| sizes.of(path, meta));
+        assert!(known <= limit * 8, "{known} of {}", limit * 8);
+        let alone = sum(&|path, meta| Footprint::of(path, meta).bytes);
+        assert!(known < alone, "{known} of {alone}");
         let used: BTreeSet<u64> = files.iter().flat_map(|path| places(path)).collect();
         assert_eq!(used.len(), 8 + 4 + 1);
     }
