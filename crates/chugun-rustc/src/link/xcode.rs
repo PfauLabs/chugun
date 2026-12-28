@@ -149,11 +149,10 @@ fn state(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::thread;
-    use std::time::Duration;
+    use std::path::Path;
 
     use chugun_action::services::Services;
-    use chugun_action::snapshot::Nanos;
+    use chugun_action::snapshot::{Fingerprint, Nanos};
 
     use super::state;
 
@@ -187,11 +186,17 @@ mod tests {
             assert!(!seen.contains(&now), "{what}");
             seen.push(now);
         };
-        // The clock of a file system moves in steps of up to 16 ms.
-        thread::sleep(Duration::from_millis(50));
-        fs::create_dir(sdks.join("MacOSX99.sdk")).unwrap();
+        // Two changes in one tick of the file system leave the directory with the same time.
+        let add = |dir: &Path, name: &str| {
+            let before = Fingerprint::of(dir).unwrap();
+            let mut names = (0..).map(|n| dir.join(format!("{name}{n}")));
+            while Fingerprint::of(dir).unwrap() == before {
+                fs::create_dir(names.next().unwrap()).unwrap();
+            }
+        };
+        add(&sdks, "MacOSX");
         changed("another SDK");
-        fs::write(bin.join("ld-new"), "").unwrap();
+        add(&bin, "ld");
         changed("another program");
         fs::write(dir.path().join("version.plist"), "22").unwrap();
         changed("another version");
