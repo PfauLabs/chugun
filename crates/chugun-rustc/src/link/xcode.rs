@@ -149,6 +149,8 @@ fn state(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::thread;
+    use std::time::Duration;
 
     use chugun_action::services::Services;
     use chugun_action::snapshot::Nanos;
@@ -185,6 +187,8 @@ mod tests {
             assert!(!seen.contains(&now), "{what}");
             seen.push(now);
         };
+        // The clock of a file system moves in steps of up to 16 ms.
+        thread::sleep(Duration::from_millis(50));
         fs::create_dir(sdks.join("MacOSX99.sdk")).unwrap();
         changed("another SDK");
         fs::write(bin.join("ld-new"), "").unwrap();
