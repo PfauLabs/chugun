@@ -6,6 +6,8 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-28
+
 ### Fixed
 
 - Builds go on while chugun collects the store. Before, each build on the machine stopped once an hour until the collection had read the whole store, which took minutes for a large one. Now a build waits for a few hundredths of a second at most, whatever the size of the store. The same holds for `chugun gc --delete`.
@@ -168,7 +170,8 @@ All notable changes to `chugun` are documented here. The format follows
 - A `Cargo.toml` that chugun cannot read stops the publish of a unit that loads a package-class macro through a dependency.
 - `chugun test` reports a contradicted result that it cannot delete.
 
-[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.5...HEAD
+[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/PfauLabs/chugun/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/PfauLabs/chugun/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/PfauLabs/chugun/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/PfauLabs/chugun/compare/v0.4.2...v0.4.3

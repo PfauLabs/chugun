@@ -4,7 +4,7 @@ members = ["crates/chugun", "crates/chugun-gc", "crates/chugun-compact", "crates
 exclude = ["crates/chugun-rx"]
 
 [workspace.package]
-version = "0.4.5"
+version = "0.4.6"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -13,18 +13,18 @@ keywords = ["cargo", "rustc", "cache", "worktree", "build"]
 categories = ["development-tools::build-utils", "development-tools::cargo-plugins", "command-line-utilities"]
 
 [workspace.dependencies]
-chugun-action = { version = "0.4.5", path = "crates/chugun-action" }
-chugun-compact = { version = "0.4.5", path = "crates/chugun-compact" }
-chugun-facts = { version = "0.4.5", path = "crates/chugun-facts" }
-chugun-fence = { version = "0.4.5", path = "crates/chugun-fence" }
-chugun-gc = { version = "0.4.5", path = "crates/chugun-gc" }
-chugun-rustc = { version = "0.4.5", path = "crates/chugun-rustc" }
-chugun-seccomp = { version = "0.4.5", path = "crates/chugun-seccomp" }
-chugun-spec = { version = "0.4.5", path = "crates/chugun-spec" }
-chugun-store = { version = "0.4.5", path = "crates/chugun-store" }
-chugun-sweep = { version = "0.4.5", path = "crates/chugun-sweep" }
-chugun-test = { version = "0.4.5", path = "crates/chugun-test" }
-chugun-watch = { version = "0.4.5", path = "crates/chugun-watch" }
+chugun-action = { version = "0.4.6", path = "crates/chugun-action" }
+chugun-compact = { version = "0.4.6", path = "crates/chugun-compact" }
+chugun-facts = { version = "0.4.6", path = "crates/chugun-facts" }
+chugun-fence = { version = "0.4.6", path = "crates/chugun-fence" }
+chugun-gc = { version = "0.4.6", path = "crates/chugun-gc" }
+chugun-rustc = { version = "0.4.6", path = "crates/chugun-rustc" }
+chugun-seccomp = { version = "0.4.6", path = "crates/chugun-seccomp" }
+chugun-spec = { version = "0.4.6", path = "crates/chugun-spec" }
+chugun-store = { version = "0.4.6", path = "crates/chugun-store" }
+chugun-sweep = { version = "0.4.6", path = "crates/chugun-sweep" }
+chugun-test = { version = "0.4.6", path = "crates/chugun-test" }
+chugun-watch = { version = "0.4.6", path = "crates/chugun-watch" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
