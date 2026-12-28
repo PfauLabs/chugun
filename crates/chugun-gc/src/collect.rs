@@ -381,7 +381,7 @@ impl Run {
             for (path, meta) in aged(&self.store.root().join(dir), now, FACT)? {
                 // The name starts with the digest of the library.
                 let library = path.file_prefix().unwrap_or_default().to_string_lossy();
-                let size = Size::of(&path, &meta);
+                let size = Size::of(&path, &meta, &self.sizes);
                 if meta.is_file()
                     && !(dir == "lineage" && delivered.contains(&*library))
                     && fs::remove_file(&path).is_ok()
@@ -411,12 +411,12 @@ impl Run {
             .flat_map(|record| blobs_of(record))
             .chain(kept.opaque_blobs.iter().copied())
             .collect();
-        let garbage: Vec<&ContentKey> = sizes
-            .keys()
-            .filter(|key| !referenced.contains(key))
+        let garbage: Vec<(&ContentKey, &u64)> = sizes
+            .iter()
+            .filter(|(key, _)| !referenced.contains(key))
             .collect();
         let named = if self.report.apply && !garbage.is_empty() {
-            for key in &garbage {
+            for (key, _) in &garbage {
                 self.store.set_aside(key)?;
                 self.say(format_args!("aside {}", key.to_hex()));
             }
@@ -436,17 +436,20 @@ impl Run {
                 kinds.entry(blob.0).or_insert(Kind::Diagnostics);
             }
         }
-        for key in garbage {
+        for (key, physical) in garbage {
             if named.as_ref().is_none_or(|named| named.contains(key)) {
                 self.store.take_back(key)?;
                 self.say(format_args!("back {}", key.to_hex()));
                 continue;
             }
             // The blob is already gone.
-            let Some((path, meta)) = self.store.metadata(key) else {
+            let Some((_, meta)) = self.store.metadata(key) else {
                 continue;
             };
-            let size = Size::of(&path, &meta);
+            let size = Size {
+                apparent: meta.len(),
+                physical: *physical,
+            };
             if self.report.apply {
                 self.store.remove_aside(key)?;
             }
@@ -634,7 +637,10 @@ fn clean_stale(root: &Path, now: SystemTime, report: &mut Report) -> Result<()> 
                 let size = size::tree(&path, &Sizes::default()).context(path.display())?;
                 (size, fs::remove_dir_all(&path))
             } else {
-                (Size::of(&path, &meta), fs::remove_file(&path))
+                (
+                    Size::of(&path, &meta, &Sizes::default()),
+                    fs::remove_file(&path),
+                )
             };
             if gone.is_ok() {
                 report.stale.add(size);

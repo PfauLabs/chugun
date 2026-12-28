@@ -377,14 +377,11 @@ mod tests {
         case.run(&[&a]);
         let index = fs::read_to_string(case.path("parts")).unwrap();
         // The index says that `a` holds the first part of `b`.
-        let hash = |seed| {
-            Digest::of(&bytes(seed))
-                .as_bytes()
-                .first_chunk()
-                .map(|n| u64::from_le_bytes(*n))
+        let name = |path: &Path| {
+            let hash = hash_of(&File::open(path).unwrap(), 0, PIECE).unwrap();
+            format!(":{hash:x}")
         };
-        let name = |seed| format!(":{:x}", hash(seed).unwrap());
-        let wrong = index.replace(&name(1), &name(2));
+        let wrong = index.replace(&name(&a), &name(&b));
         assert_ne!(wrong, index);
         fs::write(case.path("parts"), wrong).unwrap();
         let before = [&a, &b].map(|path| look(path));

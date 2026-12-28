@@ -48,22 +48,8 @@ pub fn compress(file: &File) -> io::Result<bool> {
     }
 }
 
-/// `struct file_dedupe_range` of `linux/fs.h` with one `struct file_dedupe_range_info`.
-#[repr(C)]
-struct DedupeRange {
-    src_offset: u64,
-    src_length: u64,
-    dest_count: u16,
-    reserved1: u16,
-    reserved2: u32,
-    dest_fd: i64,
-    dest_offset: u64,
-    bytes_deduped: u64,
-    status: i32,
-    reserved: u32,
-}
-
-/// The part of [`DedupeRange`] before the first destination. The number of the call holds its size.
+/// `struct file_dedupe_range` of `linux/fs.h` before its destinations. The number of the call holds its
+/// size.
 #[repr(C)]
 struct DedupeHead {
     src_offset: u64,
@@ -71,6 +57,17 @@ struct DedupeHead {
     dest_count: u16,
     reserved1: u16,
     reserved2: u32,
+}
+
+/// The head with one `struct file_dedupe_range_info`.
+#[repr(C)]
+struct DedupeRange {
+    head: DedupeHead,
+    dest_fd: i64,
+    dest_offset: u64,
+    bytes_deduped: u64,
+    status: i32,
+    reserved: u32,
 }
 
 /// `FIDEDUPERANGE` of `linux/fs.h`.
@@ -85,11 +82,13 @@ const DEDUPE_RANGE: libc::Ioctl = libc::_IOWR::<DedupeHead>(0x94, 54);
 /// Returns each other error of the file system.
 pub fn share_range(from: (&File, u64), to: (&File, u64), length: u64) -> io::Result<bool> {
     let mut range = DedupeRange {
-        src_offset: from.1,
-        src_length: length,
-        dest_count: 1,
-        reserved1: 0,
-        reserved2: 0,
+        head: DedupeHead {
+            src_offset: from.1,
+            src_length: length,
+            dest_count: 1,
+            reserved1: 0,
+            reserved2: 0,
+        },
         dest_fd: i64::from(to.0.as_raw_fd()),
         dest_offset: to.1,
         bytes_deduped: 0,
