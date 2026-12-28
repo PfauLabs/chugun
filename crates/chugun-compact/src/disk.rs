@@ -26,10 +26,12 @@ fn has_flag(_meta: &fs::Metadata) -> bool {
 /// one that locks it, stays as it is.
 #[must_use]
 pub fn is_loose(path: &Path, meta: &fs::Metadata) -> bool {
-    meta.is_file()
-        && meta.len() >= WORTH
-        && !has_flag(meta)
-        && !Footprint::of(path, meta).compressed
+    is_worth(meta) && !has_flag(meta) && !Footprint::of(path, meta).compressed
+}
+
+#[must_use]
+pub fn is_worth(meta: &fs::Metadata) -> bool {
+    meta.is_file() && meta.len() >= WORTH
 }
 
 /// # Errors

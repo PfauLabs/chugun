@@ -10,6 +10,7 @@ use chugun_action::error::{Context, Result};
 use chugun_action::files::present;
 use chugun_action::record::{ActionCache, Record, Scan};
 use chugun_action::worktree::{Held, Manifests, older};
+use chugun_compact::Sizes;
 use chugun_store::os::{self, Stat};
 use chugun_store::{ContentKey, Store, Verify, volume};
 
@@ -70,8 +71,9 @@ pub(crate) fn collect(root: &Path, options: Options) -> Result<Report> {
         store,
         actions: ActionCache::new(root.join("actions")),
         trace: options.apply,
+        sizes: Sizes::of_store(root).context(root.display())?,
     };
-    run.report.store_before = size::tree(root).context(root.display())?;
+    run.report.store_before = size::tree(root, &run.sizes).context(root.display())?;
     run.say(format_args!("lock"));
     run.execute(&coord, options)?;
     run.say(format_args!("unlock"));
@@ -83,6 +85,7 @@ struct Run {
     store: Store,
     actions: ActionCache,
     trace: bool,
+    sizes: Sizes,
 }
 
 impl Run {
@@ -190,7 +193,7 @@ impl Run {
             .into_iter()
             .filter_map(|key| {
                 let (path, meta) = self.store.metadata(&key)?;
-                Some((key, Size::of(&path, &meta).physical))
+                Some((key, self.sizes.of(&path, &meta)))
             })
             .collect())
     }
@@ -312,7 +315,7 @@ impl Run {
         let mut free = Vec::new();
         for entry in entries.into_iter().filter(|e| !live_names.contains(e)) {
             let dir = exec.join(&entry);
-            let size = size::tree(&dir).context(dir.display())?;
+            let size = size::tree(&dir, &self.sizes).context(dir.display())?;
             free.push((entry, dir, size));
         }
         if !self.report.apply {
@@ -378,7 +381,7 @@ impl Run {
             for (path, meta) in aged(&self.store.root().join(dir), now, FACT)? {
                 // The name starts with the digest of the library.
                 let library = path.file_prefix().unwrap_or_default().to_string_lossy();
-                let size = Size::of(&path, &meta);
+                let size = Size::of(&path, &meta, &self.sizes);
                 if meta.is_file()
                     && !(dir == "lineage" && delivered.contains(&*library))
                     && fs::remove_file(&path).is_ok()
@@ -408,12 +411,12 @@ impl Run {
             .flat_map(|record| blobs_of(record))
             .chain(kept.opaque_blobs.iter().copied())
             .collect();
-        let garbage: Vec<&ContentKey> = sizes
-            .keys()
-            .filter(|key| !referenced.contains(key))
+        let garbage: Vec<(&ContentKey, &u64)> = sizes
+            .iter()
+            .filter(|(key, _)| !referenced.contains(key))
             .collect();
         let named = if self.report.apply && !garbage.is_empty() {
-            for key in &garbage {
+            for (key, _) in &garbage {
                 self.store.set_aside(key)?;
                 self.say(format_args!("aside {}", key.to_hex()));
             }
@@ -433,17 +436,20 @@ impl Run {
                 kinds.entry(blob.0).or_insert(Kind::Diagnostics);
             }
         }
-        for key in garbage {
+        for (key, physical) in garbage {
             if named.as_ref().is_none_or(|named| named.contains(key)) {
                 self.store.take_back(key)?;
                 self.say(format_args!("back {}", key.to_hex()));
                 continue;
             }
             // The blob is already gone.
-            let Some((path, meta)) = self.store.metadata(key) else {
+            let Some((_, meta)) = self.store.metadata(key) else {
                 continue;
             };
-            let size = Size::of(&path, &meta);
+            let size = Size {
+                apparent: meta.len(),
+                physical: *physical,
+            };
             if self.report.apply {
                 self.store.remove_aside(key)?;
             }
@@ -628,10 +634,13 @@ fn clean_stale(root: &Path, now: SystemTime, report: &mut Report) -> Result<()> 
                 continue;
             }
             let (size, gone) = if meta.is_dir() {
-                let size = size::tree(&path).context(path.display())?;
+                let size = size::tree(&path, &Sizes::default()).context(path.display())?;
                 (size, fs::remove_dir_all(&path))
             } else {
-                (Size::of(&path, &meta), fs::remove_file(&path))
+                (
+                    Size::of(&path, &meta, &Sizes::default()),
+                    fs::remove_file(&path),
+                )
             };
             if gone.is_ok() {
                 report.stale.add(size);

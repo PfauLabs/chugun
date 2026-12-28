@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use chugun_store::Footprint;
+use chugun_compact::Sizes;
 use chugun_store::os::Stat;
 
 /// Apparent bytes are the file length. Physical bytes are what the file takes on the disk. A clone
@@ -16,10 +16,10 @@ pub(crate) struct Size {
 
 impl Size {
     #[must_use]
-    pub fn of(path: &Path, meta: &fs::Metadata) -> Self {
+    pub fn of(path: &Path, meta: &fs::Metadata, sizes: &Sizes) -> Self {
         Self {
             apparent: meta.len(),
-            physical: Footprint::of(path, meta).bytes,
+            physical: sizes.of(path, meta),
         }
     }
 
@@ -33,7 +33,7 @@ impl Size {
 ///
 /// # Errors
 /// Returns an error when a directory other than a missing one cannot be read.
-pub fn tree(dir: &Path) -> io::Result<Size> {
+pub fn tree(dir: &Path, sizes: &Sizes) -> io::Result<Size> {
     let mut total = Size::default();
     let mut seen = HashSet::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -53,7 +53,7 @@ pub fn tree(dir: &Path) -> io::Result<Size> {
             } else if Stat::with(&entry.path(), &meta)
                 .is_ok_and(|stat| stat.links < 2 || seen.insert(stat.inode()))
             {
-                total.add(Size::of(&entry.path(), &meta));
+                total.add(Size::of(&entry.path(), &meta, sizes));
             }
         }
     }

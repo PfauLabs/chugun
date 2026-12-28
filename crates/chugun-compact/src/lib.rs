@@ -7,9 +7,11 @@
 //! directory.
 
 mod disk;
+mod parts;
 mod place;
 mod press;
 mod run;
 mod target;
 
+pub use parts::Sizes;
 pub use run::{Report, Saved, can_compress, main, run, run_again};

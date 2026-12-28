@@ -6,6 +6,10 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- On btrfs, also in a volume of `chugun volume`, the background work keeps equal parts of different files once. After an edit, the old and the new build of a crate share most of their space. Two worktrees of helix after an edit take 2.2 GB in place of 2.8 GB.
+
 ## [0.4.6] - 2026-12-28
 
 ### Fixed
