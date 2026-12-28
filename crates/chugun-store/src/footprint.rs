@@ -50,38 +50,69 @@ fn compressed_bytes(_path: &Path, meta: &Metadata) -> Option<u64> {
     (meta.st_flags() == COMPRESSED).then(|| allocated(meta))
 }
 
-/// The blocks of a file are those of its plain bytes on btrfs, and only root can ask for the length
-/// of a compressed extent. The start of the next extent on the disk is a limit for it, so the
-/// answer is never too low. `None` also when the file system does not answer.
+/// A part of a file that btrfs keeps in one piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Extent {
+    /// The place on the disk. Two files with the same place share the space. It is 0 while the bytes are
+    /// only in the memory.
+    pub place: u64,
+    pub offset: u64,
+    /// The plain length, up to the end of the last block.
+    pub length: u64,
+    pub compressed: bool,
+    /// The most that the extent can take on the disk. Only root can ask for the length of a compressed
+    /// one, and the start of the next extent of the file is a limit for it.
+    pub stored: u64,
+}
+
+/// The parts of a file on btrfs, in their order. Empty on another file system.
+///
+/// # Errors
+/// Returns an error when the file system does not answer.
 #[cfg(target_os = "linux")]
-fn compressed_bytes(path: &Path, _meta: &Metadata) -> Option<u64> {
+pub fn extents(file: &std::fs::File) -> std::io::Result<Vec<Extent>> {
     use fiemap::{Fiemap, FiemapExtentFlags};
 
     const BTRFS: u64 = 0x9123_683E;
-    let file = std::fs::File::open(path).ok()?;
-    if u64::try_from(rustix::fs::fstatfs(&file).ok()?.f_type) != Ok(BTRFS) {
-        return None;
+    if u64::try_from(rustix::fs::fstatfs(file)?.f_type) != Ok(BTRFS) {
+        return Ok(Vec::new());
     }
     let mut extents = Vec::new();
-    for extent in Fiemap::new(&file) {
-        let extent = extent.ok()?;
-        let encoded = extent.fe_flags.contains(FiemapExtentFlags::ENCODED);
-        extents.push((extent.fe_physical, extent.fe_length, encoded));
-    }
-    if !extents.iter().any(|(_, _, encoded)| *encoded) {
-        return None;
+    for extent in Fiemap::new(file) {
+        let extent = extent?;
+        extents.push(Extent {
+            place: extent.fe_physical,
+            offset: extent.fe_logical,
+            length: extent.fe_length,
+            compressed: extent.fe_flags.contains(FiemapExtentFlags::ENCODED),
+            stored: extent.fe_length,
+        });
     }
     extents.sort_unstable();
-    let next = extents.iter().skip(1).map(|(start, _, _)| Some(*start));
-    let sizes = extents.iter().zip(next.chain([None]));
-    Some(
-        sizes
-            .map(|((start, length, encoded), next)| match next {
-                Some(next) if *encoded => (next - start).min(*length),
-                _ => *length,
-            })
-            .sum(),
-    )
+    let starts: Vec<u64> = extents.iter().skip(1).map(|extent| extent.place).collect();
+    for (extent, next) in extents.iter_mut().zip(starts) {
+        if extent.compressed {
+            extent.stored = extent.stored.min(next - extent.place);
+        }
+    }
+    extents.sort_unstable_by_key(|extent| extent.offset);
+    Ok(extents)
+}
+
+/// # Errors
+/// Returns no error.
+#[cfg(not(target_os = "linux"))]
+pub fn extents(_file: &std::fs::File) -> std::io::Result<Vec<Extent>> {
+    Ok(Vec::new())
+}
+
+/// The blocks of a file are those of its plain bytes on btrfs. The answer is never too low. `None` also
+/// when the file system does not answer.
+#[cfg(target_os = "linux")]
+fn compressed_bytes(path: &Path, _meta: &Metadata) -> Option<u64> {
+    let extents = extents(&std::fs::File::open(path).ok()?).ok()?;
+    let compressed = extents.iter().any(|extent| extent.compressed);
+    compressed.then(|| extents.iter().map(|extent| extent.stored).sum())
 }
 
 #[cfg(windows)]

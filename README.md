@@ -107,7 +107,7 @@ The locks and the garbage collector are modelled in TLA+. [`docs/VERIFICATION.md
 
 ## Keeping the disk small
 
-After a build, at most once an hour, chugun starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS, btrfs or NTFS. It compresses your `target/` directories too, and programs read those files like any others. On the four projects I tried, that made them 2.4 to 2.9 times smaller. `chugun compact` does the same work right away.
+After a build, at most once an hour, chugun starts a low-priority process that deletes results nobody has used for three days and compresses the rest with APFS, btrfs or NTFS. It compresses your `target/` directories too, and programs read those files like any others. On the four projects I tried, that made them 2.4 to 2.9 times smaller. On btrfs, chugun also stores a piece that is the same in several files only once. `chugun compact` does the same work right away.
 
 To change the defaults, create `~/.config/chugun/config.toml`:
 

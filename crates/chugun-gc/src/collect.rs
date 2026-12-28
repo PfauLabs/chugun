@@ -10,6 +10,7 @@ use chugun_action::error::{Context, Result};
 use chugun_action::files::present;
 use chugun_action::record::{ActionCache, Record, Scan};
 use chugun_action::worktree::{Held, Manifests, older};
+use chugun_compact::Sizes;
 use chugun_store::os::{self, Stat};
 use chugun_store::{ContentKey, Store, Verify, volume};
 
@@ -70,8 +71,9 @@ pub(crate) fn collect(root: &Path, options: Options) -> Result<Report> {
         store,
         actions: ActionCache::new(root.join("actions")),
         trace: options.apply,
+        sizes: Sizes::of_store(root).context(root.display())?,
     };
-    run.report.store_before = size::tree(root).context(root.display())?;
+    run.report.store_before = size::tree(root, &run.sizes).context(root.display())?;
     run.say(format_args!("lock"));
     run.execute(&coord, options)?;
     run.say(format_args!("unlock"));
@@ -83,6 +85,7 @@ struct Run {
     store: Store,
     actions: ActionCache,
     trace: bool,
+    sizes: Sizes,
 }
 
 impl Run {
@@ -190,7 +193,7 @@ impl Run {
             .into_iter()
             .filter_map(|key| {
                 let (path, meta) = self.store.metadata(&key)?;
-                Some((key, Size::of(&path, &meta).physical))
+                Some((key, self.sizes.of(&path, &meta)))
             })
             .collect())
     }
@@ -312,7 +315,7 @@ impl Run {
         let mut free = Vec::new();
         for entry in entries.into_iter().filter(|e| !live_names.contains(e)) {
             let dir = exec.join(&entry);
-            let size = size::tree(&dir).context(dir.display())?;
+            let size = size::tree(&dir, &self.sizes).context(dir.display())?;
             free.push((entry, dir, size));
         }
         if !self.report.apply {
@@ -628,7 +631,7 @@ fn clean_stale(root: &Path, now: SystemTime, report: &mut Report) -> Result<()> 
                 continue;
             }
             let (size, gone) = if meta.is_dir() {
-                let size = size::tree(&path).context(path.display())?;
+                let size = size::tree(&path, &Sizes::default()).context(path.display())?;
                 (size, fs::remove_dir_all(&path))
             } else {
                 (Size::of(&path, &meta), fs::remove_file(&path))

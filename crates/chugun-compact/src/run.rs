@@ -18,6 +18,7 @@ use chugun_store::{ContentKey, Footprint, Packed, Store, Verify, has_clones, sha
 use chugun_sweep::{ProfileLock, lock_profile};
 
 use crate::disk;
+use crate::parts;
 use crate::place::{Loose, Ready, settle};
 use crate::press::Stage;
 use crate::target::{self, Contents};
@@ -51,6 +52,8 @@ pub struct Saved {
 pub struct Report {
     pub store: Saved,
     pub targets: Saved,
+    /// The plain length of the parts of files that share the space of equal parts since this run.
+    pub shared: u64,
     /// Profile directories that a build used.
     pub busy: BTreeSet<PathBuf>,
     /// What stayed as it was because of an error.
@@ -64,7 +67,11 @@ impl Report {
         match present(result) {
             Ok(value) => value,
             Err(e) => {
-                self.problems.push(format!("{}: {e}", path.display()));
+                let problem = format!("{}: {e}", path.display());
+                // The compression and the search for equal parts can fail at the same file.
+                if !self.problems.contains(&problem) {
+                    self.problems.push(problem);
+                }
                 None
             }
         }
@@ -120,6 +127,13 @@ fn text(report: &Report) -> String {
             saved.files,
             saved.before >> 20,
             saved.after >> 20
+        );
+    }
+    if report.shared > 0 {
+        let _ = writeln!(
+            out,
+            "equal parts: {} MB share their space",
+            report.shared >> 20
         );
     }
     if !report.busy.is_empty() {
@@ -178,9 +192,10 @@ fn work(root: &Path, only: Option<&BTreeSet<PathBuf>>) -> Result<Report> {
         .into_iter()
         .map(|record| (record.k2, record))
         .collect();
-    for manifest in Manifests::new(root).read_all() {
-        let blobs = blobs(&manifest, &records);
-        for profile in target::profiles(&manifest) {
+    let manifests = Manifests::new(root).read_all();
+    for manifest in &manifests {
+        let blobs = blobs(manifest, &records);
+        for profile in target::profiles(manifest) {
             if only.is_some_and(|only| !only.contains(&profile)) {
                 continue;
             }
@@ -194,7 +209,39 @@ fn work(root: &Path, only: Option<&BTreeSet<PathBuf>>) -> Result<Report> {
             report.keep(&profile, done);
         }
     }
+    let new = report.store.files + report.targets.files > 0;
+    if cfg!(target_os = "linux") && (only.is_none() || new) {
+        share_parts(&store, &manifests, &mut report)?;
+    }
     Ok(report)
+}
+
+/// Needs no lock, also not the one of Cargo: the kernel compares the bytes and shares them in one
+/// step, and no file gets another inode or another time.
+fn share_parts(store: &Store, manifests: &[Manifest], report: &mut Report) -> Result<()> {
+    let volume = Stat::of(store.root()).context(store.root().display())?.dev;
+    let mut paths = Vec::new();
+    for key in store.keys()? {
+        let path = store.object_path(&key);
+        let meta = report.keep(&path, fs::symlink_metadata(&path));
+        paths.extend(
+            meta.is_some_and(|meta| disk::is_worth(&meta))
+                .then_some(path),
+        );
+    }
+    for profile in manifests.iter().flat_map(target::profiles) {
+        let stat = report.keep(&profile, Stat::of(&profile));
+        if stat.is_some_and(|stat| stat.dev == volume) {
+            let contents = report.keep(&profile, Contents::of(&profile));
+            paths.extend(contents.into_iter().flat_map(Contents::worth));
+        }
+    }
+    let failed = |path: &Path, e| {
+        report.keep::<()>(path, Err(e));
+    };
+    let shared = parts::share_equal(store.root(), &paths, failed);
+    report.shared = report.keep(store.root(), shared).unwrap_or(0);
+    Ok(())
 }
 
 fn press_store(store: &Store, coord: &Coord, report: &mut Report) -> Result<()> {

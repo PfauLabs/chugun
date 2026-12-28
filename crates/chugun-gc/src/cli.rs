@@ -8,7 +8,7 @@ use chugun_action::error::{Context, Result};
 use chugun_action::log::{Event, Log};
 use chugun_action::run::in_background;
 use chugun_action::services::store_root;
-use chugun_compact::Saved;
+use chugun_compact::{Saved, Sizes};
 use chugun_store::volume::Volume;
 
 use crate::collect::{Options, collect};
@@ -82,7 +82,8 @@ pub fn main(args: &[String]) -> ExitCode {
     let result = store_root().and_then(|root| {
         let mut report = clean(&root, options)?;
         if delete {
-            report.store_after = Some(size::tree(&root).context(root.display())?);
+            let sizes = Sizes::of_store(&root).context(root.display())?;
+            report.store_after = Some(size::tree(&root, &sizes).context(root.display())?);
         }
         Ok(report)
     });
@@ -162,6 +163,7 @@ fn compacted(root: &Path) -> std::result::Result<String, String> {
     let mut report = chugun_compact::run(root).map_err(|e| e.to_string())?;
     let mut saved = report.store;
     saved.join(report.targets);
+    let mut shared = report.shared;
     let mut problems = report.problems;
     for _ in 1..TRIES {
         if report.busy.is_empty() {
@@ -171,6 +173,7 @@ fn compacted(root: &Path) -> std::result::Result<String, String> {
         report = chugun_compact::run_again(root, &report.busy).map_err(|e| e.to_string())?;
         saved.join(report.store);
         saved.join(report.targets);
+        shared += report.shared;
         problems.append(&mut report.problems);
     }
     let Saved {
@@ -178,7 +181,7 @@ fn compacted(root: &Path) -> std::result::Result<String, String> {
         before,
         after,
     } = saved;
-    let mut line = format!("files={files} bytes={before} now={after}");
+    let mut line = format!("files={files} bytes={before} now={after} shared={shared}");
     if let Some(first) = problems.first() {
         let _ = write!(line, " problems={} first={first}", problems.len());
     }

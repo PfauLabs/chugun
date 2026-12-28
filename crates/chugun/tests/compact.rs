@@ -4,6 +4,8 @@
 mod app;
 
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::collections::BTreeSet;
 use std::env::consts::EXE_EXTENSION;
 use std::fs::{self, File};
 #[cfg(unix)]
@@ -208,6 +210,37 @@ fn compression_changes_nothing_that_cargo_or_a_program_sees() {
         is_compressed(&hit) || cfg!(windows),
         "a hit keeps the compression of the store"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_version_before_an_edit_and_the_one_after_it_share_their_equal_parts() {
+    let Some(f) = Fixture::new() else { return };
+    f.build("one");
+    f.build("two");
+    f.compact();
+    fs::write(f.path("two/src/lib.rs"), "pub fn n() -> u32 { 2 }\n").unwrap();
+    f.build("two");
+    let before = (f.seen("one/target"), f.seen("two/target"));
+    let report = f.compact();
+    assert!(report.contains("equal parts: "), "{report}");
+    let after = (f.seen("one/target"), f.seen("two/target"));
+    assert!(before == after, "a file changed");
+    let places = |tree: &str| {
+        let program = File::open(f.path(tree).join("target/debug/app")).unwrap();
+        let found = chugun_store::extents(&program).unwrap();
+        found.iter().map(|e| e.place).collect::<BTreeSet<_>>()
+    };
+    assert!(!places("one").is_disjoint(&places("two")));
+    assert!(
+        !f.compact().contains("equal parts"),
+        "a second run has no work"
+    );
+    for (tree, answer) in [("one", "answer 1\n"), ("two", "answer 2\n")] {
+        let log = f.build(tree);
+        assert!(!log.contains("Compiling"), "{log}");
+        assert_eq!(f.answer(tree), answer);
+    }
 }
 
 #[test]

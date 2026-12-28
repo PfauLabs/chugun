@@ -6,7 +6,7 @@ A clone of a compressed file shares its space, so a hit from a compressed object
 
 ## When it runs
 
-The background process that collects the store (`docs/STORE_GC.md`) also compresses, at low priority, after the collection. `compress = false` in `config.toml` stops this, and `auto = false` stops the collection too. A profile that a build uses waits: the process looks again at that profile each minute, at most 30 times. The log of the store gets the line `compacted label=compact files=<n> bytes=<n> now=<n>`, and at its end the number of problems with the first one. The two sizes count each clone as a full file, so the disk gains less than their difference.
+The background process that collects the store (`docs/STORE_GC.md`) also compresses, at low priority, after the collection. `compress = false` in `config.toml` stops this, and `auto = false` stops the collection too. A profile that a build uses waits: the process looks again at that profile each minute, at most 30 times. The log of the store gets the line `compacted label=compact files=<n> bytes=<n> now=<n> shared=<n>`, and at its end the number of problems with the first one. The two sizes count each clone as a full file, so the disk gains less than their difference. The section "Equal parts" describes `shared`, which is 0 on other systems than Linux.
 
 ## What it changes
 
@@ -50,6 +50,20 @@ On Linux, btrfs does the same with zstd. All rules above hold there, with these 
 - chugun first compresses a small file in the store. Where that has no effect, as on a volume or in a directory with `nodatacow`, nothing is compressed.
 - `du` shows the plain size of a compressed file, and only root can ask for the real one. chugun takes the distance to the next extent of the file as the size of an extent. So its numbers, and the usage that it compares with `cap_gb`, can be too high but never too low.
 - Two subvolumes count as two volumes.
+
+### Equal parts
+
+After an edit, the new library of a crate and the old one are two files, and most of their bytes are the same. btrfs can keep such parts once. After the compression, chugun looks at each compressed extent (at most 128 KiB of plain bytes) of the store and of the target directories, and lets equal ones share their space (`FIDEDUPERANGE`).
+
+- The kernel locks the two files, compares the bytes and shares them in one step. So this needs no lock, and works on a file that a program has open. The bytes, the inode, the modification time and the change time of a file stay the same, so chugun does not read the file again for its digest.
+- `<store>/parts` holds the place and a hash of each extent, with the inode, the size and the change time of its file. A run reads only files that changed or are new, and of these only the extents that share no space with a known one. A file that btrfs did not write to the disk yet waits for the next run. A line that is wrong or damaged costs space or a new read, and never changes a content.
+- The next extent of a file with shared parts can be far away on the disk, so the distance to it says little about the size. So `<store>/parts` also holds the size of each extent from the first look at it, when its file was new, and the collection takes that size. A part that several files share counts in each one, so the usage that it compares with `cap_gb` is as high as without this step, or lower. `chugun sweep` looks at each file alone and can show too much.
+- A profile that a build uses takes part too, with the files that are compressed already.
+- An extent that btrfs could not compress stays as it is, because a shared part of a large extent keeps all of it on the disk.
+- After an edit, the new files take their full space until the next run.
+- The report and the log (`shared=<bytes>`) count the plain bytes, so the disk gains about a third of them.
+
+Two worktrees with all tests, after an edit of a low crate in one of them: for chugun itself, 3929 MB came to 1065 MB with the compression and to 816 MB with the equal parts. For helix, 10377 MB came to 2839 MB and to 2228 MB.
 
 ripgrep in two worktrees with all tests took 2342 MB with Cargo, 1187 MB with chugun, and 375 MB after `chugun compact`.
 

@@ -3,6 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use chugun_compact::Sizes;
 use chugun_store::Footprint;
 use chugun_store::os::Stat;
 
@@ -23,6 +24,15 @@ impl Size {
         }
     }
 
+    /// [`Size::of`] for a file that the compression can know better.
+    #[must_use]
+    pub fn known(path: &Path, meta: &fs::Metadata, sizes: &Sizes) -> Self {
+        Self {
+            apparent: meta.len(),
+            physical: sizes.of(path, meta),
+        }
+    }
+
     pub fn add(&mut self, other: Size) {
         self.apparent += other.apparent;
         self.physical += other.physical;
@@ -33,7 +43,7 @@ impl Size {
 ///
 /// # Errors
 /// Returns an error when a directory other than a missing one cannot be read.
-pub fn tree(dir: &Path) -> io::Result<Size> {
+pub fn tree(dir: &Path, sizes: &Sizes) -> io::Result<Size> {
     let mut total = Size::default();
     let mut seen = HashSet::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -53,7 +63,7 @@ pub fn tree(dir: &Path) -> io::Result<Size> {
             } else if Stat::with(&entry.path(), &meta)
                 .is_ok_and(|stat| stat.links < 2 || seen.insert(stat.inode()))
             {
-                total.add(Size::of(&entry.path(), &meta));
+                total.add(Size::known(&entry.path(), &meta, sizes));
             }
         }
     }

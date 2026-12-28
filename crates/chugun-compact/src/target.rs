@@ -95,6 +95,12 @@ impl Contents {
         found
     }
 
+    /// Each file that a compression can have worked on.
+    pub fn worth(self) -> impl Iterator<Item = PathBuf> {
+        let files = self.own.into_iter().chain(self.top);
+        files.filter(|f| disk::is_worth(&f.meta)).map(|f| f.path)
+    }
+
     /// The files at the top, each with the made files that it could be a copy of.
     pub fn copies(&self) -> Vec<(Loose, Vec<&Path>)> {
         let single = |f: &&Found| f.stat.links == 1 && disk::is_loose(&f.path, &f.meta);
