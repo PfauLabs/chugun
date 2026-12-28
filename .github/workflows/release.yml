@@ -9,6 +9,10 @@ on:
         description: "Version without the leading v, for example 0.1.0"
         required: true
         type: string
+      only_crates:
+        description: "Only publish to crates.io what is missing there of a version that is already released"
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -24,6 +28,7 @@ env:
 
 jobs:
   archives:
+    if: ${{ !inputs.only_crates }}
     uses: ./.github/workflows/archives.yml
     with:
       version: ${{ inputs.version }}
@@ -138,6 +143,7 @@ jobs:
   publish-crate:
     name: Publish to crates.io
     needs: [release]
+    if: ${{ !cancelled() && (inputs.only_crates || needs.release.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -165,10 +171,31 @@ jobs:
         if: steps.crate.outputs.exists == 'true'
         id: auth
 
+      # `cargo publish` gives up when a crate is slow to show in the index, and refuses a crate that
+      # is already there. So each try takes only the crates that are missing.
       - name: Publish workspace
         if: steps.crate.outputs.exists == 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           rustup toolchain install
-          cargo publish --workspace --locked
+          crates="$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.publish != []) | .name')"
+          for try in 1 2 3; do
+            missing=()
+            for crate in $crates; do
+              curl -sSf --retry 3 "https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate" |
+                jq -e --arg version "$VERSION" 'select(.vers == $version)' > /dev/null ||
+                missing+=(--package "$crate")
+            done
+            if [ "${#missing[@]}" -eq 0 ]; then
+              echo "All crates of $VERSION are on crates.io."
+              exit 0
+            fi
+            echo "Try $try: ${missing[*]}"
+            if cargo publish --locked "${missing[@]}"; then
+              exit 0
+            fi
+            sleep 60
+          done
+          exit 1
