@@ -6,6 +6,8 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-28
+
 ### Changed
 
 - On btrfs, also in a volume of `chugun volume`, the background work keeps equal parts of different files once. After an edit, the old and the new build of a crate share most of their space. Two worktrees of helix after an edit take 2.2 GB in place of 2.8 GB.
@@ -174,7 +176,8 @@ All notable changes to `chugun` are documented here. The format follows
 - A `Cargo.toml` that chugun cannot read stops the publish of a unit that loads a package-class macro through a dependency.
 - `chugun test` reports a contradicted result that it cannot delete.
 
-[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.6...HEAD
+[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.7...HEAD
+[0.4.7]: https://github.com/PfauLabs/chugun/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/PfauLabs/chugun/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/PfauLabs/chugun/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/PfauLabs/chugun/compare/v0.4.3...v0.4.4
