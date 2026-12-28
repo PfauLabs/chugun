@@ -174,12 +174,8 @@ fn link_dirs(g: &Gather<'_>) -> Vec<LinkDirInput> {
 
 fn loader_override() -> Option<String> {
     std::env::vars_os()
-        .map(|(k, _)| k)
-        .find(|k| {
-            k != loader::SEARCH_PATH
-                && (k.as_encoded_bytes().starts_with(b"DYLD_") || k == "LD_PRELOAD")
-        })
-        .map(|k| k.to_string_lossy().into_owned())
+        .find(|(name, value)| loader::is_override(name, value))
+        .map(|(name, _)| name.to_string_lossy().into_owned())
 }
 
 fn target_spec(g: &Gather<'_>) -> Result<TargetSpec> {

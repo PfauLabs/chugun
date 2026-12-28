@@ -6,6 +6,10 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- chugun cached nothing, and the build did not say so, when the environment held an empty `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH` or `DYLD_FRAMEWORK_PATH`. Some shells of coding agents set these. On Linux, a `DYLD_*` variable no longer matters at all.
+
 ## [0.4.7] - 2026-12-28
 
 ### Changed
