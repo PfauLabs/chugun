@@ -18,7 +18,7 @@ struct Run {
     stderr: String,
 }
 
-fn cargo(root: &Path, store: Option<&Path>, args: &[&str]) -> Run {
+fn cargo_command(root: &Path, store: Option<&Path>, args: &[&str]) -> Command {
     let mut cmd = Command::new("cargo");
     cmd.args(args)
         .current_dir(root)
@@ -33,7 +33,11 @@ fn cargo(root: &Path, store: Option<&Path>, args: &[&str]) -> Run {
             .env("CHUGUN_STORE", store)
             .env("CHUGUN_STRICT", "1");
     }
-    let out: Output = cmd.output().unwrap();
+    cmd
+}
+
+fn cargo(root: &Path, store: Option<&Path>, args: &[&str]) -> Run {
+    let out: Output = cargo_command(root, store, args).output().unwrap();
     Run {
         code: out.status.code(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -442,6 +446,34 @@ fn a_cargo_lint_in_a_spelling_that_no_scan_reads_is_never_cached() {
         .count();
     assert_eq!(forked, 2, "{log}");
     assert!(!events(&store).iter().any(|e| e == "miss-published a"));
+}
+
+/// clippy-driver compiles a macro of the workspace, and the start of the linker keeps the macro out
+/// of the store. A crate that loads it still needs the sources of the macro when no watch runs.
+#[test]
+fn a_macro_that_clippy_compiled_is_known_to_the_crates_that_load_it() {
+    let (_dir, base, store) = fixture();
+    let clippy = |tree: &str| {
+        let root = base.join(tree);
+        workspace(
+            &root,
+            "extern crate proc_macro;\n#[proc_macro]\npub fn a(_: proc_macro::TokenStream) -> proc_macro::TokenStream {\n    \"1\".parse().unwrap()\n}\n",
+        );
+        write(
+            &root,
+            "a/Cargo.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n",
+        );
+        write(&root, "b/src/lib.rs", "pub fn b() -> u32 { a::a!() }\n");
+        let mut command = cargo_command(&root, Some(&store), &["clippy"]);
+        let out = command.env("CHUGUN_WATCH", "off").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    clippy("one");
+    clippy("two");
+    let mut of_b = events(&store);
+    of_b.retain(|event| event.ends_with(" b"));
+    assert_eq!(of_b, ["miss-published b", "hit b"]);
 }
 
 /// The macros of sqlx start `cargo metadata`, as this macro starts `echo`. The fork guard would

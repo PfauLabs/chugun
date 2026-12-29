@@ -1,7 +1,10 @@
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
+use std::hash::{BuildHasher as _, RandomState};
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -9,7 +12,7 @@ use chugun_store::os::Stat;
 
 use crate::digest::{Digest, hash_file};
 use crate::error::{Context, Error, Result};
-use crate::files::{add_lines, present};
+use crate::files::{add_lines, present, write_atomic};
 
 /// Why a file cannot be answered for. The file may exist, so this never means absence.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,21 +80,23 @@ impl fmt::Display for Refusal {
 /// Reads the file now. It never uses a cached digest.
 #[must_use]
 pub fn reread(path: &Path) -> Answer {
-    match check_plain_file(path) {
-        Some(answer) => answer,
-        None => match hash_file(path) {
+    match plain_file(path) {
+        Err(answer) => answer,
+        Ok(_) => match hash_file(path) {
             Ok(d) => Answer::Have(d),
             Err(e) => Answer::of_error(&e, path),
         },
     }
 }
 
-fn check_plain_file(path: &Path) -> Option<Answer> {
-    match fs::metadata(path) {
-        Err(e) => Some(Answer::of_error(&e, path)),
-        Ok(m) if !m.is_file() => Some(Answer::Refused(Refusal::NotAFile)),
-        Ok(_) => None,
+/// The fingerprint of a plain file, or the answer for anything else.
+fn plain_file(path: &Path) -> std::result::Result<Fingerprint, Answer> {
+    let of_error = |e: io::Error| Answer::of_error(&e, path);
+    let meta = fs::metadata(path).map_err(of_error)?;
+    if !meta.is_file() {
+        return Err(Answer::Refused(Refusal::NotAFile));
     }
+    Fingerprint::from_metadata(path, &meta).map_err(of_error)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -306,17 +311,21 @@ impl DigestCache {
 
     #[must_use]
     pub fn answer(&self, path: &Path) -> Answer {
-        if let Some(answer) = check_plain_file(path) {
-            return answer;
+        match plain_file(path) {
+            Ok(before) => self.answer_at(path, before),
+            Err(answer) => answer,
         }
-        match self.digest(path) {
+    }
+
+    /// The answer for a plain file with the fingerprint `before`.
+    fn answer_at(&self, path: &Path, before: Fingerprint) -> Answer {
+        match self.digest(path, before) {
             Ok(d) => Answer::Have(d),
             Err(e) => Answer::of_error(&e, path),
         }
     }
 
-    fn digest(&self, path: &Path) -> io::Result<Digest> {
-        let before = Fingerprint::of(path)?;
+    fn digest(&self, path: &Path, before: Fingerprint) -> io::Result<Digest> {
         let entry = self
             .dir
             .join(Digest::of(path.as_os_str().as_encoded_bytes()).to_hex());
@@ -373,12 +382,20 @@ impl DigestCache {
     }
 }
 
-/// A digest with the fingerprint of its file, and the time when the file was read.
-#[derive(Clone, Copy)]
+/// What a path held when it was examined.
+#[derive(Clone)]
+enum Fact {
+    Content(Digest),
+    /// The names in a directory. No name holds a slash or a control character.
+    Names(Vec<String>),
+}
+
+/// A fact with the fingerprint of its path, and the time when the path was examined.
+#[derive(Clone)]
 struct Entry {
     fp: Fingerprint,
     recorded: i128,
-    digest: Digest,
+    fact: Fact,
 }
 
 impl Entry {
@@ -386,29 +403,45 @@ impl Entry {
         self.fp == now && now.settled_before(Nanos(self.recorded))
     }
 
-    fn to_line(self, path: &str) -> String {
-        let (fp, recorded, digest) = (self.fp.to_text(), self.recorded, self.digest);
-        format!("{fp}\t{recorded}\t{digest}\t{path}\n")
+    fn to_line(&self, path: &str) -> String {
+        let (fp, recorded) = (self.fp.to_text(), self.recorded);
+        let fact = match &self.fact {
+            Fact::Content(digest) => digest.to_hex(),
+            // The slash tells the names from a digest, also when there is none.
+            Fact::Names(names) => format!("{}/", names.join("/")),
+        };
+        format!("{fp}\t{recorded}\t{fact}\t{path}\n")
     }
 
     /// `None` for a line that a crash cut, also when the next line follows the cut directly: the
-    /// digest then has the wrong length, or the path holds a tab.
-    fn from_line(line: &str) -> Option<(String, Self)> {
+    /// digest then has the wrong length and the names have no slash at the end, or the path holds a
+    /// tab.
+    fn from_line(line: &str) -> Option<(&str, Self)> {
         let mut parts = line.splitn(4, '\t');
         let fp = Fingerprint::from_text(parts.next()?)?;
         let recorded = parts.next()?.parse().ok()?;
-        let digest = Digest::from_hex(parts.next()?)?;
-        let path = parts.next()?.to_owned();
-        Some((
-            path,
-            Self {
-                fp,
-                recorded,
-                digest,
-            },
-        ))
+        let fact = parts.next()?;
+        let fact = match fact.strip_suffix('/') {
+            Some("") => Fact::Names(Vec::new()),
+            Some(names) => Fact::Names(names.split('/').map(str::to_owned).collect()),
+            None => Fact::Content(Digest::from_hex(fact)?),
+        };
+        Some((parts.next()?, Self { fp, recorded, fact }))
     }
 }
+
+/// The path of a line, or an empty text, which is the path of no entry.
+fn path_of(line: &str) -> &str {
+    line.splitn(4, '\t').nth(3).unwrap_or_default()
+}
+
+fn fits_a_line(text: &str) -> bool {
+    !text.contains(['\t', '\n', '\r'])
+}
+
+/// The length of a list of names that a batch keeps. A directory of Cargo with one unit has a few
+/// files. One for all units has thousands, and changes with each of them.
+const NAMES: usize = 1 << 10;
 
 /// The stat cache entries of one caller in one file, so that a caller that asks for many
 /// files reads one entry file instead of one per path. Many processes can use one batch at the
@@ -418,9 +451,16 @@ impl Entry {
 pub struct Batch<'a> {
     cache: &'a DigestCache,
     file: PathBuf,
-    known: HashMap<String, Entry>,
-    /// The lines of the entries that the file does not hold yet.
-    new: String,
+    /// The directories whose files the batch keeps. Empty for a batch that keeps each file.
+    below: Vec<PathBuf>,
+    text: String,
+    /// The last line of each path in `text`, by the hash of the path. Few of them are asked for.
+    lines: HashMap<u64, Range<usize>>,
+    hasher: RandomState,
+    /// `text` holds more lines of earlier states of its files than lines that answer.
+    is_stale: bool,
+    /// The lines of the entries that the file does not hold yet, by path.
+    new: HashMap<String, Entry>,
 }
 
 impl DigestCache {
@@ -434,47 +474,83 @@ impl DigestCache {
             .join("batch")
             .join(Digest::of(name.as_bytes()).to_hex());
         let bytes = present(fs::read(&file)).context(file.display())?;
-        let text = bytes.unwrap_or_default();
-        let text = String::from_utf8_lossy(&text);
+        let text = String::from_utf8(bytes.unwrap_or_default())
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        let hasher = RandomState::new();
+        let mut lines = HashMap::new();
+        let (mut at, mut count) = (0, 0);
+        for line in text.split_inclusive('\n') {
+            let end = at + line.len();
+            lines.insert(
+                hasher.hash_one(path_of(line.trim_end_matches('\n'))),
+                at..end,
+            );
+            (at, count) = (end, count + 1);
+        }
         Ok(Batch {
             cache: self,
             file,
-            known: text.lines().filter_map(Entry::from_line).collect(),
-            new: String::new(),
+            below: Vec::new(),
+            is_stale: count > 2 * lines.len() + 64,
+            text,
+            lines,
+            hasher,
+            new: HashMap::new(),
         })
     }
 }
 
 impl Batch<'_> {
+    /// Keeps only the files below `dirs`, which more than one call asks for. Another file goes to
+    /// the [`DigestCache`].
+    #[must_use]
+    pub fn only_below(mut self, dirs: &[&Path]) -> Self {
+        self.below = dirs.iter().map(|dir| dir.to_path_buf()).collect();
+        self
+    }
+
+    /// The text of a path that the batch can keep.
+    fn key<'p>(&self, path: &'p Path) -> Option<&'p str> {
+        let kept = self.below.is_empty() || self.below.iter().any(|dir| path.starts_with(dir));
+        path.to_str().filter(|text| kept && fits_a_line(text))
+    }
+
+    fn known(&self, path: &str, now: Fingerprint) -> Option<Fact> {
+        if let Some(entry) = self.new.get(path) {
+            return entry.answers(now).then(|| entry.fact.clone());
+        }
+        let line = self.lines.get(&self.hasher.hash_one(path))?;
+        let (of, entry) = Entry::from_line(self.text.get(line.clone())?.trim_end_matches('\n'))?;
+        (of == path && entry.answers(now)).then_some(entry.fact)
+    }
+
+    /// Keeps what a look at `path` found, when `before` still holds after the look.
+    fn keep(&mut self, path: &str, (before, recorded): (Fingerprint, i128), fact: Fact) {
+        if recorded - before.newest_ns() >= RACY_MARGIN_NS
+            && Fingerprint::of(Path::new(path)).is_ok_and(|after| after == before)
+        {
+            let fp = before;
+            self.new
+                .insert(path.to_owned(), Entry { fp, recorded, fact });
+        }
+    }
+
     /// The answer, and the fingerprint of the file taken before the answer.
     pub fn answer_with_fingerprint(&mut self, path: &Path) -> (Answer, Option<Fingerprint>) {
-        let before = match fs::metadata(path) {
-            Err(e) => return (Answer::of_error(&e, path), None),
-            Ok(m) if !m.is_file() => return (Answer::Refused(Refusal::NotAFile), None),
-            Ok(m) => match Fingerprint::from_metadata(path, &m) {
-                Ok(before) => before,
-                Err(e) => return (Answer::of_error(&e, path), None),
-            },
+        let before = match plain_file(path) {
+            Ok(before) => before,
+            Err(answer) => return (answer, None),
         };
-        let Some(text) = path.to_str().filter(|t| !t.contains(['\t', '\n', '\r'])) else {
-            return (self.cache.answer(path), Some(before));
+        let Some(text) = self.key(path) else {
+            return (self.cache.answer_at(path, before), Some(before));
         };
-        if let Some(entry) = self.known.get(text).filter(|entry| entry.answers(before)) {
-            return (Answer::Have(entry.digest), Some(before));
+        if let Some(Fact::Content(digest)) = self.known(text, before) {
+            return (Answer::Have(digest), Some(before));
         }
         let recorded = Nanos::now().0;
-        let answer = self.cache.answer(path);
-        if let Answer::Have(digest) = answer
-            && Fingerprint::of(path).is_ok_and(|after| after == before)
-            && recorded - before.newest_ns() >= RACY_MARGIN_NS
-        {
-            let entry = Entry {
-                fp: before,
-                recorded,
-                digest,
-            };
-            self.new += &entry.to_line(text);
-            self.known.insert(text.to_owned(), entry);
+        let answer = self.cache.answer_at(path, before);
+        if let Answer::Have(digest) = answer {
+            self.keep(text, (before, recorded), Fact::Content(digest));
         }
         (answer, Some(before))
     }
@@ -484,10 +560,55 @@ impl Batch<'_> {
         answer
     }
 
+    /// The names in a directory. A directory that is absent has none.
+    ///
+    /// # Errors
+    /// Returns an error when the directory cannot be listed.
+    pub fn names(&mut self, dir: &Path) -> io::Result<Vec<OsString>> {
+        // Windows can write the time of a directory later than the change.
+        let text = self.key(dir).filter(|_| cfg!(unix));
+        let before = text.and_then(|text| Some((text, Fingerprint::of(dir).ok()?)));
+        if let Some((text, before)) = before
+            && let Some(Fact::Names(names)) = self.known(text, before)
+        {
+            return Ok(names.into_iter().map(OsString::from).collect());
+        }
+        let recorded = Nanos::now().0;
+        let Some(listing) = present(fs::read_dir(dir))? else {
+            return Ok(Vec::new());
+        };
+        let names: Vec<OsString> = listing
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<_>>()?;
+        if let Some((text, before)) = before
+            && names.iter().map(|name| name.len()).sum::<usize>() < NAMES
+        {
+            let known = names.iter().map(|name| {
+                let name = name.to_str().filter(|name| fits_a_line(name));
+                name.map(str::to_owned)
+            });
+            if let Some(known) = known.collect() {
+                self.keep(text, (before, recorded), Fact::Names(known));
+            }
+        }
+        Ok(names)
+    }
+
     /// Adds the entries of this run to the file. Without them the next call asks the
     /// [`DigestCache`].
     pub fn save(self) {
-        // Best effort: the entries are optional.
-        let _ = add_lines(&self.file, &self.new);
+        let new: String = self
+            .new
+            .iter()
+            .map(|(path, entry)| entry.to_line(path))
+            .collect();
+        // Best effort: the entries are optional, also the ones that another process adds while the
+        // file starts again.
+        let _ = if self.is_stale {
+            let last = self.lines.into_values().filter_map(|at| self.text.get(at));
+            write_atomic(&self.file, (last.collect::<String>() + &new).as_bytes())
+        } else {
+            add_lines(&self.file, &new)
+        };
     }
 }

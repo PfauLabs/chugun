@@ -6,8 +6,16 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- With `mode = "chugun-runs-driver"`, a hit of a workspace member no longer starts `cargo metadata`. In mcrs, with its 451 members, this took 120 ms of each such call. chugun asks Cargo again only when a manifest of the workspace changes.
+- A hit takes less time. chugun reads what it knows about the libraries and the search directories of a target directory from one file, in place of one file for each library and one list for each directory. For a crate of mcrs under clippy, the best time of a hit goes from 21 ms to 12 ms.
+
 ### Fixed
 
+- The first edit of a crate in a new worktree starts from the incremental state of another worktree also when the project sets `-Z cache-proc-macros`. Before, the whole crate compiled again: 11 s in place of 3 s for a crate of mcrs. chugun removes the flag from each compile, so derive macros run again after each edit.
+- A variable such as `CARGO_SLOT_HELD`, which a script exports and Cargo does not know, no longer changes the key of each crate. Before, a new value of it made every build on the machine compile everything again. A crate that reads such a variable still compiles again.
+- After the store was deleted, chugun no longer refuses each crate that loads a macro from before that. It keeps what it knows about a macro beside the macro too. This matters where no watch runs, such as with a script as the workspace wrapper on macOS. A macro of the workspace that `cargo clippy` compiled is known now as well.
 - chugun cached nothing, and the build did not say so, when the environment held an empty `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH` or `DYLD_FRAMEWORK_PATH`. Some shells of coding agents set these. On Linux, a `DYLD_*` variable no longer matters at all.
 
 ## [0.4.7] - 2026-12-28

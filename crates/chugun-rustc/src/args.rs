@@ -176,45 +176,66 @@ pub fn proc_macro_call(args: &[OsString]) -> Option<ProcMacroCall> {
     })
 }
 
-/// The arguments without a front-end thread count, for a compile that passes through. A front
-/// end with more than one thread can give other bytes for the same source. chugun does not cache
-/// such a compile, so each run makes new bytes, and every unit that loads them keys on them.
+/// The arguments without the options that change only how rustc works, for every compile.
+///
+/// A front end with more than one thread can give other bytes for the same source. Each unit that
+/// loads them keys on them, also when they come from a compile that chugun does not cache.
+///
+/// `-Z cache-proc-macros` keeps the output of a derive macro in the incremental state. rustc does
+/// not know which files and variables the macro read, so a state with such an output cannot serve
+/// another worktree. Without state, the option does nothing.
 #[must_use]
-pub fn serial_frontend(args: &[OsString]) -> Vec<OsString> {
-    let mut out = Vec::with_capacity(args.len());
-    let mut it = args.iter().peekable();
-    while let Some(arg) = it.next() {
-        let bytes = arg.as_encoded_bytes();
-        if bytes.starts_with(b"-Zthreads=") || bytes.starts_with(b"--jobs-frontend=") {
-            continue;
+pub fn plain_frontend(args: &[OsString]) -> Vec<OsString> {
+    let is_dropped = |piece: &Piece<'_>| match (piece.flag, piece.value) {
+        ("--jobs-frontend", _) => true,
+        ("-Z", Some(value)) => {
+            let value = value.as_encoded_bytes();
+            let name = value.split(|b| *b == b'=').next();
+            value.starts_with(b"threads=") || name == Some(b"cache-proc-macros")
         }
-        let joined = |next: Option<&&OsString>, prefix: &[u8]| {
-            next.is_some_and(|n| n.as_encoded_bytes().starts_with(prefix))
-        };
-        if (bytes == b"-Z" && joined(it.peek(), b"threads=")) || bytes == b"--jobs-frontend" {
-            it.next();
-            continue;
-        }
-        out.push(arg.clone());
-    }
-    out
+        _ => false,
+    };
+    pieces(args)
+        .filter(|piece| !is_dropped(piece))
+        .flat_map(|piece| piece.parts.iter().cloned())
+        .collect()
 }
 
 /// The arguments with another spelling of the output directory.
 #[must_use]
 pub fn with_out_dir(args: &[OsString], dir: &Path) -> Vec<OsString> {
-    let mut out = Vec::with_capacity(args.len());
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        if arg == "--out-dir" {
-            it.next();
-        } else if !arg.as_encoded_bytes().starts_with(b"--out-dir=") {
-            out.push(arg.clone());
-            continue;
-        }
-        out.extend(["--out-dir".into(), dir.into()]);
-    }
-    out
+    pieces(args)
+        .flat_map(|piece| match piece.flag {
+            "--out-dir" => vec!["--out-dir".into(), dir.into()],
+            _ => piece.parts.to_vec(),
+        })
+        .collect()
+}
+
+/// One option with its value, or one argument that is no option.
+struct Piece<'a> {
+    flag: &'a str,
+    value: Option<&'a OsStr>,
+    parts: &'a [OsString],
+}
+
+/// The arguments by option, so that a value that looks like an option is not taken for one.
+fn pieces(args: &[OsString]) -> impl Iterator<Item = Piece<'_>> {
+    let mut rest = args;
+    std::iter::from_fn(move || {
+        let (flag, inline) = split_flag(rest.first()?.to_str().unwrap_or_default());
+        // An option that chugun does not know can have a value too.
+        let is_open = flag.starts_with('-') && inline.is_none() && !BARE.contains(&flag);
+        let len = if is_open { 2 } else { 1 };
+        let (parts, after) = rest.split_at_checked(len).unwrap_or((rest, &[]));
+        rest = after;
+        let value = inline.map(OsStr::new);
+        Some(Piece {
+            flag,
+            value: value.or_else(|| parts.get(1).map(OsString::as_os_str)),
+            parts,
+        })
+    })
 }
 
 /// The parts of `--json` that shape only the rendered text of a diagnostic.
@@ -634,17 +655,28 @@ mod tests {
             "--jobs-frontend=4",
             "--jobs-frontend",
             "8",
+            "-Zcache-proc-macros",
+            "-Z",
+            "cache-proc-macros=yes",
             "-Z",
             "share-generics=y",
+            "--remap-path-prefix",
+            "-Zcache-proc-macros=/mapped",
+            "--cfg",
+            "-Zthreads=4",
             "src/lib.rs",
         ]);
         assert_eq!(
-            serial_frontend(&args),
+            plain_frontend(&args),
             argv(&[
                 "--crate-type=proc-macro",
                 "-Zunstable-options",
                 "-Z",
                 "share-generics=y",
+                "--remap-path-prefix",
+                "-Zcache-proc-macros=/mapped",
+                "--cfg",
+                "-Zthreads=4",
                 "src/lib.rs",
             ])
         );

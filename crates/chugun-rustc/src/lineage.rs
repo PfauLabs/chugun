@@ -55,6 +55,13 @@ pub struct Lineage {
     dir: PathBuf,
 }
 
+/// A library by its digest, with both entries of it.
+type Attached = (Digest, (Vec<Dependency>, Sources));
+
+fn attachment(dylib: &Path) -> PathBuf {
+    dylib.with_extension("lineage")
+}
+
 impl Lineage {
     #[must_use]
     pub fn new(services: &Services) -> Self {
@@ -105,6 +112,61 @@ impl Lineage {
         verdict: &std::result::Result<BTreeSet<String>, String>,
     ) -> io::Result<()> {
         self.write(&self.file(dylib, &verdict_part(lists)), verdict)
+    }
+
+    /// The entries of a library and of each library that it was compiled with. `None` when one of
+    /// them has no entry.
+    fn whole(&self, library: &Digest) -> Option<BTreeMap<Digest, (Vec<Dependency>, Sources)>> {
+        let mut found = BTreeMap::new();
+        let mut pending = vec![*library];
+        while let Some(library) = pending.pop() {
+            if found.contains_key(&library) {
+                continue;
+            }
+            let dependencies = self.dependencies(&library)?;
+            pending.extend(dependencies.iter().map(|d| d.digest));
+            found.insert(library, (dependencies, self.sources(&library)?));
+        }
+        Some(found)
+    }
+
+    /// Keeps the entries of a macro, and of each library that it was compiled with, in a file beside
+    /// the dylib. Cargo does not compile the macro again when the store loses its entries.
+    /// A macro with a library that has no entry gets no file.
+    ///
+    /// # Errors
+    /// Returns an error when the file cannot be written.
+    pub fn attach(&self, dylib: &Path, digest: &Digest) -> io::Result<()> {
+        let Some(found) = self.whole(digest) else {
+            return Ok(());
+        };
+        let found: Vec<Attached> = found.into_iter().collect();
+        hit::replace_file(&attachment(dylib), &serde_json::to_vec(&found)?)
+            .map_err(io::Error::other)
+    }
+
+    /// Takes the entries of a macro and of its libraries from the file beside the dylib when
+    /// the store lacks one of them, also when an earlier call ended before it wrote all.
+    ///
+    /// # Errors
+    /// Returns an error when the file exists and cannot be read, or an entry cannot be written.
+    pub fn recover(&self, dylib: &Path, digest: &Digest) -> io::Result<()> {
+        if self.whole(digest).is_some() {
+            return Ok(());
+        }
+        let Some(text) = present(fs::read(attachment(dylib)))? else {
+            return Ok(());
+        };
+        let found: Vec<Attached> = serde_json::from_slice(&text)?;
+        // The file of an earlier dylib says nothing about this one.
+        if !found.iter().any(|(library, _)| library == digest) {
+            return Ok(());
+        }
+        for (library, (dependencies, sources)) in &found {
+            self.record_dependencies(library, dependencies)?;
+            self.record_sources(library, sources)?;
+        }
+        Ok(())
     }
 
     /// A property of a library that depends only on its bytes and on this build of chugun.
@@ -177,7 +239,7 @@ pub struct Libraries<'a> {
 impl<'a> Libraries<'a> {
     /// # Errors
     /// Returns an error when a file of earlier answers exists and cannot be read.
-    pub fn open(services: &'a Services, target: &Path) -> Result<Self> {
+    pub fn open(services: &'a Services, target: &Path, sysroot: &Path) -> Result<Self> {
         let name = target.to_string_lossy();
         let lineage = Lineage::new(services);
         let mut h = KeyHasher::new("library-stems/v1");
@@ -187,7 +249,10 @@ impl<'a> Libraries<'a> {
             .context(file.display())?
             .unwrap_or_default();
         Ok(Self {
-            digests: services.digests.batch(&name)?,
+            digests: services
+                .digests
+                .batch(&name)?
+                .only_below(&[target, sysroot]),
             lineage,
             file,
             // A line that a crash cut is no JSON, also when the next line follows the cut directly.
@@ -218,11 +283,12 @@ impl<'a> Libraries<'a> {
         self.stems.get(library).map(Vec::as_slice)
     }
 
-    /// Writes the new answers. Without them the next call asks for each library again.
-    pub fn save(self) {
+    /// Writes the new stems. The digests are for the lookup of a record, which asks for more files.
+    #[must_use]
+    pub fn into_batch(self) -> Batch<'a> {
         // Best effort: the entries of the lineage stay.
         let _ = files::add_lines(&self.file, &self.new);
-        self.digests.save();
+        self.digests
     }
 }
 
@@ -347,4 +413,49 @@ pub fn unit_stem(library: &Path) -> Option<&str> {
 #[must_use]
 pub fn stem(path: &Path) -> Option<String> {
     Some(path.file_stem()?.to_str()?.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use chugun_action::digest::Digest;
+    use chugun_action::services::Services;
+
+    use super::{Dependency, Lineage, Sources};
+
+    /// A kill in a recovery, or the age of an entry, can leave any part of the entries.
+    #[test]
+    fn a_recovery_completes_what_an_earlier_one_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let services = Services::at(dir.path().join("store")).unwrap();
+        let lineage = Lineage::new(&services);
+        let dylib = dir.path().join("libpm-1.dylib");
+        let [root, linked] = [b"root", b"link"].map(|bytes| Digest::of(bytes));
+        let externs = vec![Dependency {
+            file: "liblinked-1.rlib".to_owned(),
+            digest: linked,
+        }];
+        let sources = |name: &str| Sources(vec![(name.into(), Digest::of(name.as_bytes()))]);
+        lineage.record_dependencies(&root, &externs).unwrap();
+        lineage.record_sources(&root, &sources("root.rs")).unwrap();
+        lineage.record_dependencies(&linked, &[]).unwrap();
+        lineage
+            .record_sources(&linked, &sources("link.rs"))
+            .unwrap();
+        lineage.attach(&dylib, &root).unwrap();
+        for (library, part) in [
+            (&root, "externs"),
+            (&root, "sources"),
+            (&linked, "externs"),
+            (&linked, "sources"),
+        ] {
+            fs::remove_file(lineage.file(library, part)).unwrap();
+            lineage.recover(&dylib, &root).unwrap();
+            assert_eq!(lineage.dependencies(&root), Some(externs.clone()));
+            assert_eq!(lineage.sources(&root), Some(sources("root.rs")));
+            assert_eq!(lineage.dependencies(&linked), Some(Vec::new()));
+            assert_eq!(lineage.sources(&linked), Some(sources("link.rs")));
+        }
+    }
 }

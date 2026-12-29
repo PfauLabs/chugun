@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,6 +11,10 @@ use sha2::{Digest, Sha256};
 use crate::clone::{clone_file, share_file};
 use crate::pack::{self, Plain};
 use crate::{Algorithm, ContentKey, Footprint, StoreError, os};
+
+/// How much of a file one read of [`hash_file`] takes. The default of 8 KiB makes the reads cost
+/// a quarter of the hash.
+const CHUNK: usize = 1 << 17;
 
 static ATTEMPT: AtomicU64 = AtomicU64::new(0);
 
@@ -486,8 +490,9 @@ fn expect_key(actual: ContentKey, key: &ContentKey) -> Result<(), StoreError> {
 }
 
 fn hash_file(path: &Path) -> Result<ContentKey, StoreError> {
-    let mut file = File::open(path).map_err(|e| StoreError::io("open", path, e))?;
+    let file = File::open(path).map_err(|e| StoreError::io("open", path, e))?;
     let mut hasher = Sha256::new();
-    io::copy(&mut file, &mut hasher).map_err(|e| StoreError::io("read", path, e))?;
+    io::copy(&mut BufReader::with_capacity(CHUNK, file), &mut hasher)
+        .map_err(|e| StoreError::io("read", path, e))?;
     Ok(ContentKey::from_sha256(hasher))
 }

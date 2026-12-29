@@ -212,7 +212,7 @@ mod reads {
         fn holds(&self, reads: &[Read]) -> bool {
             Verifier {
                 roots: &self.roots,
-                cache: &self.cache,
+                batch: &mut self.cache.batch("world").unwrap(),
                 env_hasher: &self.env,
                 derived: &|_| None,
             }
@@ -477,7 +477,10 @@ mod delivery {
 
 #[cfg(test)]
 mod stamps {
+    #[cfg(unix)]
+    use std::ffi::OsString;
     use std::fs;
+    use std::path::Path;
 
     use proptest::prelude::*;
 
@@ -607,6 +610,7 @@ mod stamps {
         #[test]
         fn a_cut_line_of_a_batch_gives_no_wrong_digest(
             cut in any::<prop::sample::Index>(),
+            names in any::<bool>(),
         ) {
             let dir = tempfile::tempdir().unwrap();
             let cache = DigestCache::new(dir.path().join("statcache"));
@@ -614,19 +618,133 @@ mod stamps {
             fs::create_dir_all(batch_file.parent().unwrap()).unwrap();
             let files = ["first", "second"].map(|name| dir.path().join(name));
             let recorded = Nanos::now().0 + 3_000_000_000;
-            let [first, second] = files.each_ref().map(|path| {
-                let text = path.to_str().unwrap();
-                fs::write(path, text).unwrap();
+            let content = |path: &Path| path.to_str().unwrap().to_owned();
+            for path in &files {
+                fs::write(path, content(path)).unwrap();
+            }
+            let line = |path: &Path, fact: &str| {
                 let fingerprint = Fingerprint::of(path).unwrap().to_text();
-                format!("{fingerprint}\t{recorded}\t{}\t{text}\n", Digest::of(text.as_bytes()))
-            });
+                format!("{fingerprint}\t{recorded}\t{fact}\t{}\n", path.display())
+            };
+            let [first, second] = files
+                .each_ref()
+                .map(|path| line(path, &Digest::of(content(path).as_bytes()).to_hex()));
+            let first = if names { line(dir.path(), "first/second/statcache/") } else { first };
             fs::write(&batch_file, [&first[..cut.index(first.len())], &second].concat()).unwrap();
             let mut batch = cache.batch("units").unwrap();
             for path in &files {
-                let content = Digest::of(path.to_str().unwrap().as_bytes());
-                prop_assert_eq!(batch.answer(path), Answer::Have(content));
+                let digest = Digest::of(content(path).as_bytes());
+                prop_assert_eq!(batch.answer(path), Answer::Have(digest));
             }
+            let mut found = batch.names(dir.path()).unwrap();
+            found.sort();
+            prop_assert_eq!(found, ["first", "second", "statcache"]);
         }
+    }
+
+    /// The names of a directory answer only until something comes, goes or gets another name. The
+    /// entry is trusted and wrong, so the real names after a change show that the change ended it.
+    #[cfg(unix)]
+    #[test]
+    fn a_trusted_list_of_names_never_hides_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = dir.path().join("listed");
+        fs::create_dir(&listed).unwrap();
+        fs::write(listed.join("one"), "").unwrap();
+        let cache = DigestCache::new(dir.path().join("statcache"));
+        let batch_file = dir
+            .path()
+            .join("statcache/batch")
+            .join(Digest::of(b"units").to_hex());
+        fs::create_dir_all(batch_file.parent().unwrap()).unwrap();
+        let names = || {
+            let mut names = cache.batch("units").unwrap().names(&listed).unwrap();
+            names.sort();
+            names
+        };
+        let after = |change: &dyn Fn()| {
+            let before = Fingerprint::of(&listed).unwrap();
+            let recorded = Nanos::now().0 + 3_000_000_000;
+            let line = format!(
+                "{}\t{recorded}\twrong/\t{}\n",
+                before.to_text(),
+                listed.display()
+            );
+            fs::write(&batch_file, line).unwrap();
+            assert_eq!(names(), ["wrong"]);
+            change();
+            // Two changes in one tick of the file clock leave the directory with the same times.
+            while Fingerprint::of(&listed).is_ok_and(|now| now == before) {
+                fs::write(listed.join("tick"), "").unwrap();
+                fs::remove_file(listed.join("tick")).unwrap();
+            }
+            names()
+        };
+        let (one, two, three) = (listed.join("one"), listed.join("two"), listed.join("three"));
+        assert_eq!(after(&|| fs::write(&two, "").unwrap()), ["one", "two"]);
+        assert_eq!(
+            after(&|| fs::rename(&two, &three).unwrap()),
+            ["one", "three"]
+        );
+        assert_eq!(after(&|| fs::remove_file(&one).unwrap()), ["three"]);
+        let gone = after(&|| fs::remove_dir_all(&listed).unwrap());
+        assert_eq!(gone, Vec::<OsString>::new());
+        fs::write(&listed, "").unwrap();
+        assert!(cache.batch("units").unwrap().names(&listed).is_err());
+    }
+
+    /// Each delivery gives a library another time, so most lines of an old batch answer for nothing.
+    #[test]
+    fn a_batch_of_old_lines_keeps_the_last_line_of_each_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DigestCache::new(dir.path().join("statcache"));
+        let batch_file = dir
+            .path()
+            .join("statcache/batch")
+            .join(Digest::of(b"units").to_hex());
+        fs::create_dir_all(batch_file.parent().unwrap()).unwrap();
+        let recorded = Nanos::now().0 + 3_000_000_000;
+        let known = Digest::of(b"known from the batch only");
+        let files = ["one", "two"].map(|name| dir.path().join(name));
+        let lines = files.each_ref().map(|path| {
+            fs::write(path, "").unwrap();
+            let fingerprint = Fingerprint::of(path).unwrap().to_text();
+            let line = |fp: &str| format!("{fp}\t{recorded}\t{known}\t{}\n", path.display());
+            line("1 1 1 1 1").repeat(100) + &line(&fingerprint)
+        });
+        fs::write(&batch_file, lines.concat()).unwrap();
+        cache.batch("units").unwrap().save();
+        assert_eq!(fs::read_to_string(&batch_file).unwrap().lines().count(), 2);
+        for path in &files {
+            let answer = cache.batch("units").unwrap().answer(path);
+            assert_eq!(answer, Answer::Have(known));
+        }
+    }
+
+    /// A batch for the files of some directories leaves each other file to the cache.
+    #[test]
+    fn a_batch_of_some_directories_keeps_no_other_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DigestCache::new(dir.path().join("statcache"));
+        let batch_file = dir
+            .path()
+            .join("statcache/batch")
+            .join(Digest::of(b"units").to_hex());
+        let files = ["inside/file", "outside/file"].map(|name| dir.path().join(name));
+        for path in &files {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        let known = || fs::read_to_string(&batch_file).unwrap_or_default();
+        while known().is_empty() {
+            let batch = cache.batch("units").unwrap();
+            let mut batch = batch.only_below(&[&dir.path().join("inside")]);
+            for path in files.iter().rev() {
+                assert_eq!(batch.answer(path), Answer::Have(Digest::of(b"")));
+            }
+            batch.save();
+        }
+        assert!(known().contains("inside/file") && !known().contains("outside/file"));
     }
 
     /// The calls of one build append to one file and see the entries of each other.

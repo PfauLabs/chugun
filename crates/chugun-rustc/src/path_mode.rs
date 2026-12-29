@@ -65,9 +65,7 @@ pub struct CwdRemap {
 
 impl CwdRemap {
     /// Only for a rustc that `Toolchain::shares_incremental_state` accepts. `None` for a unit without
-    /// incremental state, and when the call sets an option that the flag or
-    /// the state of another worktree does not agree with: a remap of the caller, which has to
-    /// win, and `-Z cache-proc-macros`, which keeps what a macro read in the other worktree.
+    /// incremental state, and for a call with a remap of its own, which has to win.
     /// A proc macro has the same flags when it passes through, so it keeps the older remap.
     #[must_use]
     pub fn choose(
@@ -76,11 +74,8 @@ impl CwdRemap {
         target: &Path,
     ) -> Option<Self> {
         unit.incremental_dir()?;
-        let conflict = unit.opts.iter().any(|o| {
-            o.flag == "--remap-path-prefix"
-                || o.flag == "-Z" && o.value_str().starts_with("cache-proc-macros")
-        });
-        if conflict || unit.kind == UnitKind::ProcMacro {
+        let remaps = unit.opts.iter().any(|o| o.flag == "--remap-path-prefix");
+        if remaps || unit.kind == UnitKind::ProcMacro {
             return None;
         }
         let mut flags = vec![OsString::from(format!("-Zremap-cwd-prefix={CWD_TOKEN}"))];

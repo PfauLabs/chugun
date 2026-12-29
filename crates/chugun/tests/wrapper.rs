@@ -116,6 +116,24 @@ fn env_dep_changes_invalidate_the_record() {
 }
 
 #[test]
+fn a_cargo_variable_of_the_user_counts_only_where_a_crate_reads_it() {
+    let lab = stable_lab();
+    lab.write("quiet/src/lib.rs", "pub fn f() -> u32 { 1 }\n");
+    lab.write(
+        "reads/src/lib.rs",
+        "pub fn f() -> Option<&'static str> { option_env!(\"CARGO_SLOT_HELD\") }\n",
+    );
+    let with = |unit: &str, pid: &str| lab.unit(unit).env("CARGO_SLOT_HELD", pid).run().event;
+    assert_eq!(lab.unit("quiet").run().event, "miss-published");
+    assert_eq!(with("quiet", "1"), "hit");
+    assert_eq!(with("quiet", "2"), "hit");
+    assert_eq!(lab.unit("reads").run().event, "miss-published");
+    assert_eq!(with("reads", "1"), "miss-published");
+    assert_eq!(with("reads", "2"), "miss-published");
+    assert_eq!(with("reads", "1"), "hit");
+}
+
+#[test]
 fn shadowing_module_file_is_a_miss_not_a_stale_hit() {
     let lab = stable_lab();
     module_fixture(&lab);
@@ -617,6 +635,42 @@ fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
     assert_eq!(seeded, trees.clean_result("two"));
 }
 
+/// With `-Z cache-proc-macros`, rustc would take the expansion of the donor for the same tokens.
+#[test]
+fn a_seeded_compile_runs_its_derive_macros_again() {
+    let trees = Trees::new();
+    let source = "extern crate proc_macro;\nuse proc_macro::TokenStream;\n\
+        #[proc_macro_derive(Place)]\npub fn place(_: TokenStream) -> TokenStream {\n\
+        let at = std::env::var(\"CHUGUN_T_DIR\").unwrap();\n\
+        format!(\"impl P {{ pub fn at() -> &'static str {{ {at:?} }} }}\").parse().unwrap()\n}\n";
+    trees.0.write("pm/src/lib.rs", source);
+    assert!(trees.0.unit("pm").proc_macro().run().ok);
+    let run = |tree: &str| {
+        let unit = trees.unit(tree).arg("-Zcache-proc-macros");
+        let ran = unit.externs("pm", "pm", DLL_EXTENSION).run();
+        assert!(ran.ok, "{}", ran.stderr);
+        ran.event
+    };
+    trees.add("one");
+    trees.add("two");
+    assert_eq!(run("one"), "miss-published");
+    assert_eq!(run("two"), "hit");
+    for tree in ["one", "two"] {
+        let body = "#[derive(pm::Place)]\npub struct P;\n";
+        trees.0.write(&format!("{tree}/p/src/m1.rs"), body);
+        assert_eq!(run(tree), "miss-unpublished");
+    }
+    assert_eq!(trees.seeded(), 1);
+    let seeded = trees.result("two");
+    let holds = |tree: &str| {
+        let dir = trees.dir(tree);
+        let text = dir.to_str().unwrap().as_bytes();
+        let mut files = seeded.values();
+        files.any(|b| b.windows(text.len()).any(|w| w == text))
+    };
+    assert_eq!((holds("two"), holds("one")), (true, false));
+}
+
 #[test]
 fn a_donor_that_cannot_serve_gives_a_full_compile() {
     type Damage<'a> = &'a (dyn Fn(&Path) + Sync);
@@ -1075,6 +1129,43 @@ fn a_macro_that_plain_rustc_built_is_not_attested_by_the_source_check() {
 
     lab.unit("pm").proc_macro().run();
     assert_eq!(unit.run().event, "miss-published");
+}
+
+/// Cargo does not compile a macro again when the store is gone, so the dylib stays.
+#[test]
+fn a_macro_from_before_the_loss_of_the_store_is_still_known() {
+    let lab = stable_lab().unwatched();
+    lab.write("pm/src/lib.rs", &macro_source(42));
+    lab.write("app/src/lib.rs", "pub fn f() -> u32 { pm::forty_two!() }\n");
+    let lose = || fs::remove_dir_all(lab.store()).unwrap();
+    let macro_unit = || lab.unit("pm").proc_macro().run().event;
+    let app = || lab.unit("app").externs("pm", "pm", DLL_EXTENSION).run();
+    let attached = lab.out("pm").join(format!("{DLL_PREFIX}pm-pm.lineage"));
+
+    assert_eq!(macro_unit(), "miss-published");
+    lose();
+    assert_eq!(app().event, "miss-published");
+
+    fs::remove_file(&attached).unwrap();
+    assert_eq!(macro_unit(), "miss-published");
+    fs::remove_file(&attached).unwrap();
+    assert_eq!(macro_unit(), "hit");
+    lose();
+    assert_eq!(app().event, "miss-published", "a hit leaves the file too");
+
+    // The file is the one of another dylib, or a source is not the one of the compile.
+    let old = fs::read(&attached).unwrap();
+    lab.write("pm/src/lib.rs", &macro_source(43));
+    lab.unit("pm").proc_macro().build_plain();
+    lose();
+    let other = app();
+    assert!(other.detail.contains("did not see"), "{}", other.detail);
+    assert_eq!(fs::read(&attached).unwrap(), old);
+    assert_eq!(macro_unit(), "miss-published");
+    lose();
+    lab.write("pm/src/lib.rs", &impure_macro_source(43));
+    let edited = app();
+    assert!(edited.detail.contains("changed after"), "{}", edited.detail);
 }
 
 /// A macro that evaluates `body`, an expression of a type that prints as a literal.

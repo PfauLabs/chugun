@@ -22,7 +22,7 @@ use chugun_action::digest::{Digest, EnvName, hash_file};
 use chugun_action::error::{Context, Result};
 use chugun_action::roots::{RootName, Roots, absolute};
 use chugun_action::services::Services;
-use chugun_action::snapshot::Stamps;
+use chugun_action::snapshot::{Batch, Stamps};
 use chugun_store::os;
 
 const KEY_ENV: &[&str] = &[
@@ -37,21 +37,20 @@ const KEY_ENV: &[&str] = &[
     "RUSTC_OVERRIDE_VERSION_STRING",
 ];
 
-const CARGO_SKIP_EXACT: &[&str] = &[
-    "CARGO_MAKEFLAGS",
-    "CARGO_TARGET_DIR",
-    "CARGO_ENCODED_RUSTFLAGS",
-    "CARGO_HOME",
-    "CARGO_INCREMENTAL",
+/// The variables that Cargo sets for rustc. rustc reads some of them without a line in the
+/// dep-info. Any other `CARGO_*` variable comes from the user, and a unit that reads one has an
+/// `env` read of it.
+const CARGO_SETS: &[&str] = &[
+    "CARGO_BIN_NAME",
+    "CARGO_CRATE_NAME",
+    "CARGO_MANIFEST_DIR",
+    "CARGO_MANIFEST_PATH",
+    "CARGO_PRIMARY_PACKAGE",
+    "CARGO_RUSTC_CURRENT_DIR",
+    "CARGO_TARGET_TMPDIR",
 ];
 
-const CARGO_SKIP_PREFIX: &[&str] = &[
-    "CARGO_BUILD_",
-    "CARGO_REGISTRIES_",
-    "CARGO_TERM_",
-    "CARGO_NET_",
-    "CARGO_HTTP_",
-];
+const CARGO_SETS_PREFIX: &[&str] = &["CARGO_BIN_EXE_", "CARGO_PKG_"];
 
 pub struct Gather<'a> {
     pub unit: &'a Unit,
@@ -78,7 +77,7 @@ pub struct Gathered {
 
 /// # Errors
 /// Returns an error when an input file cannot be read.
-pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
+pub fn gather<'a>(g: &Gather<'a>) -> Result<(Gathered, Batch<'a>)> {
     let root_path = absolute(g.cwd, &g.unit.input);
     let mut stamps = Stamps::default();
     stamps.take(&root_path);
@@ -86,7 +85,7 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
     let mut known_files = vec![(root_path, root_source)];
     let out_dir = absolute(g.cwd, &g.unit.out_dir);
     let target = session::target_root(&out_dir).unwrap_or_else(|| out_dir.clone());
-    let mut libraries = Libraries::open(g.services, &target)?;
+    let mut libraries = Libraries::open(g.services, &target, &g.toolchain.sysroot)?;
     let externs = externs(g, &mut libraries, &mut known_files, &mut stamps)?;
     let listed = list_dirs(g);
     let closure = match g.toolchain.channel {
@@ -105,7 +104,6 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
         &mut known_files,
         &mut stamps,
     )?;
-    libraries.save();
     dylibs.extend(
         g.unit
             .externs
@@ -152,13 +150,14 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
             out_dir: g.roots.tokenize_path(&out_dir).to_string(),
         }),
     };
-    Ok(Gathered {
+    let gathered = Gathered {
         input,
         dependencies: lineage::dependencies(g.unit, g.cwd, &known_files),
         known_files,
         stamps,
         dylibs,
-    })
+    };
+    Ok((gathered, libraries.into_batch()))
 }
 
 fn link_dirs(g: &Gather<'_>) -> Vec<LinkDirInput> {
@@ -352,7 +351,5 @@ fn environment(g: &Gather<'_>, searches: bool) -> Vec<EnvInput> {
 }
 
 fn is_cargo_key_var(name: &str) -> bool {
-    name.starts_with("CARGO_")
-        && !CARGO_SKIP_EXACT.contains(&name)
-        && !CARGO_SKIP_PREFIX.iter().any(|p| name.starts_with(p))
+    CARGO_SETS.contains(&name) || CARGO_SETS_PREFIX.iter().any(|p| name.starts_with(p))
 }

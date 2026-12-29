@@ -17,8 +17,8 @@ use chugun_action::log::{Event, Log};
 use chugun_action::record::{Record, SpecId};
 use chugun_action::roots::{RootName, Roots, absolute};
 use chugun_action::run::{self, Attend};
-use chugun_action::services::Services;
-use chugun_action::snapshot::{Answer, Nanos, Snapshot};
+use chugun_action::services::{Services, store_root};
+use chugun_action::snapshot::{Answer, Batch, Nanos, Snapshot};
 use chugun_action::worktree::Manifests;
 use chugun_store::os::{self, Offspring};
 use chugun_watch::{Access, Watch};
@@ -59,7 +59,7 @@ pub fn is_wrapper_invocation(args: &[OsString]) -> bool {
 
 /// Entry point as `RUSTC_WRAPPER`. `args[0]` is the rustc path.
 pub fn main(args: &[OsString]) -> ExitCode {
-    let args = args::serial_frontend(args);
+    let args = args::plain_frontend(args);
     let Some(mut call) = Call::split(&args) else {
         eprintln!("chugun: no rustc in the arguments of the wrapper");
         return ExitCode::from(2);
@@ -124,8 +124,9 @@ fn engage_driver(call: &Call<'_>) -> Option<(OsString, bool)> {
     let cwd = std::env::current_dir().ok()?;
     let script = workspace::chugun_runs(&cwd).ok().flatten()?;
     let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let answers = store_root().ok().map(|store| store.join("answers"));
     let membership = manifest_dir.map_or(members::Membership::Unknown, |dir| {
-        members::of(&dir, &cwd, cargo_home().as_deref())
+        members::of(&dir, &cwd, cargo_home().as_deref(), answers.as_deref())
     });
     match membership {
         members::Membership::NotMember => None,
@@ -203,7 +204,7 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     let link = link_input(&unit, &toolchain, &cwd, &out_dir, &services)?;
     let allowlist = Allowlist::load(&cwd, cargo_home.clone()).map_err(internal(Stage::Setup))?;
     let cwd_remap = cwd_remap(&unit, &toolchain, path_mode, (&cwd, &out_dir));
-    let gathered = gather::gather(&Gather {
+    let (gathered, mut batch) = gather::gather(&Gather {
         unit: &unit,
         toolchain: &toolchain,
         roots: &roots,
@@ -240,19 +241,16 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     let _interest = coord.interest(&k1).map_err(internal(Stage::Setup))?;
     let mut audited = None;
     let flight = if audit_enabled() {
-        audited = with_lookup(&session, |l| hit::find(l, &k1));
+        audited = with_lookup(&session, |l| hit::find(l, &k1, &mut batch));
+        batch.save();
         None
     } else {
         let flight = coord.flight(&k1).map_err(internal(Stage::Setup))?;
         let mut used = None;
-        let mut lookup = || {
-            let probe = with_lookup(&session, |l| hit::try_hit(l, &k1).at(Stage::Lookup))?;
-            if let Probe::Hit(record) = probe {
-                used = Some(record);
-            }
-            Ok(probe != Probe::Miss)
-        };
-        match coord::resolve(flight, &stats, &mut lookup).map_err(Fallback::Internal)? {
+        let mut lookup = || look_up(&session, &k1, &mut batch, &mut used);
+        let resolved = coord::resolve(flight, &stats, &mut lookup).map_err(Fallback::Internal)?;
+        batch.save();
+        match resolved {
             Resolved::Hit => {
                 stats.add(Stat::Hit);
                 report_hit(&session, rest, &k1, &gathered.known_files);
@@ -282,6 +280,15 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     outcome
 }
 
+/// True for a hit. `used` then names the record.
+fn look_up(s: &Session<'_>, k1: &K1, batch: &mut Batch<'_>, used: &mut Option<K2>) -> Result<bool> {
+    let probe = with_lookup(s, |l| hit::try_hit(l, k1, batch).at(Stage::Lookup))?;
+    if let Probe::Hit(record) = probe {
+        *used = Some(record);
+    }
+    Ok(probe != Probe::Miss)
+}
+
 fn working_directory() -> std::result::Result<PathBuf, Fallback> {
     std::env::current_dir()
         .context("current directory")
@@ -291,6 +298,12 @@ fn working_directory() -> std::result::Result<PathBuf, Fallback> {
 fn report_hit(s: &Session<'_>, rest: &[OsString], k1: &K1, known: &[(PathBuf, Digest)]) {
     if let Some(state) = &s.incremental {
         s.note("mark the unit as delivered", state.mark_delivered());
+    }
+    if s.unit.kind == UnitKind::ProcMacro {
+        let dylib = s.out_dir.join(s.unit.link_name());
+        if let Answer::Have(digest) = s.services.digests.answer(&dylib) {
+            publish::attach_lineage(s, &dylib, &digest);
+        }
     }
     record_call(s, rest, k1, known, SpoolOutcome::Hit, Some(0), b"");
     let label = s.unit.crate_name.to_string();
@@ -877,7 +890,7 @@ fn run_and_publish(
         forward_captured(&run);
         Ok(run)
     })?;
-    let unpublished = guard.verdict(watch.as_ref());
+    let refused = guard.verdict(watch.as_ref());
     let exit = if run.code == Some(0) { "ok" } else { "fail" };
     coord::trace::event(format_args!("exit {exit}"));
     let Some(code) = run.code else {
@@ -899,11 +912,6 @@ fn run_and_publish(
         log.event(Event::MissFailed, &label, &format_args!("exit={code}"));
         return Ok(Outcome::Done(status));
     }
-    if let Some(why) = unpublished {
-        log_unpublished(&log, &label, &why);
-        root_unit(s, p.coord, None);
-        return Ok(Outcome::Done(status));
-    }
     let miss = Miss {
         allowlist: p.allowlist,
         snapshot: &snapshot,
@@ -917,6 +925,7 @@ fn run_and_publish(
         watched: watch.as_ref().and_then(Watch::events),
         link: scratch.as_ref().map(|(file, link)| (file.path(), *link)),
         clippy_conf: p.clippy_conf,
+        refused,
         rustc_dep_info: rustc_dep_info.as_deref(),
     };
     Ok(publish_miss(s, p, &miss, status))
