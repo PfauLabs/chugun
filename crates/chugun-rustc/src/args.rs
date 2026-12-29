@@ -176,22 +176,33 @@ pub fn proc_macro_call(args: &[OsString]) -> Option<ProcMacroCall> {
     })
 }
 
-/// The arguments without a front-end thread count, for a compile that passes through. A front
-/// end with more than one thread can give other bytes for the same source. chugun does not cache
-/// such a compile, so each run makes new bytes, and every unit that loads them keys on them.
+/// The arguments without the options that change only how rustc works, for every compile.
+///
+/// A front end with more than one thread can give other bytes for the same source. Each unit that
+/// loads them keys on them, also when they come from a compile that chugun does not cache.
+///
+/// `-Z cache-proc-macros` keeps the output of a derive macro in the incremental state. rustc does
+/// not know which files and variables the macro read, so a state with such an output cannot serve
+/// another worktree. Without state, the option does nothing.
 #[must_use]
-pub fn serial_frontend(args: &[OsString]) -> Vec<OsString> {
+pub fn plain_frontend(args: &[OsString]) -> Vec<OsString> {
+    let caches_macros = |option: &[u8]| {
+        option
+            .strip_prefix(b"cache-proc-macros")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"="))
+    };
+    let is_dropped = |option: &[u8]| option.starts_with(b"threads=") || caches_macros(option);
     let mut out = Vec::with_capacity(args.len());
     let mut it = args.iter().peekable();
     while let Some(arg) = it.next() {
         let bytes = arg.as_encoded_bytes();
-        if bytes.starts_with(b"-Zthreads=") || bytes.starts_with(b"--jobs-frontend=") {
+        if bytes.strip_prefix(b"-Z").is_some_and(is_dropped)
+            || bytes.starts_with(b"--jobs-frontend=")
+        {
             continue;
         }
-        let joined = |next: Option<&&OsString>, prefix: &[u8]| {
-            next.is_some_and(|n| n.as_encoded_bytes().starts_with(prefix))
-        };
-        if (bytes == b"-Z" && joined(it.peek(), b"threads=")) || bytes == b"--jobs-frontend" {
+        let next = it.peek().map(|next| next.as_encoded_bytes());
+        if (bytes == b"-Z" && next.is_some_and(is_dropped)) || bytes == b"--jobs-frontend" {
             it.next();
             continue;
         }
@@ -634,12 +645,15 @@ mod tests {
             "--jobs-frontend=4",
             "--jobs-frontend",
             "8",
+            "-Zcache-proc-macros",
+            "-Z",
+            "cache-proc-macros=yes",
             "-Z",
             "share-generics=y",
             "src/lib.rs",
         ]);
         assert_eq!(
-            serial_frontend(&args),
+            plain_frontend(&args),
             argv(&[
                 "--crate-type=proc-macro",
                 "-Zunstable-options",

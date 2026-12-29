@@ -59,7 +59,7 @@ pub fn is_wrapper_invocation(args: &[OsString]) -> bool {
 
 /// Entry point as `RUSTC_WRAPPER`. `args[0]` is the rustc path.
 pub fn main(args: &[OsString]) -> ExitCode {
-    let args = args::serial_frontend(args);
+    let args = args::plain_frontend(args);
     let Some(mut call) = Call::split(&args) else {
         eprintln!("chugun: no rustc in the arguments of the wrapper");
         return ExitCode::from(2);

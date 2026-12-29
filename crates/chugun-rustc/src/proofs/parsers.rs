@@ -286,6 +286,36 @@ proptest! {
         prop_assert_eq!(args::with_out_dir(&argv("/w/o", joined), Path::new("o")), argv("o", false));
     }
 
+    /// Only the options that change how rustc works go, in each spelling and at each place.
+    #[test]
+    fn a_plain_front_end_loses_no_other_argument(
+        parts in vec((any::<bool>(), 0..5usize), 0..8),
+    ) {
+        const KEPT: [&[&str]; 5] = [
+            &["-Z", "share-generics=y"],
+            &["-Zunstable-options"],
+            &["-Zcache-proc-macros-other"],
+            &["--cfg", "threads=1"],
+            &["-Ccodegen-units=1"],
+        ];
+        const DROPPED: [&[&str]; 5] = [
+            &["-Z", "threads=4"],
+            &["-Zcache-proc-macros"],
+            &["-Z", "cache-proc-macros=yes"],
+            &["--jobs-frontend", "4"],
+            &["--jobs-frontend=4"],
+        ];
+        let argv = |with_dropped: bool| -> Vec<OsString> {
+            parts
+                .iter()
+                .filter(|(kept, _)| *kept || with_dropped)
+                .flat_map(|(kept, i)| if *kept { KEPT[*i] } else { DROPPED[*i] })
+                .map(OsString::from)
+                .collect()
+        };
+        prop_assert_eq!(args::plain_frontend(&argv(true)), argv(false));
+    }
+
     #[test]
     fn dep_info_without_files_never_panics(text in vec(any::<u8>(), 0..64)) {
         let _ = without_files(&text, |p| p.as_os_str().len() % 2 == 0);

@@ -8,6 +8,7 @@ All notable changes to `chugun` are documented here. The format follows
 
 ### Fixed
 
+- The first edit of a crate in a new worktree starts from the incremental state of another worktree also when the project sets `-Z cache-proc-macros`. Before, the whole crate compiled again: 11 s in place of 3 s for a crate of mcrs. chugun removes the flag from each compile, so derive macros run again after each edit.
 - A variable such as `CARGO_SLOT_HELD`, which a script exports and Cargo does not know, no longer changes the key of each crate. Before, a new value of it made every build on the machine compile everything again. A crate that reads such a variable still compiles again.
 - chugun cached nothing, and the build did not say so, when the environment held an empty `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH` or `DYLD_FRAMEWORK_PATH`. Some shells of coding agents set these. On Linux, a `DYLD_*` variable no longer matters at all.
 

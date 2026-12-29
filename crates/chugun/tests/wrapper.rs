@@ -635,6 +635,42 @@ fn a_seeded_compile_has_the_paths_and_the_files_of_its_own_worktree() {
     assert_eq!(seeded, trees.clean_result("two"));
 }
 
+/// With `-Z cache-proc-macros`, rustc would take the expansion of the donor for the same tokens.
+#[test]
+fn a_seeded_compile_runs_its_derive_macros_again() {
+    let trees = Trees::new();
+    let source = "extern crate proc_macro;\nuse proc_macro::TokenStream;\n\
+        #[proc_macro_derive(Place)]\npub fn place(_: TokenStream) -> TokenStream {\n\
+        let at = std::env::var(\"CHUGUN_T_DIR\").unwrap();\n\
+        format!(\"impl P {{ pub fn at() -> &'static str {{ {at:?} }} }}\").parse().unwrap()\n}\n";
+    trees.0.write("pm/src/lib.rs", source);
+    assert!(trees.0.unit("pm").proc_macro().run().ok);
+    let run = |tree: &str| {
+        let unit = trees.unit(tree).arg("-Zcache-proc-macros");
+        let ran = unit.externs("pm", "pm", DLL_EXTENSION).run();
+        assert!(ran.ok, "{}", ran.stderr);
+        ran.event
+    };
+    trees.add("one");
+    trees.add("two");
+    assert_eq!(run("one"), "miss-published");
+    assert_eq!(run("two"), "hit");
+    for tree in ["one", "two"] {
+        let body = "#[derive(pm::Place)]\npub struct P;\n";
+        trees.0.write(&format!("{tree}/p/src/m1.rs"), body);
+        assert_eq!(run(tree), "miss-unpublished");
+    }
+    assert_eq!(trees.seeded(), 1);
+    let seeded = trees.result("two");
+    let holds = |tree: &str| {
+        let dir = trees.dir(tree);
+        let text = dir.to_str().unwrap().as_bytes();
+        let mut files = seeded.values();
+        files.any(|b| b.windows(text.len()).any(|w| w == text))
+    };
+    assert_eq!((holds("two"), holds("one")), (true, false));
+}
+
 #[test]
 fn a_donor_that_cannot_serve_gives_a_full_compile() {
     type Damage<'a> = &'a (dyn Fn(&Path) + Sync);
