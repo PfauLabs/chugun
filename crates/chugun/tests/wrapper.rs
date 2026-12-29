@@ -1131,6 +1131,43 @@ fn a_macro_that_plain_rustc_built_is_not_attested_by_the_source_check() {
     assert_eq!(unit.run().event, "miss-published");
 }
 
+/// Cargo does not compile a macro again when the store is gone, so the dylib stays.
+#[test]
+fn a_macro_from_before_the_loss_of_the_store_is_still_known() {
+    let lab = stable_lab().unwatched();
+    lab.write("pm/src/lib.rs", &macro_source(42));
+    lab.write("app/src/lib.rs", "pub fn f() -> u32 { pm::forty_two!() }\n");
+    let lose = || fs::remove_dir_all(lab.store()).unwrap();
+    let macro_unit = || lab.unit("pm").proc_macro().run().event;
+    let app = || lab.unit("app").externs("pm", "pm", DLL_EXTENSION).run();
+    let attached = lab.out("pm").join(format!("{DLL_PREFIX}pm-pm.lineage"));
+
+    assert_eq!(macro_unit(), "miss-published");
+    lose();
+    assert_eq!(app().event, "miss-published");
+
+    fs::remove_file(&attached).unwrap();
+    assert_eq!(macro_unit(), "miss-published");
+    fs::remove_file(&attached).unwrap();
+    assert_eq!(macro_unit(), "hit");
+    lose();
+    assert_eq!(app().event, "miss-published", "a hit leaves the file too");
+
+    // The file is the one of another dylib, or a source is not the one of the compile.
+    let old = fs::read(&attached).unwrap();
+    lab.write("pm/src/lib.rs", &macro_source(43));
+    lab.unit("pm").proc_macro().build_plain();
+    lose();
+    let other = app();
+    assert!(other.detail.contains("did not see"), "{}", other.detail);
+    assert_eq!(fs::read(&attached).unwrap(), old);
+    assert_eq!(macro_unit(), "miss-published");
+    lose();
+    lab.write("pm/src/lib.rs", &impure_macro_source(43));
+    let edited = app();
+    assert!(edited.detail.contains("changed after"), "{}", edited.detail);
+}
+
 /// A macro that evaluates `body`, an expression of a type that prints as a literal.
 fn reading_macro(body: &str) -> String {
     format!(

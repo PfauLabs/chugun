@@ -55,6 +55,13 @@ pub struct Lineage {
     dir: PathBuf,
 }
 
+/// A library by its digest, with both entries of it.
+type Attached = (Digest, (Vec<Dependency>, Sources));
+
+fn attachment(dylib: &Path) -> PathBuf {
+    dylib.with_extension("lineage")
+}
+
 impl Lineage {
     #[must_use]
     pub fn new(services: &Services) -> Self {
@@ -105,6 +112,54 @@ impl Lineage {
         verdict: &std::result::Result<BTreeSet<String>, String>,
     ) -> io::Result<()> {
         self.write(&self.file(dylib, &verdict_part(lists)), verdict)
+    }
+
+    /// Keeps the entries of a macro, and of each library that it was compiled with, in a file beside
+    /// the dylib. Cargo does not compile the macro again when the store loses its entries.
+    /// A macro with a library that has no entry gets no file.
+    ///
+    /// # Errors
+    /// Returns an error when the file cannot be written.
+    pub fn attach(&self, dylib: &Path, digest: &Digest) -> io::Result<()> {
+        let mut found = BTreeMap::new();
+        let mut pending = vec![*digest];
+        while let Some(library) = pending.pop() {
+            if found.contains_key(&library) {
+                continue;
+            }
+            let entries = (self.dependencies(&library), self.sources(&library));
+            let (Some(dependencies), Some(sources)) = entries else {
+                return Ok(());
+            };
+            pending.extend(dependencies.iter().map(|d| d.digest));
+            found.insert(library, (dependencies, sources));
+        }
+        let found: Vec<Attached> = found.into_iter().collect();
+        hit::replace_file(&attachment(dylib), &serde_json::to_vec(&found)?)
+            .map_err(io::Error::other)
+    }
+
+    /// Takes the entries of a macro from the file beside the dylib when the store has none.
+    ///
+    /// # Errors
+    /// Returns an error when the file exists and cannot be read, or an entry cannot be written.
+    pub fn recover(&self, dylib: &Path, digest: &Digest) -> io::Result<()> {
+        if self.sources(digest).is_some() && self.dependencies(digest).is_some() {
+            return Ok(());
+        }
+        let Some(text) = present(fs::read(attachment(dylib)))? else {
+            return Ok(());
+        };
+        let found: Vec<Attached> = serde_json::from_slice(&text)?;
+        // The file of an earlier dylib says nothing about this one.
+        if !found.iter().any(|(library, _)| library == digest) {
+            return Ok(());
+        }
+        for (library, (dependencies, sources)) in &found {
+            self.record_dependencies(library, dependencies)?;
+            self.record_sources(library, sources)?;
+        }
+        Ok(())
     }
 
     /// A property of a library that depends only on its bytes and on this build of chugun.

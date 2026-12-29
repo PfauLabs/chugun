@@ -226,6 +226,8 @@ On stable, rustc does not say which libraries it loaded. In a target directory o
 - `<digest>.sources`: the path and the digest of each file that rustc read;
 - `<digest>.macro-<version>`: the answer of the source check, for a macro.
 
+A macro also has these entries in the file `<dylib>.lineage` beside it, with the entries of each library that it was compiled with. Cargo does not compile a macro again when the store loses its entries. Without the file, each unit that loads the macro then stays out of the store until some worktree compiles the same macro again. chugun writes the file after each compile and each hit of the macro. A compile that needs an entry takes it from there when the store has none and the file names the digest of the dylib. The source check then compares each source with its digest, as before.
+
 An entry is keyed by the digest of the library, so it holds in each worktree and never goes stale.
 
 - Rustc loads the `--extern` libraries, and then each crate that the metadata of a loaded crate names. That metadata names only crates that its own compile got with `--extern`. The closure over the `externs` entries is thus a superset of what rustc can load. K1 holds each file in the search directories that has the name of a member of the closure, also a twin in another directory. A proc macro ends a branch, because rustc does not load the dependencies of a macro.

@@ -292,6 +292,12 @@ fn report_hit(s: &Session<'_>, rest: &[OsString], k1: &K1, known: &[(PathBuf, Di
     if let Some(state) = &s.incremental {
         s.note("mark the unit as delivered", state.mark_delivered());
     }
+    if s.unit.kind == UnitKind::ProcMacro {
+        let dylib = s.out_dir.join(s.unit.link_name());
+        if let Answer::Have(digest) = s.services.digests.answer(&dylib) {
+            publish::attach_lineage(s, &dylib, &digest);
+        }
+    }
     record_call(s, rest, k1, known, SpoolOutcome::Hit, Some(0), b"");
     let label = s.unit.crate_name.to_string();
     s.services.log().event(Event::Hit, &label, k1);
@@ -877,7 +883,7 @@ fn run_and_publish(
         forward_captured(&run);
         Ok(run)
     })?;
-    let unpublished = guard.verdict(watch.as_ref());
+    let refused = guard.verdict(watch.as_ref());
     let exit = if run.code == Some(0) { "ok" } else { "fail" };
     coord::trace::event(format_args!("exit {exit}"));
     let Some(code) = run.code else {
@@ -899,11 +905,6 @@ fn run_and_publish(
         log.event(Event::MissFailed, &label, &format_args!("exit={code}"));
         return Ok(Outcome::Done(status));
     }
-    if let Some(why) = unpublished {
-        log_unpublished(&log, &label, &why);
-        root_unit(s, p.coord, None);
-        return Ok(Outcome::Done(status));
-    }
     let miss = Miss {
         allowlist: p.allowlist,
         snapshot: &snapshot,
@@ -917,6 +918,7 @@ fn run_and_publish(
         watched: watch.as_ref().and_then(Watch::events),
         link: scratch.as_ref().map(|(file, link)| (file.path(), *link)),
         clippy_conf: p.clippy_conf,
+        refused,
         rustc_dep_info: rustc_dep_info.as_deref(),
     };
     Ok(publish_miss(s, p, &miss, status))

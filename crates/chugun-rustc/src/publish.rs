@@ -61,6 +61,8 @@ pub struct Miss<'a> {
     pub link: Option<(&'a Path, &'a LinkInput)>,
     /// The answer of the clippy configuration lookup before the run. Set for clippy calls.
     pub clippy_conf: Option<Digest>,
+    /// Why the way in which rustc ran does not allow a record.
+    pub refused: Option<Unpublished>,
     /// The dep-info that rustc wrote, when `show_dep_info` replaced the file.
     pub rustc_dep_info: Option<&'a [u8]>,
 }
@@ -71,7 +73,7 @@ pub enum Published {
 }
 
 /// A publish gate that refused the result. The build itself is fine.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Unpublished {
     IncompleteCapture,
     DepInfoUnreadable,
@@ -263,6 +265,9 @@ fn build_record(s: &Session<'_>, k1: &K1, m: &Miss<'_>) -> Gate<Record> {
     let dep_info = rustc_dep_info.as_ref().unwrap_or(&shown);
     let (mut reads, read_digests) = file_reads(s, m, dep_info)?;
     record_lineage(s, m, dep_info, &read_digests)?;
+    if let Some(why) = &m.refused {
+        return Err(why.clone().into());
+    }
     if !m.is_first {
         return Err(Unpublished::Edited.into());
     }
@@ -522,9 +527,18 @@ fn record_lineage(
                 .record_dependencies(&digest, m.dependencies)
                 .and_then(|()| lineage.record_sources(&digest, &sources))
                 .map_err(Error::from)?;
+            attach_lineage(s, &path, &digest);
         }
     }
     Ok(())
+}
+
+/// Leaves what chugun knows about a macro beside its dylib.
+pub fn attach_lineage(s: &Session<'_>, file: &Path, digest: &Digest) {
+    if s.unit.kind == UnitKind::ProcMacro && lineage::is_dylib(file) {
+        let attached = Lineage::new(s.services).attach(file, digest);
+        s.note("keep the sources of the macro beside it", attached);
+    }
 }
 
 /// Every file that the linker opened is a `file` read, and every path that it probed without
@@ -838,6 +852,8 @@ fn macro_reads(
         if m.watched.is_some() && observable(&lineage, dylib, &digest) {
             continue;
         }
+        let recovered = lineage.recover(dylib, &digest);
+        s.note("take the sources of the macro from beside it", recovered);
         let loaded = Macro {
             dylib,
             digest,
