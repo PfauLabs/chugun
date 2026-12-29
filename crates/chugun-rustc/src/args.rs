@@ -186,46 +186,56 @@ pub fn proc_macro_call(args: &[OsString]) -> Option<ProcMacroCall> {
 /// another worktree. Without state, the option does nothing.
 #[must_use]
 pub fn plain_frontend(args: &[OsString]) -> Vec<OsString> {
-    let caches_macros = |option: &[u8]| {
-        option
-            .strip_prefix(b"cache-proc-macros")
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"="))
+    let is_dropped = |piece: &Piece<'_>| match (piece.flag, piece.value) {
+        ("--jobs-frontend", _) => true,
+        ("-Z", Some(value)) => {
+            let value = value.as_encoded_bytes();
+            let name = value.split(|b| *b == b'=').next();
+            value.starts_with(b"threads=") || name == Some(b"cache-proc-macros")
+        }
+        _ => false,
     };
-    let is_dropped = |option: &[u8]| option.starts_with(b"threads=") || caches_macros(option);
-    let mut out = Vec::with_capacity(args.len());
-    let mut it = args.iter().peekable();
-    while let Some(arg) = it.next() {
-        let bytes = arg.as_encoded_bytes();
-        if bytes.strip_prefix(b"-Z").is_some_and(is_dropped)
-            || bytes.starts_with(b"--jobs-frontend=")
-        {
-            continue;
-        }
-        let next = it.peek().map(|next| next.as_encoded_bytes());
-        if (bytes == b"-Z" && next.is_some_and(is_dropped)) || bytes == b"--jobs-frontend" {
-            it.next();
-            continue;
-        }
-        out.push(arg.clone());
-    }
-    out
+    pieces(args)
+        .filter(|piece| !is_dropped(piece))
+        .flat_map(|piece| piece.parts.iter().cloned())
+        .collect()
 }
 
 /// The arguments with another spelling of the output directory.
 #[must_use]
 pub fn with_out_dir(args: &[OsString], dir: &Path) -> Vec<OsString> {
-    let mut out = Vec::with_capacity(args.len());
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        if arg == "--out-dir" {
-            it.next();
-        } else if !arg.as_encoded_bytes().starts_with(b"--out-dir=") {
-            out.push(arg.clone());
-            continue;
-        }
-        out.extend(["--out-dir".into(), dir.into()]);
-    }
-    out
+    pieces(args)
+        .flat_map(|piece| match piece.flag {
+            "--out-dir" => vec!["--out-dir".into(), dir.into()],
+            _ => piece.parts.to_vec(),
+        })
+        .collect()
+}
+
+/// One option with its value, or one argument that is no option.
+struct Piece<'a> {
+    flag: &'a str,
+    value: Option<&'a OsStr>,
+    parts: &'a [OsString],
+}
+
+/// The arguments by option, so that a value that looks like an option is not taken for one.
+fn pieces(args: &[OsString]) -> impl Iterator<Item = Piece<'_>> {
+    let mut rest = args;
+    std::iter::from_fn(move || {
+        let (flag, inline) = split_flag(rest.first()?.to_str().unwrap_or_default());
+        // An option that chugun does not know can have a value too.
+        let is_open = flag.starts_with('-') && inline.is_none() && !BARE.contains(&flag);
+        let len = if is_open { 2 } else { 1 };
+        let (parts, after) = rest.split_at_checked(len).unwrap_or((rest, &[]));
+        rest = after;
+        let value = inline.map(OsStr::new);
+        Some(Piece {
+            flag,
+            value: value.or_else(|| parts.get(1).map(OsString::as_os_str)),
+            parts,
+        })
+    })
 }
 
 /// The parts of `--json` that shape only the rendered text of a diagnostic.
@@ -650,6 +660,10 @@ mod tests {
             "cache-proc-macros=yes",
             "-Z",
             "share-generics=y",
+            "--remap-path-prefix",
+            "-Zcache-proc-macros=/mapped",
+            "--cfg",
+            "-Zthreads=4",
             "src/lib.rs",
         ]);
         assert_eq!(
@@ -659,6 +673,10 @@ mod tests {
                 "-Zunstable-options",
                 "-Z",
                 "share-generics=y",
+                "--remap-path-prefix",
+                "-Zcache-proc-macros=/mapped",
+                "--cfg",
+                "-Zthreads=4",
                 "src/lib.rs",
             ])
         );

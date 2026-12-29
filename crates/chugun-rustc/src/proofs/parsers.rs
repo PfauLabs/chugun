@@ -289,14 +289,17 @@ proptest! {
     /// Only the options that change how rustc works go, in each spelling and at each place.
     #[test]
     fn a_plain_front_end_loses_no_other_argument(
-        parts in vec((any::<bool>(), 0..5usize), 0..8),
+        parts in vec((any::<bool>(), 0..8usize), 0..8),
     ) {
-        const KEPT: [&[&str]; 5] = [
+        const KEPT: [&[&str]; 8] = [
             &["-Z", "share-generics=y"],
             &["-Zunstable-options"],
             &["-Zcache-proc-macros-other"],
             &["--cfg", "threads=1"],
             &["-Ccodegen-units=1"],
+            &["--remap-path-prefix", "-Zcache-proc-macros=/mapped"],
+            &["--cfg", "-Zthreads=4"],
+            &["--unknown", "--jobs-frontend=4"],
         ];
         const DROPPED: [&[&str]; 5] = [
             &["-Z", "threads=4"],
@@ -309,7 +312,7 @@ proptest! {
             parts
                 .iter()
                 .filter(|(kept, _)| *kept || with_dropped)
-                .flat_map(|(kept, i)| if *kept { KEPT[*i] } else { DROPPED[*i] })
+                .flat_map(|(kept, i)| if *kept { KEPT[*i] } else { DROPPED[*i % DROPPED.len()] })
                 .map(OsString::from)
                 .collect()
         };
