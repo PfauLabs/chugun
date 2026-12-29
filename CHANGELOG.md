@@ -8,6 +8,7 @@ All notable changes to `chugun` are documented here. The format follows
 
 ### Fixed
 
+- A variable such as `CARGO_SLOT_HELD`, which a script exports and Cargo does not know, no longer changes the key of each crate. Before, a new value of it made every build on the machine compile everything again. A crate that reads such a variable still compiles again.
 - chugun cached nothing, and the build did not say so, when the environment held an empty `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH` or `DYLD_FRAMEWORK_PATH`. Some shells of coding agents set these. On Linux, a `DYLD_*` variable no longer matters at all.
 
 ## [0.4.7] - 2026-12-28

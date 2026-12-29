@@ -170,7 +170,7 @@ Phase 1 is `K1`, a digest of the declared inputs:
 - the digest of each `--extern` file, the kind and tokenized path of each `-L` directory, and the archive digests of all `.a` files in every `-L native` directory. An archive digest sets the date field of each member header to zero before it hashes the file. On macOS, `ranlib` writes the time of the run into the date of the symbol table member, so each run of a build script that compiles C gives another archive. No linker and no rustc reads the date field. A file that does not parse as an archive hashes as its bytes. The recheck after the run still compares the bytes;
 - on stable only: the digests of the `.rmeta`, `.rlib` (when no `.rmeta` exists) and dynamic library files in the search directories that rustc can load. See "Lineage";
 - the digest of the allowlist texts;
-- keyed digests of the environment variables that rustc reads on its own, and of all `CARGO_*` variables except a deny list;
+- keyed digests of the environment variables that rustc reads on its own, and of the `CARGO_*` variables that Cargo sets for rustc (`gather::CARGO_SETS`). Any other `CARGO_*` variable, such as one that a wrapper script exports, is no key input. A unit that reads it with `env!` or `option_env!`, or through a macro, has an `env` read of it;
 - the digest of the crate root file, and the path of the sysroot;
 - the path mode, which names the token that stands for the working directory (see "Paths"), or `pinned` and the Cargo home and working directory paths.
 

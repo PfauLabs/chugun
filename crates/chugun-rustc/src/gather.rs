@@ -37,21 +37,20 @@ const KEY_ENV: &[&str] = &[
     "RUSTC_OVERRIDE_VERSION_STRING",
 ];
 
-const CARGO_SKIP_EXACT: &[&str] = &[
-    "CARGO_MAKEFLAGS",
-    "CARGO_TARGET_DIR",
-    "CARGO_ENCODED_RUSTFLAGS",
-    "CARGO_HOME",
-    "CARGO_INCREMENTAL",
+/// The variables that Cargo sets for rustc. rustc reads some of them without a line in the
+/// dep-info. Any other `CARGO_*` variable comes from the user, and a unit that reads one has an
+/// `env` read of it.
+const CARGO_SETS: &[&str] = &[
+    "CARGO_BIN_NAME",
+    "CARGO_CRATE_NAME",
+    "CARGO_MANIFEST_DIR",
+    "CARGO_MANIFEST_PATH",
+    "CARGO_PRIMARY_PACKAGE",
+    "CARGO_RUSTC_CURRENT_DIR",
+    "CARGO_TARGET_TMPDIR",
 ];
 
-const CARGO_SKIP_PREFIX: &[&str] = &[
-    "CARGO_BUILD_",
-    "CARGO_REGISTRIES_",
-    "CARGO_TERM_",
-    "CARGO_NET_",
-    "CARGO_HTTP_",
-];
+const CARGO_SETS_PREFIX: &[&str] = &["CARGO_BIN_EXE_", "CARGO_PKG_"];
 
 pub struct Gather<'a> {
     pub unit: &'a Unit,
@@ -352,7 +351,5 @@ fn environment(g: &Gather<'_>, searches: bool) -> Vec<EnvInput> {
 }
 
 fn is_cargo_key_var(name: &str) -> bool {
-    name.starts_with("CARGO_")
-        && !CARGO_SKIP_EXACT.contains(&name)
-        && !CARGO_SKIP_PREFIX.iter().any(|p| name.starts_with(p))
+    CARGO_SETS.contains(&name) || CARGO_SETS_PREFIX.iter().any(|p| name.starts_with(p))
 }

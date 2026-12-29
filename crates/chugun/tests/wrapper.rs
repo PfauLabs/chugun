@@ -116,6 +116,24 @@ fn env_dep_changes_invalidate_the_record() {
 }
 
 #[test]
+fn a_cargo_variable_of_the_user_counts_only_where_a_crate_reads_it() {
+    let lab = stable_lab();
+    lab.write("quiet/src/lib.rs", "pub fn f() -> u32 { 1 }\n");
+    lab.write(
+        "reads/src/lib.rs",
+        "pub fn f() -> Option<&'static str> { option_env!(\"CARGO_SLOT_HELD\") }\n",
+    );
+    let with = |unit: &str, pid: &str| lab.unit(unit).env("CARGO_SLOT_HELD", pid).run().event;
+    assert_eq!(lab.unit("quiet").run().event, "miss-published");
+    assert_eq!(with("quiet", "1"), "hit");
+    assert_eq!(with("quiet", "2"), "hit");
+    assert_eq!(lab.unit("reads").run().event, "miss-published");
+    assert_eq!(with("reads", "1"), "miss-published");
+    assert_eq!(with("reads", "2"), "miss-published");
+    assert_eq!(with("reads", "1"), "hit");
+}
+
+#[test]
 fn shadowing_module_file_is_a_miss_not_a_stale_hit() {
     let lab = stable_lab();
     module_fixture(&lab);
