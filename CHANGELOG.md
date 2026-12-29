@@ -6,6 +6,10 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- With `mode = "chugun-runs-driver"`, a hit of a workspace member no longer starts `cargo metadata`. In mcrs, with its 451 members, this took 120 ms of each such call. chugun asks Cargo again only when a manifest of the workspace changes.
+
 ### Fixed
 
 - The first edit of a crate in a new worktree starts from the incremental state of another worktree also when the project sets `-Z cache-proc-macros`. Before, the whole crate compiled again: 11 s in place of 3 s for a crate of mcrs. chugun removes the flag from each compile, so derive macros run again after each edit.

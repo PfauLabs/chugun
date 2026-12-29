@@ -17,7 +17,7 @@ use chugun_action::log::{Event, Log};
 use chugun_action::record::{Record, SpecId};
 use chugun_action::roots::{RootName, Roots, absolute};
 use chugun_action::run::{self, Attend};
-use chugun_action::services::Services;
+use chugun_action::services::{Services, store_root};
 use chugun_action::snapshot::{Answer, Nanos, Snapshot};
 use chugun_action::worktree::Manifests;
 use chugun_store::os::{self, Offspring};
@@ -124,8 +124,9 @@ fn engage_driver(call: &Call<'_>) -> Option<(OsString, bool)> {
     let cwd = std::env::current_dir().ok()?;
     let script = workspace::chugun_runs(&cwd).ok().flatten()?;
     let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let answers = store_root().ok().map(|store| store.join("answers"));
     let membership = manifest_dir.map_or(members::Membership::Unknown, |dir| {
-        members::of(&dir, &cwd, cargo_home().as_deref())
+        members::of(&dir, &cwd, cargo_home().as_deref(), answers.as_deref())
     });
     match membership {
         members::Membership::NotMember => None,
