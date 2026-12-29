@@ -216,7 +216,7 @@ The first edit of a delivered unit then does these steps before rustc starts. Be
 - A proc macro and a call with its own `--remap-path-prefix` keep the older flags and get no state. A call with a target directory other than `target` in the working directory, or whose `PWD` names the working directory by another path, shares records but gets no state.
 - `CHUGUN_SEED=off` turns this off.
 
-The metadata of an incremental compile can differ from the metadata of a compile without state: rustc writes some tables in another order. This is so with plain Cargo too. In some crates, object files differ too, in the same way with and without a state from another worktree. With `-C embed-bitcode=yes`, the bitcode in an unchanged object can hold the checksum of an earlier version of its source file, as after each incremental compile. Cargo passes `-C embed-bitcode=no` unless the profile uses LTO.
+The metadata of an incremental compile can differ from the metadata of a compile without state: rustc writes some tables in another order. This is so with plain Cargo too. In a crate that LLVM optimizes, object files can differ too, also with plain Cargo: LLVM puts another number at the end of the name of some local symbols. The code and the data are equal. With `-C embed-bitcode=yes`, the bitcode in an unchanged object can hold the checksum of an earlier version of its source file, as after each incremental compile. Cargo passes `-C embed-bitcode=no` unless the profile uses LTO.
 
 ## Lineage
 
