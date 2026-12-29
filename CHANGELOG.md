@@ -9,6 +9,7 @@ All notable changes to `chugun` are documented here. The format follows
 ### Changed
 
 - With `mode = "chugun-runs-driver"`, a hit of a workspace member no longer starts `cargo metadata`. In mcrs, with its 451 members, this took 120 ms of each such call. chugun asks Cargo again only when a manifest of the workspace changes.
+- A hit takes less time. chugun reads what it knows about the libraries and the search directories of a target directory from one file, in place of one file for each library and one list for each directory. For a crate of mcrs under clippy, the best time of a hit goes from 21 ms to 12 ms.
 
 ### Fixed
 

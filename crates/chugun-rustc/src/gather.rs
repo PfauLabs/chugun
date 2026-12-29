@@ -22,7 +22,7 @@ use chugun_action::digest::{Digest, EnvName, hash_file};
 use chugun_action::error::{Context, Result};
 use chugun_action::roots::{RootName, Roots, absolute};
 use chugun_action::services::Services;
-use chugun_action::snapshot::Stamps;
+use chugun_action::snapshot::{Batch, Stamps};
 use chugun_store::os;
 
 const KEY_ENV: &[&str] = &[
@@ -77,7 +77,7 @@ pub struct Gathered {
 
 /// # Errors
 /// Returns an error when an input file cannot be read.
-pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
+pub fn gather<'a>(g: &Gather<'a>) -> Result<(Gathered, Batch<'a>)> {
     let root_path = absolute(g.cwd, &g.unit.input);
     let mut stamps = Stamps::default();
     stamps.take(&root_path);
@@ -85,7 +85,7 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
     let mut known_files = vec![(root_path, root_source)];
     let out_dir = absolute(g.cwd, &g.unit.out_dir);
     let target = session::target_root(&out_dir).unwrap_or_else(|| out_dir.clone());
-    let mut libraries = Libraries::open(g.services, &target)?;
+    let mut libraries = Libraries::open(g.services, &target, &g.toolchain.sysroot)?;
     let externs = externs(g, &mut libraries, &mut known_files, &mut stamps)?;
     let listed = list_dirs(g);
     let closure = match g.toolchain.channel {
@@ -104,7 +104,6 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
         &mut known_files,
         &mut stamps,
     )?;
-    libraries.save();
     dylibs.extend(
         g.unit
             .externs
@@ -151,13 +150,14 @@ pub fn gather(g: &Gather<'_>) -> Result<Gathered> {
             out_dir: g.roots.tokenize_path(&out_dir).to_string(),
         }),
     };
-    Ok(Gathered {
+    let gathered = Gathered {
         input,
         dependencies: lineage::dependencies(g.unit, g.cwd, &known_files),
         known_files,
         stamps,
         dylibs,
-    })
+    };
+    Ok((gathered, libraries.into_batch()))
 }
 
 fn link_dirs(g: &Gather<'_>) -> Vec<LinkDirInput> {

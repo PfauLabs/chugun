@@ -18,7 +18,7 @@ use chugun_action::record::{Record, SpecId};
 use chugun_action::roots::{RootName, Roots, absolute};
 use chugun_action::run::{self, Attend};
 use chugun_action::services::{Services, store_root};
-use chugun_action::snapshot::{Answer, Nanos, Snapshot};
+use chugun_action::snapshot::{Answer, Batch, Nanos, Snapshot};
 use chugun_action::worktree::Manifests;
 use chugun_store::os::{self, Offspring};
 use chugun_watch::{Access, Watch};
@@ -204,7 +204,7 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     let link = link_input(&unit, &toolchain, &cwd, &out_dir, &services)?;
     let allowlist = Allowlist::load(&cwd, cargo_home.clone()).map_err(internal(Stage::Setup))?;
     let cwd_remap = cwd_remap(&unit, &toolchain, path_mode, (&cwd, &out_dir));
-    let gathered = gather::gather(&Gather {
+    let (gathered, mut batch) = gather::gather(&Gather {
         unit: &unit,
         toolchain: &toolchain,
         roots: &roots,
@@ -241,19 +241,16 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     let _interest = coord.interest(&k1).map_err(internal(Stage::Setup))?;
     let mut audited = None;
     let flight = if audit_enabled() {
-        audited = with_lookup(&session, |l| hit::find(l, &k1));
+        audited = with_lookup(&session, |l| hit::find(l, &k1, &mut batch));
+        batch.save();
         None
     } else {
         let flight = coord.flight(&k1).map_err(internal(Stage::Setup))?;
         let mut used = None;
-        let mut lookup = || {
-            let probe = with_lookup(&session, |l| hit::try_hit(l, &k1).at(Stage::Lookup))?;
-            if let Probe::Hit(record) = probe {
-                used = Some(record);
-            }
-            Ok(probe != Probe::Miss)
-        };
-        match coord::resolve(flight, &stats, &mut lookup).map_err(Fallback::Internal)? {
+        let mut lookup = || look_up(&session, &k1, &mut batch, &mut used);
+        let resolved = coord::resolve(flight, &stats, &mut lookup).map_err(Fallback::Internal)?;
+        batch.save();
+        match resolved {
             Resolved::Hit => {
                 stats.add(Stat::Hit);
                 report_hit(&session, rest, &k1, &gathered.known_files);
@@ -281,6 +278,15 @@ fn attempt(call: &Call<'_>) -> std::result::Result<Outcome, Fallback> {
     let outcome = run_and_publish(&session, rustc, rest, &prepared).map_err(internal(Stage::Setup));
     release(slot, flight);
     outcome
+}
+
+/// True for a hit. `used` then names the record.
+fn look_up(s: &Session<'_>, k1: &K1, batch: &mut Batch<'_>, used: &mut Option<K2>) -> Result<bool> {
+    let probe = with_lookup(s, |l| hit::try_hit(l, k1, batch).at(Stage::Lookup))?;
+    if let Probe::Hit(record) = probe {
+        *used = Some(record);
+    }
+    Ok(probe != Probe::Miss)
 }
 
 fn working_directory() -> std::result::Result<PathBuf, Fallback> {

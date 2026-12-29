@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, BufReader, Write};
 use std::path::Path;
 use std::process;
 
@@ -165,10 +165,14 @@ pub fn frame(tag: &[u8], value: &[u8], mut out: impl FnMut(&[u8])) {
     out(value);
 }
 
+/// How much of a file one read of [`hash_file`] takes. With the default of 8 KiB, the reads cost a
+/// quarter of the hash.
+const CHUNK: usize = 1 << 17;
+
 /// # Errors
 /// Returns an error when the file cannot be read.
 pub fn hash_file(path: &Path) -> io::Result<Digest> {
-    let mut file = File::open(path)?;
+    let mut file = BufReader::with_capacity(CHUNK, File::open(path)?);
     let mut hasher = Sha256::new();
     io::copy(&mut file, &mut hasher)?;
     Ok(Digest(hasher.finalize().into()))

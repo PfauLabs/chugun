@@ -12,7 +12,7 @@ use crate::files::present;
 use crate::record::{Form, Output, Record, Role, SpecId, Verifier};
 use crate::roots::Roots;
 use crate::services::Services;
-use crate::snapshot::Answer;
+use crate::snapshot::{Answer, Batch};
 
 /// Everything a lookup needs. The tool supplies the output names it expects, how to
 /// recompute derived reads, and how to finish template outputs.
@@ -39,8 +39,8 @@ pub enum Probe {
 /// # Errors
 /// Returns an error when delivery fails part way. The caller then runs the plain tool,
 /// which overwrites any partial output.
-pub fn try_hit(l: &Lookup<'_>, k1: &K1) -> Result<Probe> {
-    match find(l, k1) {
+pub fn try_hit(l: &Lookup<'_>, k1: &K1, batch: &mut Batch<'_>) -> Result<Probe> {
+    match find(l, k1, batch) {
         Some(record) => {
             deliver(l, &record).at(Stage::Deliver)?;
             l.services.actions.touch(&record);
@@ -53,10 +53,10 @@ pub fn try_hit(l: &Lookup<'_>, k1: &K1) -> Result<Probe> {
 /// The newest record for `k1` whose reads hold, whose outputs match the expected names and
 /// whose blobs are in the store. Nothing is delivered.
 #[must_use]
-pub fn find(l: &Lookup<'_>, k1: &K1) -> Option<Record> {
-    let verifier = Verifier {
+pub fn find(l: &Lookup<'_>, k1: &K1, batch: &mut Batch<'_>) -> Option<Record> {
+    let mut verifier = Verifier {
         roots: l.roots,
-        cache: &l.services.digests,
+        batch,
         env_hasher: &l.services.env_hasher,
         derived: l.derived,
     };

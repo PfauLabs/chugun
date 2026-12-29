@@ -232,7 +232,7 @@ pub struct Libraries<'a> {
 impl<'a> Libraries<'a> {
     /// # Errors
     /// Returns an error when a file of earlier answers exists and cannot be read.
-    pub fn open(services: &'a Services, target: &Path) -> Result<Self> {
+    pub fn open(services: &'a Services, target: &Path, sysroot: &Path) -> Result<Self> {
         let name = target.to_string_lossy();
         let lineage = Lineage::new(services);
         let mut h = KeyHasher::new("library-stems/v1");
@@ -242,7 +242,10 @@ impl<'a> Libraries<'a> {
             .context(file.display())?
             .unwrap_or_default();
         Ok(Self {
-            digests: services.digests.batch(&name)?,
+            digests: services
+                .digests
+                .batch(&name)?
+                .only_below(&[target, sysroot]),
             lineage,
             file,
             // A line that a crash cut is no JSON, also when the next line follows the cut directly.
@@ -273,11 +276,12 @@ impl<'a> Libraries<'a> {
         self.stems.get(library).map(Vec::as_slice)
     }
 
-    /// Writes the new answers. Without them the next call asks for each library again.
-    pub fn save(self) {
+    /// Writes the new stems. The digests are for the lookup of a record, which asks for more files.
+    #[must_use]
+    pub fn into_batch(self) -> Batch<'a> {
         // Best effort: the entries of the lineage stay.
         let _ = files::add_lines(&self.file, &self.new);
-        self.digests.save();
+        self.digests
     }
 }
 

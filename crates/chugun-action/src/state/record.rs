@@ -1,7 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsStr;
 use std::fmt;
-use std::fs::{self, DirEntry};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -14,7 +14,7 @@ use crate::digest::{ActionKind, Digest, EnvDigest, EnvHasher, EnvName, K1, K2, K
 use crate::error::{Context, Error, Result};
 use crate::files::present;
 use crate::roots::{RootName, Roots, TokenPath};
-use crate::snapshot::{Answer, DigestCache};
+use crate::snapshot::{Answer, Batch};
 
 pub const FORMAT_VERSION: u32 = 1;
 const MAX_RECORD_BYTES: u64 = 1 << 20;
@@ -393,63 +393,55 @@ fn named_blobs(bytes: &[u8]) -> BTreeSet<ContentKey> {
     found
 }
 
-pub(crate) struct Verifier<'a> {
+pub(crate) struct Verifier<'a, 'b> {
     pub roots: &'a Roots,
-    pub cache: &'a DigestCache,
+    pub batch: &'a mut Batch<'b>,
     pub env_hasher: &'a EnvHasher,
     /// Recomputes a derived digest for a spec. `None` means the spec does not apply.
     pub derived: &'a dyn Fn(&SpecId) -> Option<Digest>,
 }
 
-impl Verifier<'_> {
+impl Verifier<'_, '_> {
     /// Phase 2 check: every read of the record must hold in the current world.
     #[must_use]
-    pub fn holds(&self, reads: &[Read]) -> bool {
+    pub fn holds(&mut self, reads: &[Read]) -> bool {
         reads.iter().all(|r| self.one(r))
     }
 
-    fn unique(&self, files: &[TokenPath], dirs: &[TokenPath]) -> bool {
+    fn unique(&mut self, files: &[TokenPath], dirs: &[TokenPath]) -> bool {
         let resolve = |tokens: &[TokenPath]| -> Option<Vec<PathBuf>> {
             tokens.iter().map(|t| self.roots.resolve(t)).collect()
         };
         let (Some(files), Some(dirs)) = (resolve(files), resolve(dirs)) else {
             return false;
         };
-        let mut listings = Vec::new();
-        for dir in dirs {
-            let names: HashSet<OsString> = match fs::read_dir(&dir) {
-                Ok(listing) => {
-                    let entries: io::Result<Vec<_>> = listing.collect();
-                    let Ok(entries) = entries else {
-                        return false;
-                    };
-                    entries.iter().map(DirEntry::file_name).collect()
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => HashSet::new(),
-                Err(_) => return false,
-            };
-            listings.push((dir, names));
-        }
-        files.iter().all(|file| {
+        let mut by_name: HashMap<&OsStr, Vec<&PathBuf>> = HashMap::new();
+        for file in &files {
             let Some(name) = file.file_name() else {
                 return false;
             };
-            listings
-                .iter()
-                .all(|(dir, names)| !names.contains(name) || dir.join(name) == *file)
+            by_name.entry(name).or_default().push(file);
+        }
+        dirs.iter().all(|dir| {
+            self.batch.names(dir).is_ok_and(|names| {
+                names.iter().all(|name| {
+                    let same = by_name.get(name.as_os_str());
+                    same.is_none_or(|same| same.iter().all(|file| dir.join(name) == **file))
+                })
+            })
         })
     }
 
-    fn one(&self, read: &Read) -> bool {
+    fn one(&mut self, read: &Read) -> bool {
         match read {
             Read::File { path, digest } => self
                 .roots
                 .resolve(path)
-                .is_some_and(|p| self.cache.answer(&p) == Answer::Have(*digest)),
+                .is_some_and(|p| self.batch.answer(&p) == Answer::Have(*digest)),
             Read::Absent { path } => self
                 .roots
                 .resolve(path)
-                .is_some_and(|p| self.cache.answer(&p) == Answer::Absent),
+                .is_some_and(|p| self.batch.answer(&p) == Answer::Absent),
             Read::Unique { files, dirs } => self.unique(files, dirs),
             Read::Env { name, digest } => {
                 let value = std::env::var_os(&name.0);
