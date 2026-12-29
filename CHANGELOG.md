@@ -6,6 +6,8 @@ All notable changes to `chugun` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-29
+
 ### Changed
 
 - With `mode = "chugun-runs-driver"`, a hit of a workspace member no longer starts `cargo metadata`. In mcrs, with its 451 members, this took 120 ms of each such call. chugun asks Cargo again only when a manifest of the workspace changes.
@@ -188,7 +190,8 @@ All notable changes to `chugun` are documented here. The format follows
 - A `Cargo.toml` that chugun cannot read stops the publish of a unit that loads a package-class macro through a dependency.
 - `chugun test` reports a contradicted result that it cannot delete.
 
-[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.7...HEAD
+[unreleased]: https://github.com/PfauLabs/chugun/compare/v0.4.8...HEAD
+[0.4.8]: https://github.com/PfauLabs/chugun/compare/v0.4.7...v0.4.8
 [0.4.7]: https://github.com/PfauLabs/chugun/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/PfauLabs/chugun/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/PfauLabs/chugun/compare/v0.4.4...v0.4.5
